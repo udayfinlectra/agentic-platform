@@ -1,6 +1,6 @@
 # ADR-0004: No human approval gates
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0005](ADR-0005-human-approval-gates.md)
 - **Date:** 2026-11-26
 - **Carries over:** Agentic-dev ADR-0005
 

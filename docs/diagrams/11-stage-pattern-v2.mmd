@@ -1,0 +1,21 @@
+flowchart LR
+    IN(["run ref"]) --> BG{"Budget Gate"}
+    BG -->|ok| AG["Claude Agent<br/>agent_id = aNN"]
+    BG -->|over| E1[/"E1 Budget"/]
+    E1 -->|"raise budget"| AG
+    E1 -->|stop| STOP["Stop Run"]
+    AG --> CG{"Contract Gate"}
+    CG -->|pass| SC{"Stage Checks"}
+    CG -->|fail| RR{"Retry Router<br/>attempt < max?"}
+    SC -->|fail| RR
+    SC -->|"security fail"| E3[/"E3 Security"/]
+    RR -->|yes| AG
+    RR -->|no| E2[/"E2 Retries exhausted"/]
+    E2 -->|"guidance / hand fix"| AG
+    E2 -->|stop| STOP
+    E3 -->|"send back"| AG
+    E3 -->|stop| STOP
+    SC -->|pass| GATE[/"Stage gate Gn"/]
+    GATE -->|approve| OUT(["next stage"])
+    GATE -->|"request changes<br/>(comments = feedback)"| AG
+    GATE -->|reject| STOP

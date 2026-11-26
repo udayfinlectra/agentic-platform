@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="770" viewBox="0 0 680 770" role="img" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>Agentic platform v2 gated workflow</title>
+<desc>Seven agent stages, each followed by a human approval gate G1 to G7, plus exception gates E1 to E3 that can open at any stage.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#73726c" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<style>
+.s rect{fill:#EEEDFE;stroke:#534AB7}.s .t{fill:#3C3489}.s .u{fill:#534AB7}
+.g rect{fill:#FAEEDA;stroke:#854F0B}.g .t{fill:#633806}.g .u{fill:#854F0B}
+.e rect{fill:#FAECE7;stroke:#993C1D}.e .t{fill:#712B13}.e .u{fill:#993C1D}
+.t{font-size:14px;font-weight:500}.u{font-size:12px}.n{font-size:12px;fill:#5F5E5A}
+.a{stroke:#73726c;stroke-width:1.5;fill:none}
+</style></defs>
+<rect width="680" height="770" fill="#ffffff"/>
+<g class="s"><rect x="40" y="40" width="250" height="56" rx="8" stroke-width="0.5"/><text class="t" x="165" y="63" text-anchor="middle">URS</text><text class="u" x="165" y="83" text-anchor="middle">A1 author, A2 validator</text></g>
+<g class="g"><rect x="350" y="40" width="220" height="56" rx="8" stroke-width="0.5"/><text class="t" x="460" y="63" text-anchor="middle">G1 URS sign-off</text><text class="u" x="460" y="83" text-anchor="middle">Product owner</text></g>
+<line x1="290" y1="68" x2="348" y2="68" class="a" marker-end="url(#arrow)"/>
+<path d="M460 96 L460 111 L165 111 L165 124" class="a" marker-end="url(#arrow)"/>
+<g class="s"><rect x="40" y="126" width="250" height="56" rx="8" stroke-width="0.5"/><text class="t" x="165" y="149" text-anchor="middle">Plan</text><text class="u" x="165" y="169" text-anchor="middle">A0 planner</text></g>
+<g class="g"><rect x="350" y="126" width="220" height="56" rx="8" stroke-width="0.5"/><text class="t" x="460" y="149" text-anchor="middle">G2 Plan and budget</text><text class="u" x="460" y="169" text-anchor="middle">Tech lead</text></g>
+<line x1="290" y1="154" x2="348" y2="154" class="a" marker-end="url(#arrow)"/>
+<path d="M460 182 L460 197 L165 197 L165 210" class="a" marker-end="url(#arrow)"/>
+<g class="s"><rect x="40" y="212" width="250" height="56" rx="8" stroke-width="0.5"/><text class="t" x="165" y="235" text-anchor="middle">Requirements</text><text class="u" x="165" y="255" text-anchor="middle">A3 FR, NFR, AC</text></g>
+<g class="g"><rect x="350" y="212" width="220" height="56" rx="8" stroke-width="0.5"/><text class="t" x="460" y="235" text-anchor="middle">G3 Requirements</text><text class="u" x="460" y="255" text-anchor="middle">Product owner</text></g>
+<line x1="290" y1="240" x2="348" y2="240" class="a" marker-end="url(#arrow)"/>
+<path d="M460 268 L460 283 L165 283 L165 296" class="a" marker-end="url(#arrow)"/>
+<g class="s"><rect x="40" y="298" width="250" height="56" rx="8" stroke-width="0.5"/><text class="t" x="165" y="321" text-anchor="middle">UX design</text><text class="u" x="165" y="341" text-anchor="middle">A4 screens</text></g>
+<g class="g"><rect x="350" y="298" width="220" height="56" rx="8" stroke-width="0.5"/><text class="t" x="460" y="321" text-anchor="middle">G4 UX design</text><text class="u" x="460" y="341" text-anchor="middle">Product owner</text></g>
+<line x1="290" y1="326" x2="348" y2="326" class="a" marker-end="url(#arrow)"/>
+<path d="M460 354 L460 369 L165 369 L165 382" class="a" marker-end="url(#arrow)"/>
+<g class="s"><rect x="40" y="384" width="250" height="56" rx="8" stroke-width="0.5"/><text class="t" x="165" y="407" text-anchor="middle">Code and review</text><text class="u" x="165" y="427" text-anchor="middle">A5, A6 ∥ A7, A8</text></g>
+<g class="g"><rect x="350" y="384" width="220" height="56" rx="8" stroke-width="0.5"/><text class="t" x="460" y="407" text-anchor="middle">G5 Code review</text><text class="u" x="460" y="427" text-anchor="middle">Tech lead</text></g>
+<line x1="290" y1="412" x2="348" y2="412" class="a" marker-end="url(#arrow)"/>
+<path d="M460 440 L460 455 L165 455 L165 468" class="a" marker-end="url(#arrow)"/>
+<g class="s"><rect x="40" y="470" width="250" height="56" rx="8" stroke-width="0.5"/><text class="t" x="165" y="493" text-anchor="middle">Tests</text><text class="u" x="165" y="513" text-anchor="middle">A9 generated and executed</text></g>
+<g class="g"><rect x="350" y="470" width="220" height="56" rx="8" stroke-width="0.5"/><text class="t" x="460" y="493" text-anchor="middle">G6 Release readiness</text><text class="u" x="460" y="513" text-anchor="middle">QA lead</text></g>
+<line x1="290" y1="498" x2="348" y2="498" class="a" marker-end="url(#arrow)"/>
+<path d="M460 526 L460 541 L165 541 L165 554" class="a" marker-end="url(#arrow)"/>
+<g class="s"><rect x="40" y="556" width="250" height="56" rx="8" stroke-width="0.5"/><text class="t" x="165" y="579" text-anchor="middle">Package</text><text class="u" x="165" y="599" text-anchor="middle">A10 DevOps</text></g>
+<g class="g"><rect x="350" y="556" width="220" height="56" rx="8" stroke-width="0.5"/><text class="t" x="460" y="579" text-anchor="middle">G7 Launch</text><text class="u" x="460" y="599" text-anchor="middle">Release owner</text></g>
+<line x1="290" y1="584" x2="348" y2="584" class="a" marker-end="url(#arrow)"/>
+<g class="e"><rect x="40" y="650" width="530" height="56" rx="8" stroke-width="0.5"/><text class="t" x="305" y="673" text-anchor="middle">Exception gates, any stage</text><text class="u" x="305" y="693" text-anchor="middle">E1 budget · E2 retries exhausted · E3 security</text></g>
+<text class="n" x="305" y="740" text-anchor="middle">Every gate: approve → next · changes → back to agent · reject → stop</text>
+</svg>

@@ -1,0 +1,26 @@
+sequenceDiagram
+    autonumber
+    participant F as Langflow flow
+    participant G as Approval Gate node
+    participant RS as Run store
+    participant IN as Approval Inbox
+    participant H as Reviewer
+    participant R as Resume Run + Dispatcher
+
+    F->>G: stage passed all checks
+    G->>RS: write approvals/Gn-request.json<br/>(artifact SHA-256, summary, diff vs last round)
+    G->>RS: state = awaiting_approval, next = Gn
+    G-->>F: end execution (run paused)
+    RS-->>IN: request listed
+    H->>IN: open Gn, read artifacts and checks
+    H->>IN: decide: approve / changes / reject (+ comment, answers)
+    IN->>RS: write approvals/Gn-decision.json (who, role, when, decision, hashes)
+    IN->>R: POST /api/v1/run/master {run_id, gate: Gn}
+    R->>RS: verify artifact hashes unchanged since request
+    alt approve
+        R-->>F: continue at node after Gn
+    else request changes
+        R-->>F: back to stage agent, comments as feedback (round + 1)
+    else reject
+        R-->>F: Stop Run
+    end
