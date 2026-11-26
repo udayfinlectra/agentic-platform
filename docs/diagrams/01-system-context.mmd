@@ -1,0 +1,33 @@
+flowchart LR
+    U(["User / browser"])
+    subgraph LOCAL["Developer machine: D:\GIT\agentic-platform"]
+        direction LR
+        subgraph LF["Langflow 1.13.2 (127.0.0.1:7860)"]
+            CANVAS["Flow canvas<br/>master flow + stage sub-flows"]
+            PG["Playground / chat"]
+            GV[("Global Variables<br/>ANTHROPIC_API_KEY")]
+        end
+        subgraph PKG["Python packages (installed editable in .venv)"]
+            CMP["platform_components<br/>custom Langflow nodes"]
+            GOV["governance<br/>contracts, checks, verdicts"]
+            CORE["platform_core<br/>Claude client, run store, ledger, executor"]
+        end
+        RS[("runs/run-id/<br/>state, artifacts, llm, ledger, workspace")]
+        EX["Isolated executor<br/>pytest + app launch"]
+        GIT[("Git: flows JSON, agents,<br/>contracts, config")]
+    end
+    CL["Claude API<br/>api.anthropic.com"]
+    APP(["Generated app<br/>http://127.0.0.1:port"])
+
+    U -->|"describe need"| PG
+    PG --> CANVAS
+    CANVAS --> CMP
+    CMP --> GOV
+    CMP --> CORE
+    CORE -->|"Messages API, JSON schema output"| CL
+    CORE --> RS
+    CORE --> EX
+    EX --> APP
+    U -->|"open"| APP
+    GIT -->|"auto-load flows on start"| CANVAS
+    GV -.->|"credential"| CMP

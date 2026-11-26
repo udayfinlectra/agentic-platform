@@ -1,0 +1,11 @@
+stateDiagram-v2
+    [*] --> running : Start Run
+    running --> running : stage passed
+    running --> retrying : checks failed, attempt < max
+    retrying --> running : agent fixed output
+    retrying --> failed : attempts used up
+    running --> failed : critical review finding / budget exceeded / tests fail twice
+    running --> completed : app launched
+    completed --> stopped : app_cli stop
+    failed --> [*]
+    stopped --> [*]

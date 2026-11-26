@@ -1,0 +1,11 @@
+flowchart LR
+    IN(["run ref"]) --> BG{"Budget Gate"}
+    BG -->|ok| AG["Claude Agent<br/>agent_id = aNN"]
+    BG -->|over budget| STOP["Stop Run"]
+    AG --> CG{"Contract Gate<br/>V1 JSON Schema"}
+    CG -->|pass| SC{"Stage Checks<br/>scope, safety, syntax,<br/>routes, trace"}
+    CG -->|fail| RR{"Retry Router<br/>attempt < max?"}
+    SC -->|fail| RR
+    RR -->|"yes: errors as feedback"| AG
+    RR -->|no| STOP
+    SC -->|pass| OUT(["run ref → next stage"])

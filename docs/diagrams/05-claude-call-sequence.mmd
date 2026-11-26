@@ -1,0 +1,23 @@
+sequenceDiagram
+    autonumber
+    participant N as Claude Agent node
+    participant P as platform_core.prompts
+    participant RS as Run store
+    participant C as platform_core.claude
+    participant API as Claude API
+    participant L as Cost ledger
+
+    N->>RS: load inputs for agent (artifacts by contract name)
+    N->>P: build request(agent_id, inputs, feedback)
+    P-->>N: system = role + prompt + contract (stable, cached)<br/>user = inputs + previous errors (volatile)
+    N->>C: generate(model, effort, schema, system, user)
+    C->>API: messages.stream(model, output_config{format: json_schema, effort},<br/>cache_control on system, fallbacks)
+    API-->>C: final message (JSON), usage, stop_reason
+    alt stop_reason = refusal or max_tokens
+        C-->>N: error → Retry Router
+    else ok
+        C->>L: append tokens in/out/cache, USD, model, latency
+        C->>RS: save raw answer llm/stage-attempt-agent.json
+        C-->>N: parsed JSON
+        N->>RS: save artifacts/contract.json
+    end

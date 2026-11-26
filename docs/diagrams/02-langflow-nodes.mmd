@@ -1,0 +1,69 @@
+classDiagram
+    direction LR
+    class StartRun {
+        +need: Message
+        +run: RunRef
+        creates runs/run-id/
+    }
+    class ClaudeAgent {
+        +agent_id: dropdown a00..a10
+        +context: RunRef
+        +feedback: Errors
+        +artifact: RunRef
+        loads agents/ files, calls Claude
+        JSON schema output = contract
+    }
+    class ContractGate {
+        +artifact: RunRef
+        +pass: RunRef
+        +fail: Errors
+        V1 schema validation
+    }
+    class StageChecks {
+        +stage: dropdown
+        +pass: RunRef
+        +fail: Errors
+        governance stage rules
+    }
+    class RetryRouter {
+        +max_attempts: int
+        +retry: Errors
+        +give_up: Errors
+        bounded loop back to agent
+    }
+    class BudgetGate {
+        +run: RunRef
+        +ok: RunRef
+        +over: Errors
+        reads cost ledger
+    }
+    class ParallelJoin {
+        +a: RunRef
+        +b: RunRef
+        +joined: RunRef
+    }
+    class Executor {
+        +mode: tests or launch
+        +pass: RunRef
+        +fail: Errors
+        isolated pytest and app start
+    }
+    class StopRun {
+        +reason: Errors
+        marks run failed
+    }
+    class RunSummary {
+        +run: RunRef
+        +summary: Message
+    }
+    StartRun --> ClaudeAgent
+    ClaudeAgent --> ContractGate
+    ContractGate --> StageChecks : pass
+    ContractGate --> RetryRouter : fail
+    StageChecks --> RetryRouter : fail
+    RetryRouter --> ClaudeAgent : retry with errors
+    RetryRouter --> StopRun : give up
+    StageChecks --> BudgetGate : pass
+    BudgetGate --> RunSummary
+    Executor --> RunSummary
+    ParallelJoin --> ClaudeAgent

@@ -1,0 +1,4 @@
+flowchart LR
+    CI(["Chat Input"]) --> SR["Start Run"]
+    SR --> ST1["Pipeline Stage: urs"] --> ST2["Pipeline Stage: spec"] --> ST3["… 7 more identical<br/>Pipeline Stage blocks"] --> RS["Run Summary"] --> CO(["Chat Output"])
+    ST1 & ST2 & ST3 -.->|"every block calls"| PY["orchestration/pipeline/stages.py<br/>prompt, Gemini call, contract, checks,<br/>retry once, stop - all in Python"]

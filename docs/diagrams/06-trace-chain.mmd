@@ -1,0 +1,9 @@
+flowchart LR
+    URS["URS-001"] --> FR["FR-001 / NFR-001"]
+    FR --> AC["AC-001 (Gherkin)"]
+    FR --> API["API: POST /leave"]
+    FR --> SCR["Screen: Request leave"]
+    API --> CODE["backend/app/routes.py"]
+    SCR --> UI["frontend/app.js"]
+    AC --> TEST["tests/test_api.py::test_ac_001"]
+    CODE --> TEST
