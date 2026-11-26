@@ -1,0 +1,25 @@
+flowchart TD
+    DEV(["Code merged into development"]) --> GD[/"G-DELIVERY<br/>both · infra · CI/CD · skip"/]
+    GD -->|skip| END1(["Memory updated, run ends"])
+    GD -->|"infra or both"| W5["S17 W5 Infra agent<br/>reads development + architecture + memory"]
+    GD -->|"CI/CD or both"| W6["S18 W6 CI/CD agent<br/>reads development + memory"]
+    W5 --> TF["Terraform on infra/name<br/>Docker provider, local state"]
+    TF --> V5{"fmt · validate · tflint · checkov"}
+    V5 -->|fail| TF
+    V5 -->|pass| PL["terraform plan against local Docker"]
+    PL --> DS{"destroys or replaces?"}
+    DS -->|yes| E6[/"E6 Destructive change"/]
+    DS -->|no| GIN[/"G-INFRA"/]
+    E6 -->|accept| GIN
+    W6 --> GA["GitHub Actions on cicd/name<br/>lint, test, build image, scan"]
+    GA --> V6{"actionlint · dry run · no stored keys"}
+    V6 -->|fail| GA
+    V6 -->|pass| GCI[/"G-CICD"/]
+    GIN -->|approve| PR5["PR infra/name → development · G-PR"]
+    GCI -->|approve| PR6["PR cicd/name → development · G-PR"]
+    PR5 & PR6 --> GAP[/"G-APPLY"/]
+    GAP -->|approve| AP["terraform apply on local Docker"]
+    AP --> SM{"smoke test"}
+    SM -->|fail| RBK["Roll back to previous image"]
+    SM -->|pass| END2(["Memory: infra.md, pipelines.md"])
+    RBK --> END2

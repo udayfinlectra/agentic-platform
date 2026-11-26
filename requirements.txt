@@ -1,0 +1,25 @@
+# agentic-platform runtime and dev dependencies (Python 3.13, installed into .venv)
+# Install:  py -3.13 -m venv .venv ; .venv\Scripts\python -m pip install uv ; .venv\Scripts\uv pip install -r requirements.txt
+# Exact versions last installed: requirements.lock.txt
+
+# Orchestrator (GUI canvas)  - ADR-0002
+langflow==1.13.2
+
+# Claude API                 - ADR-0003
+anthropic
+
+# Governance: contracts, configs (gates.yaml, models.yaml, budgets.yaml)
+jsonschema
+pyyaml
+pydantic
+
+# Approval Inbox page + Resume Run calls  - ADR-0005
+fastapi
+uvicorn
+httpx
+jinja2
+
+# Tests and lint
+pytest
+pytest-cov
+ruff

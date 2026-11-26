@@ -1,0 +1,13 @@
+flowchart TD
+    DAG(["Task DAG approved at G-PLAN"]) --> SCH["Scheduler<br/>ready = dependencies done<br/>+ upstream stage gates approved"]
+    SCH --> Q[["Ready queue<br/>critical path first"]]
+    Q --> POOL{"Worker pool<br/>max_parallel_tasks<br/>max_parallel_llm_calls<br/>budget reserved per task"}
+    POOL --> J1["Langflow background job<br/>task or sub-agent"]
+    POOL --> J2["Langflow background job<br/>task or sub-agent"]
+    POOL --> J3["Langflow background job<br/>task or sub-agent"]
+    J1 & J2 & J3 --> DONE["Results + memory records"]
+    DONE --> STG{"All tasks of the<br/>stage done?"}
+    STG -->|no| SCH
+    STG -->|yes| GATE[/"Stage gate<br/>(Human Input, job suspended)"/]
+    GATE -->|approve| SCH
+    GATE -->|changes| SCH

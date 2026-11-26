@@ -1,0 +1,17 @@
+flowchart TD
+    PKG[/"G-PACKAGE approved"/] --> ENV["S14 A17 Local environment<br/>docker compose up: app, database, mocks · smoke test"]
+    ENV --> SEC["S14a A20 Security Tester<br/>own compose instance"]
+    ENV --> PRF["S14b A21 Performance Tester<br/>own compose instance"]
+    SEC --> ST["Static: SAST + secret scan<br/>bandit · semgrep · gitleaks"]
+    SEC --> SC["Supply chain<br/>pip-audit · licences · trivy image scan"]
+    SEC --> DA["Dynamic: OWASP ZAP<br/>API scan from openapi.yaml"]
+    SEC --> AZ["Authorization + threat tests<br/>roles, IDOR, threat-model IDs"]
+    ST & SC & DA & AZ --> GSEC[/"G-SECURITY<br/>critical never waived · high with reason"/]
+    PRF --> TG["Targets from NFRs<br/>p95 latency, throughput, error rate"]
+    TG --> LT["Load test: k6<br/>smoke · load · stress profiles"]
+    LT --> RP["Resource profile<br/>CPU, memory via docker stats"]
+    RP --> BL{"Baseline compare<br/>regression > 10 %?"}
+    BL --> GPF[/"G-PERF<br/>targets met or accepted with reason"/]
+    GSEC & GPF --> GL[/"G-LOCAL · you try the product<br/>with both reports in hand"/]
+    GSEC -->|"findings"| FIX["Back to the stage that owns the code"]
+    GPF -->|"misses target"| FIX

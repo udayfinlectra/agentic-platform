@@ -1,0 +1,18 @@
+flowchart TD
+    INT["A16 Integrator<br/>approved stage branches into topic"] --> REV["S11 Review · A8<br/>code, security, traceability in parallel"]
+    REV --> GRV[/"G-REVIEW"/]
+    GRV --> TR["S12 Test run · A9<br/>full suite, shards in parallel"] --> GTR[/"G-TESTRUN"/]
+    GTR --> PKG["S13 Package · A10<br/>Dockerfile, compose.yaml, release notes"] --> GPK[/"G-PACKAGE"/]
+    GPK --> LR["S14 Local environment · A17<br/>Docker Compose, smoke tests"]
+    LR --> SEC["S14a Security testing · A20"] --> GSEC[/"G-SECURITY"/]
+    LR --> PRF["S14b Performance testing · A21"] --> GPF[/"G-PERF"/]
+    GSEC & GPF --> GL[/"G-LOCAL<br/>you try the product"/]
+    GL --> RB["Rebase on latest base,<br/>re-test"]
+    RB --> PR["S15 Agent raises PR<br/>summary, trace, evidence, memory diff"]
+    PR --> CI{"Project CI green?"}
+    CI -->|no| FIXR["Rework on topic branch"]
+    CI -->|yes| GPR[/"G-PR · merge"/]
+    GPR --> CL["Clean up branches, worktrees, locks<br/>A15 memory update"]
+    CL --> GD[/"G-DELIVERY"/]
+    GRV & GTR & GPK & GSEC & GPF & GL -->|changes| FIXR
+    FIXR --> REV

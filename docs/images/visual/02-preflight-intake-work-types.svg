@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="730" viewBox="0 0 680 730" role="img" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>Preflight, intake and work types</title>
+<desc>Preflight check groups, intake with context, G-INTAKE, and the six work-type agents with branch, base and PR target.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#73726c" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<style>
+.p rect{fill:#EEEDFE;stroke:#534AB7}.p .t{fill:#3C3489}.p .u{fill:#534AB7}
+.g rect{fill:#FAEEDA;stroke:#854F0B}.g .t{fill:#633806}.g .u{fill:#854F0B}
+.e rect{fill:#FAECE7;stroke:#993C1D}.e .t{fill:#712B13}.e .u{fill:#993C1D}
+.d rect{fill:#F1EFE8;stroke:#5F5E5A}.d .t{fill:#444441}.d .u{fill:#5F5E5A}
+.k rect{fill:#E1F5EE;stroke:#0F6E56}.k .t{fill:#085041}.k .u{fill:#0F6E56}
+.pill rect{fill:#FAEEDA;stroke:#854F0B}.pill text{fill:#633806;font-size:12px;font-weight:500}
+.t{font-size:14px;font-weight:500}.u{font-size:12px}.n{font-size:12px;fill:#5F5E5A}
+.m{font-size:12px;fill:#444441;font-family:Consolas,Menlo,monospace}.mh{font-size:14px;font-weight:500;fill:#444441}
+.a{stroke:#73726c;stroke-width:1.5;fill:none}.da{stroke-dasharray:4 3}
+</style></defs>
+<rect width="680" height="730" fill="#ffffff"/>
+<g class="d"><rect x="40" y="30" width="600" height="56" rx="8" stroke-width="0.5"/><text class="t" x="340" y="53" text-anchor="middle">Stage P: Preflight</text><text class="u" x="340" y="73" text-anchor="middle">All checks run in parallel · nothing is installed automatically</text></g>
+<path d="M340 86 L340 101" class="a"/>
+<path d="M110 101 L570 101" class="a"/>
+<path d="M110 101 L110 114" class="a" marker-end="url(#arrow)"/>
+<path d="M263 101 L263 114" class="a" marker-end="url(#arrow)"/>
+<path d="M416 101 L416 114" class="a" marker-end="url(#arrow)"/>
+<path d="M570 101 L570 114" class="a" marker-end="url(#arrow)"/>
+<g class="d"><rect x="40" y="116" width="140" height="56" rx="8" stroke-width="0.5"/><text class="t" x="110" y="139" text-anchor="middle">Platform</text><text class="u" x="110" y="159" text-anchor="middle">venv, Langflow, API key</text></g>
+<g class="d"><rect x="193" y="116" width="140" height="56" rx="8" stroke-width="0.5"/><text class="t" x="263" y="139" text-anchor="middle">Git and GitHub</text><text class="u" x="263" y="159" text-anchor="middle">git, gh login, scopes</text></g>
+<g class="d"><rect x="346" y="116" width="140" height="56" rx="8" stroke-width="0.5"/><text class="t" x="416" y="139" text-anchor="middle">Target repo</text><text class="u" x="416" y="159" text-anchor="middle">access, clean, name free</text></g>
+<g class="d"><rect x="500" y="116" width="140" height="56" rx="8" stroke-width="0.5"/><text class="t" x="570" y="139" text-anchor="middle">Docker, Terraform</text><text class="u" x="570" y="159" text-anchor="middle">engine, compose, tf</text></g>
+<path d="M110 172 L110 187" class="a"/>
+<path d="M263 172 L263 187" class="a"/>
+<path d="M416 172 L416 187" class="a"/>
+<path d="M570 172 L570 187" class="a"/>
+<path d="M110 187 L570 187" class="a"/>
+<path d="M220 187 L220 204" class="a" marker-end="url(#arrow)"/>
+<path d="M540 187 L540 204" class="a da" marker-end="url(#arrow)"/>
+<g class="p"><rect x="40" y="206" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="229" text-anchor="middle">A11 Intake + A13 Context</text><text class="u" x="220" y="249" text-anchor="middle">Repo state, branches, open PRs, memory</text></g>
+<g class="e"><rect x="440" y="206" width="200" height="56" rx="8" stroke-width="0.5"/><text class="t" x="540" y="229" text-anchor="middle">E4 Prerequisites</text><text class="u" x="540" y="249" text-anchor="middle">If any check fails</text></g>
+<path d="M220 262 L220 290" class="a" marker-end="url(#arrow)"/>
+<g class="g"><rect x="40" y="292" width="600" height="56" rx="8" stroke-width="0.5"/><text class="t" x="340" y="315" text-anchor="middle">G-INTAKE · Work intake</text><text class="u" x="340" y="335" text-anchor="middle">Confirm type, branch name, scope, context summary · nothing touches git before this</text></g>
+<path d="M340 348 L340 363" class="a"/>
+<path d="M133 363 L547 363" class="a"/>
+<path d="M133 363 L133 376" class="a" marker-end="url(#arrow)"/>
+<path d="M340 363 L340 376" class="a" marker-end="url(#arrow)"/>
+<path d="M547 363 L547 376" class="a" marker-end="url(#arrow)"/>
+<g class="p"><rect x="40" y="378" width="186" height="88" rx="8" stroke-width="0.5"/><text class="t" x="133" y="401" text-anchor="middle">W1 New project</text><text class="u" x="133" y="421" text-anchor="middle">feature/initial-setup</text><text class="u" x="133" y="437" text-anchor="middle">from development (created)</text><text class="u" x="133" y="453" text-anchor="middle">PR → development</text></g>
+<g class="p"><rect x="247" y="378" width="186" height="88" rx="8" stroke-width="0.5"/><text class="t" x="340" y="401" text-anchor="middle">W2 Feature</text><text class="u" x="340" y="421" text-anchor="middle">feature/&lt;name&gt;</text><text class="u" x="340" y="437" text-anchor="middle">from development</text><text class="u" x="340" y="453" text-anchor="middle">PR → development</text></g>
+<g class="p"><rect x="454" y="378" width="186" height="88" rx="8" stroke-width="0.5"/><text class="t" x="547" y="401" text-anchor="middle">W3 Bug fix</text><text class="u" x="547" y="421" text-anchor="middle">bug_fix/&lt;name&gt;</text><text class="u" x="547" y="437" text-anchor="middle">from development</text><text class="u" x="547" y="453" text-anchor="middle">PR → development</text></g>
+<path d="M236 363 L236 476 L133 476 L133 484" class="a" marker-end="url(#arrow)"/>
+<path d="M236 476 L340 476 L340 484" class="a" marker-end="url(#arrow)"/>
+<path d="M443 363 L443 476 L547 476 L547 484" class="a" marker-end="url(#arrow)"/>
+<g class="p"><rect x="40" y="486" width="186" height="88" rx="8" stroke-width="0.5"/><text class="t" x="133" y="509" text-anchor="middle">W4 Hot fix</text><text class="u" x="133" y="529" text-anchor="middle">hot_fix/&lt;name&gt;</text><text class="u" x="133" y="545" text-anchor="middle">from main</text><text class="u" x="133" y="561" text-anchor="middle">PR → main only</text></g>
+<g class="p"><rect x="247" y="486" width="186" height="88" rx="8" stroke-width="0.5"/><text class="t" x="340" y="509" text-anchor="middle">W5 Infra</text><text class="u" x="340" y="529" text-anchor="middle">infra/&lt;name&gt;</text><text class="u" x="340" y="545" text-anchor="middle">Terraform, Docker provider</text><text class="u" x="340" y="561" text-anchor="middle">PR → development</text></g>
+<g class="p"><rect x="454" y="486" width="186" height="88" rx="8" stroke-width="0.5"/><text class="t" x="547" y="509" text-anchor="middle">W6 CI/CD</text><text class="u" x="547" y="529" text-anchor="middle">cicd/&lt;name&gt;</text><text class="u" x="547" y="545" text-anchor="middle">GitHub Actions</text><text class="u" x="547" y="561" text-anchor="middle">PR → development</text></g>
+<g class="d"><rect x="40" y="604" width="600" height="56" rx="8" stroke-width="0.5"/><text class="t" x="340" y="627" text-anchor="middle">Branch rules</text><text class="u" x="340" y="647" text-anchor="middle">kebab-case, ≤ 40 chars · tasks &lt;topic&gt;--&lt;task&gt; · sub-agents &lt;topic&gt;--&lt;agent&gt;-&lt;skill&gt;</text></g>
+<text class="n" x="340" y="690" text-anchor="middle">W5 and W6 also run after any merge when G-DELIVERY says proceed · back-merge of hot fixes stays manual</text>
+<text class="n" x="340.0" y="714" text-anchor="middle">Purple agents · teal skill sub-agents · amber human gates · coral exception gates · gray deterministic</text>
+</svg>

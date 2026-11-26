@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="840" viewBox="0 0 680 840" role="img" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>Stage and task pattern</title>
+<desc>Every task: budget, agent with skills, contract, checks, retries, commit, memory; every stage ends at its review gate.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#73726c" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<style>
+.p rect{fill:#EEEDFE;stroke:#534AB7}.p .t{fill:#3C3489}.p .u{fill:#534AB7}
+.g rect{fill:#FAEEDA;stroke:#854F0B}.g .t{fill:#633806}.g .u{fill:#854F0B}
+.e rect{fill:#FAECE7;stroke:#993C1D}.e .t{fill:#712B13}.e .u{fill:#993C1D}
+.d rect{fill:#F1EFE8;stroke:#5F5E5A}.d .t{fill:#444441}.d .u{fill:#5F5E5A}
+.k rect{fill:#E1F5EE;stroke:#0F6E56}.k .t{fill:#085041}.k .u{fill:#0F6E56}
+.pill rect{fill:#FAEEDA;stroke:#854F0B}.pill text{fill:#633806;font-size:12px;font-weight:500}
+.t{font-size:14px;font-weight:500}.u{font-size:12px}.n{font-size:12px;fill:#5F5E5A}
+.m{font-size:12px;fill:#444441;font-family:Consolas,Menlo,monospace}.mh{font-size:14px;font-weight:500;fill:#444441}
+.a{stroke:#73726c;stroke-width:1.5;fill:none}.da{stroke-dasharray:4 3}
+</style></defs>
+<rect width="680" height="840" fill="#ffffff"/>
+<g class="d"><rect x="190" y="30" width="300" height="56" rx="8" stroke-width="0.5"/><text class="t" x="340" y="53" text-anchor="middle">Task ready</text><text class="u" x="340" y="73" text-anchor="middle">dependencies done, gates approved</text></g>
+<path d="M340 86 L340 101 L220 101 L220 114" class="a" marker-end="url(#arrow)"/>
+<g class="d"><rect x="40" y="116" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="139" text-anchor="middle">Budget reservation</text><text class="u" x="220" y="159" text-anchor="middle">carved from the run budget</text></g>
+<g class="e"><rect x="440" y="116" width="200" height="56" rx="8" stroke-width="0.5"/><text class="t" x="540" y="139" text-anchor="middle">E1 Budget</text><text class="u" x="540" y="159" text-anchor="middle">raise budget or stop</text></g>
+<path d="M400 144 L438 144" class="a da" marker-end="url(#arrow)"/>
+<path d="M220 172 L220 200" class="a" marker-end="url(#arrow)"/>
+<g class="p"><rect x="40" y="202" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="225" text-anchor="middle">Agent with mapped skills</text><text class="u" x="220" y="245" text-anchor="middle">own branch and worktree, skill tools only</text></g>
+<g class="k"><rect x="440" y="202" width="200" height="56" rx="8" stroke-width="0.5"/><text class="t" x="540" y="225" text-anchor="middle">Skill sub-agents</text><text class="u" x="540" y="245" text-anchor="middle">optional, level 3</text></g>
+<path d="M400 215 L438 215" class="a" marker-end="url(#arrow)"/>
+<path d="M220 258 L220 286" class="a" marker-end="url(#arrow)"/>
+<g class="d"><rect x="40" y="288" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="311" text-anchor="middle">Contract gate</text><text class="u" x="220" y="331" text-anchor="middle">output matches its JSON schema</text></g>
+<g class="d"><rect x="440" y="288" width="200" height="56" rx="8" stroke-width="0.5"/><text class="t" x="540" y="311" text-anchor="middle">Retry router</text><text class="u" x="540" y="331" text-anchor="middle">attempt &lt; max: back to agent</text></g>
+<path d="M400 305 L438 305" class="a da" marker-end="url(#arrow)"/>
+<path d="M440 330 L415 330 L415 245 L402 245" class="a" marker-end="url(#arrow)"/>
+<path d="M220 344 L220 372" class="a" marker-end="url(#arrow)"/>
+<g class="d"><rect x="40" y="374" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="397" text-anchor="middle">Checks in parallel</text><text class="u" x="220" y="417" text-anchor="middle">scope, safety, naming, trace, tests</text></g>
+<g class="e"><rect x="440" y="374" width="200" height="56" rx="8" stroke-width="0.5"/><text class="t" x="540" y="397" text-anchor="middle">E2 Retries exhausted</text><text class="u" x="540" y="417" text-anchor="middle">guidance, hand fix, stop</text></g>
+<path d="M400 390 L425 390 L425 335 L438 335" class="a da" marker-end="url(#arrow)"/>
+<path d="M540 344 L540 372" class="a da" marker-end="url(#arrow)"/>
+<path d="M220 430 L220 458" class="a" marker-end="url(#arrow)"/>
+<g class="p"><rect x="40" y="460" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="483" text-anchor="middle">Commit on task branch</text><text class="u" x="220" y="503" text-anchor="middle">type(module): summary + Run-Id</text></g>
+<g class="e"><rect x="440" y="460" width="200" height="56" rx="8" stroke-width="0.5"/><text class="t" x="540" y="483" text-anchor="middle">E3 Security</text><text class="u" x="540" y="503" text-anchor="middle">send back or stop</text></g>
+<path d="M400 420 L428 420 L428 488 L438 488" class="a da" marker-end="url(#arrow)"/>
+<path d="M220 516 L220 544" class="a" marker-end="url(#arrow)"/>
+<g class="d"><rect x="40" y="546" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="569" text-anchor="middle">Memory record</text><text class="u" x="220" y="589" text-anchor="middle">runs/&lt;run-id&gt;/&lt;task&gt;.md</text></g>
+<path d="M220 602 L220 630" class="a" marker-end="url(#arrow)"/>
+<g class="g"><rect x="40" y="632" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="655" text-anchor="middle">Stage review gate</text><text class="u" x="220" y="675" text-anchor="middle">after all tasks of the stage · approve, changes, reject</text></g>
+<g class="d"><rect x="440" y="632" width="200" height="56" rx="8" stroke-width="0.5"/><text class="t" x="540" y="655" text-anchor="middle">Changes requested</text><text class="u" x="540" y="675" text-anchor="middle">comments go back to agent</text></g>
+<path d="M400 660 L438 660" class="a da" marker-end="url(#arrow)"/>
+<path d="M220 688 L220 716" class="a" marker-end="url(#arrow)"/>
+<g class="d"><rect x="40" y="718" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="741" text-anchor="middle">Dependent stages become ready</text><text class="u" x="220" y="761" text-anchor="middle">Scheduler starts the next tasks</text></g>
+<text class="n" x="340" y="800" text-anchor="middle">Dashed arrows are failure or rework paths · sub-agents never stop at a gate</text>
+<text class="n" x="340.0" y="824" text-anchor="middle">Purple agents · teal skill sub-agents · amber human gates · coral exception gates · gray deterministic</text>
+</svg>

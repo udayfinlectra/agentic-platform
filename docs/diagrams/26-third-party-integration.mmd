@@ -1,0 +1,19 @@
+flowchart TD
+    URS["S2 URS / S3 Requirements<br/>INT-001: provider, data out/in, auth, volume, cost ceiling"] --> Q{"Provider and test account<br/>known?"}
+    Q -->|no| OQ["Open question answered at G-URS"]
+    OQ --> ARC
+    Q -->|yes| ARC["S4 A18 skill integration-design<br/>port + adapter, mapping, retries, idempotency,<br/>webhooks, secret names, outbound hosts, fallback"]
+    ARC --> GA[/"G-ARCH"/]
+    GA --> GINT[/"G-INT · provider approval<br/>provider, data shared, cost"/]
+    GINT --> YOU(["You: create the provider account,<br/>accept its terms, get test-mode keys"])
+    GINT --> A19["S7c A19 Integration agent<br/>branch topic--a19-provider"]
+    A19 --> K1["client-from-spec<br/>official OpenAPI, pinned"]
+    A19 --> K2["adapter<br/>timeouts, retries, breaker"]
+    A19 --> K3["webhooks<br/>signature verification"]
+    A19 --> K4["contract-tests<br/>spec-driven mock in compose.yaml"]
+    K1 & K2 & K3 & K4 --> CHK{"Contract, resilience,<br/>security tests vs mock"}
+    CHK -->|fail| A19
+    CHK -->|pass| GIB[/"G-INTB · integration build"/]
+    GIB --> INT["A16 Integrator → topic branch"]
+    INT --> LOC["S14 local run: mock by default,<br/>sandbox once if you supplied test keys"]
+    LOC --> MEM["Memory: integrations.md"]

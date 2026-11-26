@@ -1,0 +1,33 @@
+flowchart TD
+    IN(["Need + target project"]) --> PF{"Stage P: Preflight"}
+    PF -->|missing| E4[/"E4 Prerequisites missing"/]
+    E4 -->|"fixed, re-check"| PF
+    PF -->|pass| IK["S1 A11 Intake + A13 Context"]
+    IK --> GI[/"G-INTAKE"/]
+    GI --> WT{"Work type"}
+    WT -->|"new / enhancement"| URS["S2 URS · A1 + A2"]
+    WT -->|"bug / hot fix"| BUG["S2b Bug investigation · A14"]
+    WT -->|"infra / pipeline"| GD
+    URS --> GU[/"G-URS"/] --> REQ["S3 Requirements · A3"] --> GR[/"G-REQ"/]
+    GR --> ARC["S4 Architecture · A18"] --> GA[/"G-ARCH"/]
+    GA --> GINT[/"G-INT · provider approval<br/>only when INT items exist"/] --> PLN["S5 Plan · A0"] --> GP[/"G-PLAN"/]
+    GP --> UX["S6 UX · A4"] --> GUX[/"G-UX"/] --> UI["S9 UI · A7"] --> GUI[/"G-UI"/]
+    GP --> BE["S7 Backend · A5"] --> GBE[/"G-BE"/] --> MW["S8 Middleware · A6"] --> GMW[/"G-MW"/]
+    GP --> TA["S10 Test authoring · A9"] --> GT[/"G-TESTS"/]
+    GP --> IB["S7c Integration build · A19"] --> GIB[/"G-INTB"/]
+    BUG --> GB[/"G-BUG"/] --> FIX["S7b Scoped fix · A5/A7"] --> GF[/"G-FIX"/]
+    GUI & GMW & GT & GIB & GF --> INT["A16 Integrator"]
+    INT --> REV["S11 Review · A8"] --> GRV[/"G-REVIEW"/]
+    GRV --> TR["S12 Test run · A9"] --> GTR[/"G-TESTRUN"/]
+    GTR --> PKG["S13 Package · A10"] --> GPK[/"G-PACKAGE"/]
+    GPK --> LR["S14 Local environment · A17<br/>start + smoke"]
+    LR --> SEC["S14a Security testing · A20"] --> GSEC[/"G-SECURITY"/]
+    LR --> PRF["S14b Performance testing · A21"] --> GPF[/"G-PERF"/]
+    GSEC & GPF --> GL[/"G-LOCAL"/]
+    GL --> PR["S15 PR raised by the work-type agent"] --> GPR[/"G-PR"/]
+    GPR --> GD[/"G-DELIVERY"/]
+    GD -->|skip| MEM
+    GD -->|proceed| INF["S17 W5 Infra · Terraform"] --> GIN[/"G-INFRA"/]
+    GD -->|proceed| CIC["S18 W6 CI/CD · GitHub Actions"] --> GCI[/"G-CICD"/]
+    GIN & GCI --> GAP[/"G-APPLY"/]
+    GAP --> MEM["A15 Memory Keeper + Run Summary"]

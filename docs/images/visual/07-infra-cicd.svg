@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="930" viewBox="0 0 680 930" role="img" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>Infra and CI/CD after the merge</title>
+<desc>G-DELIVERY decision, W5 Terraform with the Docker provider and W6 GitHub Actions in parallel, reviews, PRs, apply.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#73726c" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<style>
+.p rect{fill:#EEEDFE;stroke:#534AB7}.p .t{fill:#3C3489}.p .u{fill:#534AB7}
+.g rect{fill:#FAEEDA;stroke:#854F0B}.g .t{fill:#633806}.g .u{fill:#854F0B}
+.e rect{fill:#FAECE7;stroke:#993C1D}.e .t{fill:#712B13}.e .u{fill:#993C1D}
+.d rect{fill:#F1EFE8;stroke:#5F5E5A}.d .t{fill:#444441}.d .u{fill:#5F5E5A}
+.k rect{fill:#E1F5EE;stroke:#0F6E56}.k .t{fill:#085041}.k .u{fill:#0F6E56}
+.pill rect{fill:#FAEEDA;stroke:#854F0B}.pill text{fill:#633806;font-size:12px;font-weight:500}
+.t{font-size:14px;font-weight:500}.u{font-size:12px}.n{font-size:12px;fill:#5F5E5A}
+.m{font-size:12px;fill:#444441;font-family:Consolas,Menlo,monospace}.mh{font-size:14px;font-weight:500;fill:#444441}
+.a{stroke:#73726c;stroke-width:1.5;fill:none}.da{stroke-dasharray:4 3}
+</style></defs>
+<rect width="680" height="930" fill="#ffffff"/>
+<g class="d"><rect x="40" y="30" width="600" height="56" rx="8" stroke-width="0.5"/><text class="t" x="340" y="53" text-anchor="middle">Code merged into development</text><text class="u" x="340" y="73" text-anchor="middle">W5 and W6 read the code, Dockerfile, ports, data stores and memory</text></g>
+<path d="M340 86 L340 114" class="a" marker-end="url(#arrow)"/>
+<g class="g"><rect x="40" y="116" width="600" height="56" rx="8" stroke-width="0.5"/><text class="t" x="340" y="139" text-anchor="middle">G-DELIVERY · Infra and CI/CD?</text><text class="u" x="340" y="159" text-anchor="middle">both · infra only · CI/CD only · skip (skip ends the run after a memory update)</text></g>
+<path d="M340 172 L340 187" class="a"/>
+<path d="M180 187 L500 187" class="a"/>
+<path d="M180 187 L180 204" class="a" marker-end="url(#arrow)"/>
+<path d="M500 187 L500 204" class="a" marker-end="url(#arrow)"/>
+<g class="p"><rect x="40" y="206" width="280" height="56" rx="8" stroke-width="0.5"/><text class="t" x="180" y="229" text-anchor="middle">W5 Infra agent</text><text class="u" x="180" y="249" text-anchor="middle">infra/&lt;name&gt;</text></g>
+<g class="p"><rect x="360" y="206" width="280" height="56" rx="8" stroke-width="0.5"/><text class="t" x="500" y="229" text-anchor="middle">W6 CI/CD agent</text><text class="u" x="500" y="249" text-anchor="middle">cicd/&lt;name&gt;</text></g>
+<path d="M180 262 L180 290" class="a" marker-end="url(#arrow)"/>
+<path d="M500 262 L500 290" class="a" marker-end="url(#arrow)"/>
+<g class="p"><rect x="40" y="292" width="280" height="56" rx="8" stroke-width="0.5"/><text class="t" x="180" y="315" text-anchor="middle">Terraform</text><text class="u" x="180" y="335" text-anchor="middle">Docker provider, local state</text></g>
+<g class="p"><rect x="360" y="292" width="280" height="56" rx="8" stroke-width="0.5"/><text class="t" x="500" y="315" text-anchor="middle">GitHub Actions</text><text class="u" x="500" y="335" text-anchor="middle">lint, test, build image, scan</text></g>
+<path d="M180 348 L180 376" class="a" marker-end="url(#arrow)"/>
+<path d="M500 348 L500 376" class="a" marker-end="url(#arrow)"/>
+<g class="d"><rect x="40" y="378" width="280" height="56" rx="8" stroke-width="0.5"/><text class="t" x="180" y="401" text-anchor="middle">fmt · validate · tflint · checkov</text><text class="u" x="180" y="421" text-anchor="middle">fix and repeat until clean</text></g>
+<g class="d"><rect x="360" y="378" width="280" height="56" rx="8" stroke-width="0.5"/><text class="t" x="500" y="401" text-anchor="middle">actionlint · dry run</text><text class="u" x="500" y="421" text-anchor="middle">no stored keys</text></g>
+<path d="M180 434 L180 462" class="a" marker-end="url(#arrow)"/>
+<path d="M500 434 L500 462" class="a" marker-end="url(#arrow)"/>
+<g class="d"><rect x="40" y="464" width="280" height="56" rx="8" stroke-width="0.5"/><text class="t" x="180" y="487" text-anchor="middle">terraform plan</text><text class="u" x="180" y="507" text-anchor="middle">against local Docker</text></g>
+<g class="d"><rect x="360" y="464" width="280" height="56" rx="8" stroke-width="0.5"/><text class="t" x="500" y="487" text-anchor="middle">First run on the PR</text><text class="u" x="500" y="507" text-anchor="middle">evidence for the review</text></g>
+<path d="M180 520 L180 548" class="a" marker-end="url(#arrow)"/>
+<path d="M500 520 L500 548" class="a" marker-end="url(#arrow)"/>
+<g class="g"><rect x="40" y="550" width="280" height="56" rx="8" stroke-width="0.5"/><text class="t" x="180" y="573" text-anchor="middle">G-INFRA · Plan review</text><text class="u" x="180" y="593" text-anchor="middle">E6 if it destroys or replaces</text></g>
+<g class="g"><rect x="360" y="550" width="280" height="56" rx="8" stroke-width="0.5"/><text class="t" x="500" y="573" text-anchor="middle">G-CICD · Pipeline review</text><text class="u" x="500" y="593" text-anchor="middle">tech lead</text></g>
+<path d="M180 606 L180 634" class="a" marker-end="url(#arrow)"/>
+<path d="M500 606 L500 634" class="a" marker-end="url(#arrow)"/>
+<g class="p"><rect x="40" y="636" width="280" height="56" rx="8" stroke-width="0.5"/><text class="t" x="180" y="659" text-anchor="middle">PR infra/&lt;name&gt;</text><text class="u" x="180" y="679" text-anchor="middle">→ development · G-PR merge</text></g>
+<g class="p"><rect x="360" y="636" width="280" height="56" rx="8" stroke-width="0.5"/><text class="t" x="500" y="659" text-anchor="middle">PR cicd/&lt;name&gt;</text><text class="u" x="500" y="679" text-anchor="middle">→ development · G-PR merge</text></g>
+<path d="M180 692 L180 707" class="a"/>
+<path d="M500 692 L500 707" class="a"/>
+<path d="M180 707 L500 707" class="a"/>
+<path d="M340 707 L340 720" class="a" marker-end="url(#arrow)"/>
+<g class="g"><rect x="40" y="722" width="600" height="56" rx="8" stroke-width="0.5"/><text class="t" x="340" y="745" text-anchor="middle">G-APPLY · Apply and first deploy</text><text class="u" x="340" y="765" text-anchor="middle">terraform apply on local Docker (cloud profile later: through the pipeline)</text></g>
+<path d="M180 778 L180 806" class="a" marker-end="url(#arrow)"/>
+<g class="d"><rect x="40" y="808" width="280" height="56" rx="8" stroke-width="0.5"/><text class="t" x="180" y="831" text-anchor="middle">Smoke test</text><text class="u" x="180" y="851" text-anchor="middle">roll back to previous image on failure</text></g>
+<g class="d"><rect x="360" y="808" width="280" height="56" rx="8" stroke-width="0.5"/><text class="t" x="500" y="831" text-anchor="middle">Memory updated</text><text class="u" x="500" y="851" text-anchor="middle">infra.md and pipelines.md</text></g>
+<path d="M320 836 L358 836" class="a" marker-end="url(#arrow)"/>
+<text class="n" x="340.0" y="904" text-anchor="middle">Purple agents · teal skill sub-agents · amber human gates · coral exception gates · gray deterministic</text>
+</svg>

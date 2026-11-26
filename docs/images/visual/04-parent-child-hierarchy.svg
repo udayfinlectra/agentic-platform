@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="620" viewBox="0 0 680 620" role="img" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>Parent–child hierarchy</title>
+<desc>Orchestrator, work-type agent, stage agents and their skill sub-agents; what flows down and up.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#73726c" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<style>
+.p rect{fill:#EEEDFE;stroke:#534AB7}.p .t{fill:#3C3489}.p .u{fill:#534AB7}
+.g rect{fill:#FAEEDA;stroke:#854F0B}.g .t{fill:#633806}.g .u{fill:#854F0B}
+.e rect{fill:#FAECE7;stroke:#993C1D}.e .t{fill:#712B13}.e .u{fill:#993C1D}
+.d rect{fill:#F1EFE8;stroke:#5F5E5A}.d .t{fill:#444441}.d .u{fill:#5F5E5A}
+.k rect{fill:#E1F5EE;stroke:#0F6E56}.k .t{fill:#085041}.k .u{fill:#0F6E56}
+.pill rect{fill:#FAEEDA;stroke:#854F0B}.pill text{fill:#633806;font-size:12px;font-weight:500}
+.t{font-size:14px;font-weight:500}.u{font-size:12px}.n{font-size:12px;fill:#5F5E5A}
+.m{font-size:12px;fill:#444441;font-family:Consolas,Menlo,monospace}.mh{font-size:14px;font-weight:500;fill:#444441}
+.a{stroke:#73726c;stroke-width:1.5;fill:none}.da{stroke-dasharray:4 3}
+</style></defs>
+<rect width="680" height="620" fill="#ffffff"/>
+<g class="d"><rect x="190" y="30" width="300" height="56" rx="8" stroke-width="0.5"/><text class="t" x="340" y="53" text-anchor="middle">L0 Orchestrator</text><text class="u" x="340" y="73" text-anchor="middle">Scheduler · Preflight · gates</text></g>
+<path d="M340 86 L340 114" class="a" marker-end="url(#arrow)"/>
+<g class="p"><rect x="190" y="116" width="300" height="56" rx="8" stroke-width="0.5"/><text class="t" x="340" y="139" text-anchor="middle">L1 W2 Feature agent</text><text class="u" x="340" y="159" text-anchor="middle">Owns the topic branch, PR and stage gates</text></g>
+<path d="M340 172 L340 187" class="a"/>
+<path d="M130 187 L550 187" class="a"/>
+<path d="M130 187 L130 204" class="a" marker-end="url(#arrow)"/>
+<path d="M340 187 L340 204" class="a" marker-end="url(#arrow)"/>
+<path d="M550 187 L550 204" class="a" marker-end="url(#arrow)"/>
+<g class="p"><rect x="40" y="206" width="180" height="56" rx="8" stroke-width="0.5"/><text class="t" x="130" y="229" text-anchor="middle">L2 A5 Backend</text><text class="u" x="130" y="249" text-anchor="middle">owns one stage task</text></g>
+<g class="k"><rect x="60" y="290" width="160" height="40" rx="8" stroke-width="0.5"/><text class="t" x="140" y="315" text-anchor="middle">sqlalchemy-models</text></g>
+<path d="M50 310 L58 310" class="a" marker-end="url(#arrow)"/>
+<g class="k"><rect x="60" y="340" width="160" height="40" rx="8" stroke-width="0.5"/><text class="t" x="140" y="365" text-anchor="middle">fastapi-backend</text></g>
+<path d="M50 360 L58 360" class="a" marker-end="url(#arrow)"/>
+<g class="k"><rect x="60" y="390" width="160" height="40" rx="8" stroke-width="0.5"/><text class="t" x="140" y="415" text-anchor="middle">db-migrations</text></g>
+<path d="M50 410 L58 410" class="a" marker-end="url(#arrow)"/>
+<path d="M50 262 L50 410" class="a"/>
+<g class="p"><rect x="250" y="206" width="180" height="56" rx="8" stroke-width="0.5"/><text class="t" x="340" y="229" text-anchor="middle">L2 A18 Architect</text><text class="u" x="340" y="249" text-anchor="middle">owns one stage task</text></g>
+<g class="k"><rect x="270" y="290" width="160" height="40" rx="8" stroke-width="0.5"/><text class="t" x="350" y="315" text-anchor="middle">solution-architecture</text></g>
+<path d="M260 310 L268 310" class="a" marker-end="url(#arrow)"/>
+<g class="k"><rect x="270" y="340" width="160" height="40" rx="8" stroke-width="0.5"/><text class="t" x="350" y="365" text-anchor="middle">api-design</text></g>
+<path d="M260 360 L268 360" class="a" marker-end="url(#arrow)"/>
+<g class="k"><rect x="270" y="390" width="160" height="40" rx="8" stroke-width="0.5"/><text class="t" x="350" y="415" text-anchor="middle">data-modeling</text></g>
+<path d="M260 410 L268 410" class="a" marker-end="url(#arrow)"/>
+<path d="M260 262 L260 410" class="a"/>
+<g class="p"><rect x="460" y="206" width="180" height="56" rx="8" stroke-width="0.5"/><text class="t" x="550" y="229" text-anchor="middle">L2 A8 Review</text><text class="u" x="550" y="249" text-anchor="middle">owns one stage task</text></g>
+<g class="k"><rect x="480" y="290" width="160" height="40" rx="8" stroke-width="0.5"/><text class="t" x="560" y="315" text-anchor="middle">code-review</text></g>
+<path d="M470 310 L478 310" class="a" marker-end="url(#arrow)"/>
+<g class="k"><rect x="480" y="340" width="160" height="40" rx="8" stroke-width="0.5"/><text class="t" x="560" y="365" text-anchor="middle">security-review</text></g>
+<path d="M470 360 L478 360" class="a" marker-end="url(#arrow)"/>
+<g class="k"><rect x="480" y="390" width="160" height="40" rx="8" stroke-width="0.5"/><text class="t" x="560" y="415" text-anchor="middle">traceability-check</text></g>
+<path d="M470 410 L478 410" class="a" marker-end="url(#arrow)"/>
+<path d="M470 262 L470 410" class="a"/>
+<g class="d"><rect x="40" y="460" width="186" height="56" rx="8" stroke-width="0.5"/><text class="t" x="133" y="483" text-anchor="middle">Flows down</text><text class="u" x="133" y="503" text-anchor="middle">scope, permissions, budget</text></g>
+<g class="d"><rect x="247" y="460" width="186" height="56" rx="8" stroke-width="0.5"/><text class="t" x="340" y="483" text-anchor="middle">Flows up</text><text class="u" x="340" y="503" text-anchor="middle">results, evidence, memory</text></g>
+<g class="d"><rect x="454" y="460" width="186" height="56" rx="8" stroke-width="0.5"/><text class="t" x="547" y="483" text-anchor="middle">Stage gates</text><text class="u" x="547" y="503" text-anchor="middle">owned by level 1</text></g>
+<text class="n" x="340" y="546" text-anchor="middle">One parent per agent · siblings never talk or share files · a parent answers for its children</text>
+<text class="n" x="340" y="568" text-anchor="middle">L3 sub-agents are leaves: own branch &lt;topic&gt;--&lt;agent&gt;-&lt;skill&gt;, own Langflow job, never pause</text>
+<text class="n" x="340.0" y="600" text-anchor="middle">Purple agents · teal skill sub-agents · amber human gates · coral exception gates · gray deterministic</text>
+</svg>

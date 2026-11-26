@@ -1,0 +1,10 @@
+flowchart TD
+    P["Stage agent, e.g. A5 Backend<br/>scope backend/**"] --> SPLIT{"Split by skill<br/>from the approved plan"}
+    SPLIT --> S1["sqlalchemy-models<br/>backend/models/**"]
+    S1 --> S2["fastapi-backend<br/>backend/routes/**"]
+    S1 --> S3["db-migrations<br/>backend/migrations/**"]
+    S2 --> C2{"skill checks"}
+    S3 --> C3{"skill checks"}
+    S1 --> C1{"skill checks"}
+    C1 & C2 & C3 --> BACK["Parent validates results<br/>against its contract"]
+    BACK --> GATE[/"Stage gate G-BE"/]

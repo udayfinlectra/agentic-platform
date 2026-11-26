@@ -1,0 +1,22 @@
+sequenceDiagram
+    autonumber
+    participant S as Scheduler
+    participant LF as Langflow job
+    participant G as Human Input node
+    participant RS as Run store
+    participant IN as Approval Inbox
+    participant H as Reviewer
+    participant M as A15 Memory Keeper
+
+    S->>LF: POST /api/v2/workflows (mode background)
+    LF->>RS: write gate request (artifacts, hashes, branch head)
+    LF->>G: stage reaches its gate
+    G-->>LF: pause, job SUSPENDED, checkpoint stored
+    S->>S: other stages keep running as separate jobs
+    IN->>LF: GET /api/v2/workflows/pending
+    H->>IN: review pack, decide, comment
+    IN->>RS: verify hashes unchanged, write decision
+    IN->>LF: POST /api/v2/workflows/{job_id}/resume
+    G-->>LF: chosen branch continues
+    LF->>M: record decision in memory
+    LF-->>S: stage approved, sent back, or stopped

@@ -44,3 +44,6 @@ htmlcov/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Spike local state
+spikes/**/state.json
