@@ -1,21 +1,18 @@
-flowchart LR
-    IN(["run ref"]) --> BG{"Budget Gate"}
-    BG -->|ok| AG["Claude Agent<br/>agent_id = aNN"]
+flowchart TD
+    R(["Task ready"]) --> BG{"Budget reservation"}
     BG -->|over| E1[/"E1 Budget"/]
-    E1 -->|"raise budget"| AG
-    E1 -->|stop| STOP["Stop Run"]
-    AG --> CG{"Contract Gate"}
-    CG -->|pass| SC{"Stage Checks"}
-    CG -->|fail| RR{"Retry Router<br/>attempt < max?"}
+    BG -->|ok| AG["Agent with mapped skills<br/>own branch + worktree"]
+    AG -.-> SUB["Skill sub-agents (optional)"]
+    AG --> CG{"Contract gate"}
+    CG -->|fail| RR{"Retry router"}
+    CG -->|pass| SC{"Checks in parallel"}
     SC -->|fail| RR
-    SC -->|"security fail"| E3[/"E3 Security"/]
-    RR -->|yes| AG
-    RR -->|no| E2[/"E2 Retries exhausted"/]
-    E2 -->|"guidance / hand fix"| AG
-    E2 -->|stop| STOP
-    E3 -->|"send back"| AG
-    E3 -->|stop| STOP
-    SC -->|pass| GATE[/"Stage gate Gn"/]
-    GATE -->|approve| OUT(["next stage"])
-    GATE -->|"request changes<br/>(comments = feedback)"| AG
-    GATE -->|reject| STOP
+    SC -->|security| E3[/"E3 Security"/]
+    RR -->|"attempt < max"| AG
+    RR -->|"used up"| E2[/"E2 Retries exhausted"/]
+    SC -->|pass| CM["Commit on task branch"] --> MR["Memory record"]
+    MR --> ALL{"All tasks of the stage done?"}
+    ALL -->|no| WAIT(["wait for sibling tasks"])
+    ALL -->|yes| SG[/"Stage review gate"/]
+    SG -->|approve| NEXT(["Dependent stages ready"])
+    SG -->|changes| AG

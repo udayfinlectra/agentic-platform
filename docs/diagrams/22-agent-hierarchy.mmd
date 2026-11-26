@@ -1,0 +1,15 @@
+flowchart TD
+    O["L0 Orchestrator<br/>Scheduler · Preflight · gates"] --> W["L1 Work-type agent W2<br/>topic branch · PR · stage gates"]
+    W --> M1["L2 A18 Architect"]
+    W --> M2["L2 A5 Backend"]
+    W --> M3["L2 A8 Review"]
+    M1 --> C1["L3 api-design"]
+    M1 --> C2["L3 data-modeling"]
+    M2 --> C3["L3 fastapi-backend"]
+    M2 --> C4["L3 db-migrations"]
+    M3 --> C5["L3 security-review"]
+    C1 & C2 -.->|results| M1
+    C3 & C4 -.->|results| M2
+    C5 -.->|findings| M3
+    M1 & M2 & M3 -.->|"stage results"| W
+    W -.->|"PR, summary, evidence"| O

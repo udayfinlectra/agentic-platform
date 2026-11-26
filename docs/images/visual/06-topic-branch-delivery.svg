@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="1020" viewBox="0 0 680 1020" role="img" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>Topic-branch delivery</title>
+<desc>From integrated code to merged PR: review, tests, package, local environment, security and performance tests, local acceptance, rebase, PR, merge, memory.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#73726c" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<style>
+.p rect{fill:#EEEDFE;stroke:#534AB7}.p .t{fill:#3C3489}.p .u{fill:#534AB7}
+.g rect{fill:#FAEEDA;stroke:#854F0B}.g .t{fill:#633806}.g .u{fill:#854F0B}
+.e rect{fill:#FAECE7;stroke:#993C1D}.e .t{fill:#712B13}.e .u{fill:#993C1D}
+.d rect{fill:#F1EFE8;stroke:#5F5E5A}.d .t{fill:#444441}.d .u{fill:#5F5E5A}
+.k rect{fill:#E1F5EE;stroke:#0F6E56}.k .t{fill:#085041}.k .u{fill:#0F6E56}
+.pill rect{fill:#FAEEDA;stroke:#854F0B}.pill text{fill:#633806;font-size:12px;font-weight:500}
+.t{font-size:14px;font-weight:500}.u{font-size:12px}.n{font-size:12px;fill:#5F5E5A}
+.m{font-size:12px;fill:#444441;font-family:Consolas,Menlo,monospace}.mh{font-size:14px;font-weight:500;fill:#444441}
+.a{stroke:#73726c;stroke-width:1.5;fill:none}.da{stroke-dasharray:4 3}
+</style></defs>
+<rect width="680" height="1020" fill="#ffffff"/>
+<g class="d"><rect x="40" y="30" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="53" text-anchor="middle">A16 Integrator</text><text class="u" x="220" y="73" text-anchor="middle">all approved task branches merged into topic</text></g>
+<path d="M220 86 L220 114" class="a" marker-end="url(#arrow)"/>
+<g class="p"><rect x="40" y="116" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="139" text-anchor="middle">A8 Review</text><text class="u" x="220" y="159" text-anchor="middle">bandit, semgrep, gitleaks, then 3 sub-agents</text></g>
+<g class="g"><rect x="440" y="116" width="200" height="56" rx="8" stroke-width="0.5"/><text class="t" x="540" y="139" text-anchor="middle">G-REVIEW</text><text class="u" x="540" y="159" text-anchor="middle">tech lead</text></g>
+<path d="M400 144 L438 144" class="a" marker-end="url(#arrow)"/>
+<path d="M540 172 L540 187 L220 187 L220 200" class="a" marker-end="url(#arrow)"/>
+<g class="p"><rect x="40" y="202" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="225" text-anchor="middle">A9 Test run</text><text class="u" x="220" y="245" text-anchor="middle">full suite on topic head, shards in parallel</text></g>
+<g class="g"><rect x="440" y="202" width="200" height="56" rx="8" stroke-width="0.5"/><text class="t" x="540" y="225" text-anchor="middle">G-TESTRUN</text><text class="u" x="540" y="245" text-anchor="middle">QA lead</text></g>
+<path d="M400 230 L438 230" class="a" marker-end="url(#arrow)"/>
+<path d="M540 258 L540 273 L220 273 L220 286" class="a" marker-end="url(#arrow)"/>
+<g class="p"><rect x="40" y="288" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="311" text-anchor="middle">A10 Package</text><text class="u" x="220" y="331" text-anchor="middle">Dockerfile, compose.yaml, trivy image scan</text></g>
+<g class="g"><rect x="440" y="288" width="200" height="56" rx="8" stroke-width="0.5"/><text class="t" x="540" y="311" text-anchor="middle">G-PACKAGE</text><text class="u" x="540" y="331" text-anchor="middle">tech lead</text></g>
+<path d="M400 316 L438 316" class="a" marker-end="url(#arrow)"/>
+<path d="M540 344 L540 359 L220 359 L220 372" class="a" marker-end="url(#arrow)"/>
+<g class="d"><rect x="40" y="374" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="397" text-anchor="middle">A17 Local environment</text><text class="u" x="220" y="417" text-anchor="middle">Docker Compose up, smoke test</text></g>
+<path d="M220 430 L220 458" class="a" marker-end="url(#arrow)"/>
+<g class="p"><rect x="40" y="460" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="483" text-anchor="middle">A20 Security ∥ A21 Performance</text><text class="u" x="220" y="503" text-anchor="middle">ZAP, authz, threats · k6, baseline</text></g>
+<g class="g"><rect x="440" y="460" width="200" height="56" rx="8" stroke-width="0.5"/><text class="t" x="540" y="483" text-anchor="middle">G-SECURITY · G-PERF</text><text class="u" x="540" y="503" text-anchor="middle">tech lead</text></g>
+<path d="M400 488 L438 488" class="a" marker-end="url(#arrow)"/>
+<path d="M540 516 L540 531 L220 531 L220 544" class="a" marker-end="url(#arrow)"/>
+<g class="d"><rect x="40" y="546" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="569" text-anchor="middle">Local acceptance</text><text class="u" x="220" y="589" text-anchor="middle">you try the product with both reports</text></g>
+<g class="g"><rect x="440" y="546" width="200" height="56" rx="8" stroke-width="0.5"/><text class="t" x="540" y="569" text-anchor="middle">G-LOCAL</text><text class="u" x="540" y="589" text-anchor="middle">product owner</text></g>
+<path d="M400 574 L438 574" class="a" marker-end="url(#arrow)"/>
+<path d="M540 602 L540 617 L220 617 L220 630" class="a" marker-end="url(#arrow)"/>
+<g class="p"><rect x="40" y="632" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="655" text-anchor="middle">Rebase and re-test</text><text class="u" x="220" y="675" text-anchor="middle">on the latest development</text></g>
+<path d="M220 688 L220 716" class="a" marker-end="url(#arrow)"/>
+<g class="p"><rect x="40" y="718" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="741" text-anchor="middle">Raise PR (agent)</text><text class="u" x="220" y="761" text-anchor="middle">gh pr create · project CI must be green</text></g>
+<g class="g"><rect x="440" y="718" width="200" height="56" rx="8" stroke-width="0.5"/><text class="t" x="540" y="741" text-anchor="middle">G-PR</text><text class="u" x="540" y="761" text-anchor="middle">merge, tech lead</text></g>
+<path d="M400 746 L438 746" class="a" marker-end="url(#arrow)"/>
+<path d="M540 774 L540 789 L220 789 L220 802" class="a" marker-end="url(#arrow)"/>
+<g class="d"><rect x="40" y="804" width="360" height="56" rx="8" stroke-width="0.5"/><text class="t" x="220" y="827" text-anchor="middle">Clean up + A15 Memory</text><text class="u" x="220" y="847" text-anchor="middle">branches, worktrees, locks; memory updated</text></g>
+<g class="g"><rect x="440" y="804" width="200" height="56" rx="8" stroke-width="0.5"/><text class="t" x="540" y="827" text-anchor="middle">G-DELIVERY</text><text class="u" x="540" y="847" text-anchor="middle">infra and CI/CD?</text></g>
+<path d="M400 832 L438 832" class="a" marker-end="url(#arrow)"/>
+<g class="d"><rect x="40" y="894" width="290" height="56" rx="8" stroke-width="0.5"/><text class="t" x="185" y="917" text-anchor="middle">Any failure or changes</text><text class="u" x="185" y="937" text-anchor="middle">back to the topic branch for rework</text></g>
+<g class="p"><rect x="350" y="894" width="290" height="56" rx="8" stroke-width="0.5"/><text class="t" x="495" y="917" text-anchor="middle">Hot fix</text><text class="u" x="495" y="937" text-anchor="middle">same steps, PR → main only</text></g>
+<text class="n" x="340.0" y="992" text-anchor="middle">Purple agents · teal skill sub-agents · amber human gates · coral exception gates · gray deterministic</text>
+</svg>

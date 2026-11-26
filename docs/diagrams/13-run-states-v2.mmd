@@ -1,16 +1,22 @@
 stateDiagram-v2
-    [*] --> running : Start Run
-    running --> running : stage passed, gate off
-    running --> retrying : checks failed, attempt < max
-    retrying --> running : agent fixed output
-    running --> awaiting_approval : stage gate or exception gate opened
-    retrying --> awaiting_approval : attempts used up (E2)
-    awaiting_approval --> running : approved
-    awaiting_approval --> changes_requested : changes requested
-    changes_requested --> running : agent reworks with comments
-    changes_requested --> awaiting_approval : max change rounds reached (E2)
-    awaiting_approval --> failed : rejected / stopped
-    running --> completed : app launched after G7
-    completed --> stopped : app_cli stop
+    [*] --> preflight
+    preflight --> awaiting_approval : E4
+    preflight --> intake : pass
+    intake --> awaiting_approval : G-INTAKE
+    awaiting_approval --> executing : approved
+    executing --> executing : stages run in parallel, memory updated
+    executing --> awaiting_approval : stage gate or exception gate
+    executing --> integrating : approved stage branches ready
+    integrating --> executing : merged
+    integrating --> awaiting_approval : E5
+    awaiting_approval --> changes_requested : changes
+    changes_requested --> executing : stage agent reworks
+    executing --> pr_open : G-LOCAL approved, PR raised
+    pr_open --> awaiting_approval : G-PR
+    awaiting_approval --> delivery : merged, G-DELIVERY proceed
+    awaiting_approval --> completed : merged, G-DELIVERY skip
+    delivery --> awaiting_approval : G-INFRA, G-CICD, G-APPLY
+    delivery --> completed : applied and smoke-tested
+    awaiting_approval --> failed : rejected
+    completed --> [*]
     failed --> [*]
-    stopped --> [*]

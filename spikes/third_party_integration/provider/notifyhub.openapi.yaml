@@ -1,0 +1,98 @@
+# Fictional third-party email provider used by the integration spike.
+# In a real project this file is the provider's official OpenAPI spec, pinned to a version,
+# with its source URL recorded in .agentic/memory/integrations.md.
+openapi: 3.0.3
+info:
+  title: NotifyHub Email API
+  version: "2026-10-01"
+servers:
+  - url: https://api.notifyhub.example/v1
+    description: production (never used by agents)
+  - url: https://sandbox.notifyhub.example/v1
+    description: sandbox (test-mode keys only)
+security:
+  - bearerAuth: []
+paths:
+  /messages:
+    post:
+      operationId: sendMessage
+      summary: Send an email
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string, minLength: 8, maxLength: 64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SendRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Message" }
+              example: { id: "msg_0001", status: queued, to: "employee@example.com" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429":
+          description: Rate limited
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /messages/{id}:
+    get:
+      operationId: getMessage
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Message
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Message" }
+              example: { id: "msg_0001", status: delivered, to: "employee@example.com" }
+        "404": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    SendRequest:
+      type: object
+      additionalProperties: false
+      required: [to, subject, text]
+      properties:
+        to: { type: string, format: email }
+        subject: { type: string, minLength: 1, maxLength: 200 }
+        text: { type: string, minLength: 1 }
+    Message:
+      type: object
+      required: [id, status, to]
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [queued, sent, delivered, failed] }
+        to: { type: string }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+    DeliveryEvent:
+      description: Webhook body; signed with HMAC-SHA256 in the NotifyHub-Signature header (hex of body)
+      type: object
+      required: [event, message_id, occurred_at]
+      properties:
+        event: { type: string, enum: [delivered, bounced, failed] }
+        message_id: { type: string }
+        occurred_at: { type: string, format: date-time }

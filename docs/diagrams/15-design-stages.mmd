@@ -1,0 +1,32 @@
+flowchart TD
+    subgraph S2["S2 URS"]
+        N(["Need + context + template"]) --> A1["A1 URS Author<br/>urs-scope · urs-writing · nfr-elicitation"]
+        A1 --> C1{"Checks C01–C12"}
+        C1 -->|fail| A1
+        C1 -->|pass| A2["A2 URS Validator<br/>separate prompt, high effort"]
+        A2 -->|"fail"| A1
+    end
+    A2 -->|"pass / needs clarification"| GU[/"G-URS<br/>open questions answered"/]
+    GU -->|changes| A1
+    GU -->|approve| A3
+    subgraph S3["S3 Requirements"]
+        A3["A3 Requirements Analyst<br/>FR · NFR · AC · data · API"] --> C3{"Trace to URS,<br/>AC in Gherkin"}
+        C3 -->|fail| A3
+    end
+    C3 -->|pass| GR[/"G-REQ"/]
+    GR -->|changes| A3
+    GR -->|approve| A18
+    subgraph S4["S4 Architecture"]
+        A18["A18 Architect<br/>solution · data-model · api-design · security · deployment"] --> C4{"FR/NFR mapped,<br/>OpenAPI valid, ERD ok"}
+        C4 -->|fail| A18
+    end
+    C4 -->|pass| GA[/"G-ARCH"/]
+    GA -->|changes| A18
+    GA -->|approve| A0
+    subgraph S5["S5 Plan"]
+        A0["A0 Planner<br/>task-dag-planning · file-scope-allocation · cost-estimation"] --> C5{"Acyclic, coverage,<br/>disjoint scopes, budget"}
+        C5 -->|fail| A0
+    end
+    C5 -->|pass| GP[/"G-PLAN"/]
+    GP -->|changes| A0
+    GP -->|approve| BUILD(["Build stages start in parallel"])

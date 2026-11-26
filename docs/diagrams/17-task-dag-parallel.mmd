@@ -1,0 +1,9 @@
+flowchart LR
+    CTX["S1 Intake + Context"] --> GI[/"G-INTAKE"/] --> URS["S2 URS"] --> GU[/"G-URS"/] --> REQ["S3 Requirements"] --> GR[/"G-REQ"/] --> ARC["S4 Architecture"] --> GA[/"G-ARCH"/] --> PLN["S5 Plan"] --> GP[/"G-PLAN"/]
+    GP --> UX["S6 UX"] --> GUX[/"G-UX"/] --> UI["S9 UI<br/>sub-agent per screen"] --> GUI[/"G-UI"/]
+    GP --> BE1["S7 Backend: leave<br/>3 sub-agents"]
+    GP --> BE2["S7 Backend: notify<br/>2 sub-agents"]
+    BE1 & BE2 --> GBE[/"G-BE"/] --> MW["S8 Middleware"] --> GMW[/"G-MW"/]
+    GP --> TA["S10 Test authoring<br/>sub-agent per module"] --> GT[/"G-TESTS"/]
+    GUI & GMW & GT --> INT["A16 Integrator"]
+    INT --> REV["S11 Review"] --> GRV[/"G-REVIEW"/] --> TR["S12 Test run"] --> GTR[/"G-TESTRUN"/] --> PKG["S13 Package"] --> GPK[/"G-PACKAGE"/] --> LR["S14 Local run"] --> GL[/"G-LOCAL"/] --> PR["S15 PR"] --> GPR[/"G-PR"/]

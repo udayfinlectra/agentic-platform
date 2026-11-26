@@ -1,0 +1,25 @@
+gitGraph
+    commit id: "initial"
+    branch development
+    checkout development
+    branch feature/initial-setup
+    commit id: "design docs"
+    commit id: "code + tests"
+    checkout development
+    merge feature/initial-setup id: "G-PR"
+    branch infra/initial-local-environment
+    commit id: "terraform"
+    checkout development
+    branch cicd/initial-pipelines
+    commit id: "workflows"
+    checkout development
+    merge infra/initial-local-environment
+    merge cicd/initial-pipelines
+    checkout main
+    merge development id: "release (manual)"
+    branch hot_fix/login-500-error
+    commit id: "hot fix"
+    checkout main
+    merge hot_fix/login-500-error
+    checkout development
+    merge main id: "back-merge (manual)"

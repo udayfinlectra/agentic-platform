@@ -1,0 +1,14 @@
+flowchart TD
+    TB(["Topic branch"]) --> PLAN["A0 assigns disjoint file scopes<br/>from architecture module boundaries"]
+    PLAN --> LOCK{"Lock registry:<br/>scopes free?"}
+    LOCK -->|overlap| REPLAN["Re-plan or run in sequence"]
+    REPLAN --> LOCK
+    LOCK -->|free| TA["topic--task-a · own worktree"]
+    LOCK -->|free| TBB["topic--task-b · own worktree"]
+    TA --> CA{"checks"}
+    TBB --> CB{"checks"}
+    CA & CB --> INT["A16 Integrator<br/>merge in dependency order, re-check"]
+    INT -->|clean| OK(["topic updated, task branches deleted, locks released"])
+    INT -->|conflict| RB["Rebase task branch, agent retries"]
+    RB -->|resolved| INT
+    RB -->|"still conflicts"| E5[/"E5 Merge conflict"/]

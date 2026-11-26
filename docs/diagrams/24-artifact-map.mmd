@@ -1,0 +1,15 @@
+flowchart LR
+    subgraph REPO["Target project repo · reviewed in the PR"]
+        R1["docs/agentic/&lt;work&gt;/<br/>urs.md · requirements.md · plan.md<br/>ux/ · review.md · test-report.md · local-run.md"]
+        R2["docs/architecture/<br/>overview · ADRs · openapi.yaml · erd.md"]
+        R3["src/ · tests/ · Dockerfile · compose.yaml"]
+        R4["infra/ · .github/workflows/"]
+        R5[".agentic/memory/"]
+    end
+    subgraph STORE["Platform run store · git-ignored"]
+        S1["runs/&lt;run-id&gt;/artifacts/*.json"]
+        S2["llm/ · checks/ · ledger.jsonl · trace.jsonl"]
+        S3["approvals/ requests + decisions"]
+    end
+    REPO --> INBOX["Approval Inbox<br/>each stage gate shows its artifacts, checks, diff, cost"]
+    STORE --> INBOX

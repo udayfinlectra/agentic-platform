@@ -19,3 +19,6 @@ ADR-0004 removed every human approval step, so a run could finish on assumptions
 - Runs take as long as reviewers take, and resumed runs may lose the prompt cache.
 - New nodes (Approval Gate, Resume Run, Dispatcher, Exception Gate) and an Approval Inbox page are added to the build.
 - Phase P1 must prove that a flow can pause and resume across two executions.
+
+## Amended by ADR-0006
+Adds G0 Work intake, E4 Prerequisites missing and E5 Merge conflict, and a memory update after every gate decision.

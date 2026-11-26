@@ -1,0 +1,13 @@
+flowchart LR
+    IN(["Approved URS + requirements<br/>+ current architecture"]) --> A18["A18 Architect"]
+    A18 --> SA["solution<br/>components, modules"]
+    A18 --> DM["data-model<br/>ERD"]
+    A18 --> AP["api-design<br/>OpenAPI"]
+    A18 --> SE["security<br/>threat model"]
+    A18 --> DE["deployment<br/>Docker topology"]
+    SA & DM & AP & SE & DE --> CH{"Checks"}
+    CH --> GA[/"G-ARCH"/]
+    GA --> O1["architecture.json"]
+    GA --> O2["docs/architecture/<br/>overview, ADRs"]
+    GA --> O3["openapi.yaml, erd.md"]
+    GA --> O4["compose topology"]
