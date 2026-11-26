@@ -1,0 +1,14 @@
+# Normalise line endings: LF in the repo, CRLF only for Windows scripts
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.pdf binary
+*.pptx binary
+*.docx binary
+*.xlsx binary
