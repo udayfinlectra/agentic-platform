@@ -49,7 +49,7 @@ def stage_with(script, **kw):
 async def test_skeleton_follows_the_blueprint_stage_rules():
     skeleton = derive_skeleton(await approved_arch())
     by_id = {t["id"]: t for t in skeleton}
-    assert set(by_id) == {"be-comp-01", "mw-comp-02", "ux-comp-03", "ui-comp-03", "test-comp-01", "test-comp-03"}
+    assert set(by_id) == {"be-comp-01", "mw-comp-02", "ux-comp-03", "ui-comp-03", "test-comp-01", "test-comp-02", "test-comp-03"}
     assert by_id["mw-comp-02"]["depends_on"] == ["be-comp-01"]  # middleware after backend
     assert by_id["ui-comp-03"]["depends_on"] == ["ux-comp-03"]  # UI after its UX
     assert by_id["be-comp-01"]["file_scope"] == ["backend/app/leave/**"] and by_id["be-comp-01"]["agent_id"] == "a05-backend"
@@ -67,7 +67,7 @@ async def test_plan_passes_checks_and_is_a_runnable_dag():
     assert RunPlan.from_dict(plan).tasks and meta["risks"] and "<run_budget_usd>10.0</run_budget_usd>" in log[0]
     skeleton = derive_skeleton(arch)
     results = check_plan(arch, REQ, plan, skeleton, refinement_for(skeleton))
-    assert [r.id for r in results] == [f"P{i:02d}" for i in range(1, 9)] and all(r.ok for r in results)
+    assert [r.id for r in results] == [f"P{i:02d}" for i in range(1, 10)] and all(r.ok for r in results)
 
 
 @pytest.mark.parametrize("make,check", [
@@ -107,7 +107,7 @@ async def test_over_budget_goes_back_to_the_planner_then_e2():
     arch = await approved_arch()
     script, log = scripted([lambda sk: refinement_for(sk, budget_each=5.0), lambda sk: refinement_for(sk, budget_each=1.0)])
     plan, *_ = await stage_with(script).run(arch, REQ, run_id="r", work_type="new_development", topic="feature/x", budget=10.0)
-    assert "P04 budget" in log[1] and sum(t["budget_usd"] for t in plan["tasks"]) == 6.0
+    assert "P04 budget" in log[1] and sum(t["budget_usd"] for t in plan["tasks"]) == 7.0
     script, _ = scripted([lambda sk: refinement_for(sk, budget_each=5.0)])
     with pytest.raises(StageFailed, match="P04"):
         await stage_with(script).run(arch, REQ, run_id="r", work_type="new_development", topic="feature/x", budget=10.0)

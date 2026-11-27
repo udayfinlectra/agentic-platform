@@ -61,6 +61,7 @@ def make_script(overrides=None):
             return bundle([(f"{scope}api.js", calls)])
         if skill == "test-authoring":
             tests = "".join(f"\ndef test_{a['id'].lower().replace('-', '_')}_case():\n    assert True\n" for a in ctx["acceptance_criteria"])
+            tests += "".join(f"\ndef test_{t['test_id'].lower().replace('-', '_')}_mitigated():\n    assert True\n" for t in ctx["threats"])
             return bundle([(f"{scope}test_component.py", tests or "\ndef test_placeholder():\n    assert True\n")])
         raise AssertionError(skill)
 

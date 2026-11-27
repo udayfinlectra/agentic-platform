@@ -58,7 +58,8 @@ def derive_skeleton(arch: dict[str, Any]) -> list[dict[str, Any]]:
     for comp in by_kind.get("frontend", []):
         add("S6", comp, "ux", [f"docs/ux/{_slug(comp['name'])}/**"])
         add("S9", comp, "ui", [comp["module_path"] + "**"], [f"ux-{comp['id'].lower()}"])
-    for comp in [*by_kind.get("backend", []), *by_kind.get("frontend", [])]:
+    # every component that carries code gets a test task (middleware too: threats often live there)
+    for comp in [*by_kind.get("backend", []), *by_kind.get("middleware", []), *by_kind.get("frontend", [])]:
         add("S10", comp, "test", [f"tests/{_slug(comp['name'])}/**"])
     return tasks
 
@@ -134,6 +135,10 @@ def check_plan(arch: dict[str, Any], req: dict[str, Any], plan: dict[str, Any], 
 
     add("P08", "gates", [f"stage {s['name']} must use gate {BUILD_STAGES[s['name']]['gate']}" for s in plan["stages"]
                          if s["gate"] != BUILD_STAGES.get(s["name"], {}).get("gate")])
+
+    tested = {t["id"].split("-", 1)[1].upper() for t in plan["tasks"] if t["stage"] == "S10"}
+    add("P09", "threat tests", [f"{t['id']} ({t['test_id']}) has no component with a test task" for t in arch.get("threats", [])
+                                if not set(t["component_ids"]) & tested])
     return results
 
 
