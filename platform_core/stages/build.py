@@ -18,6 +18,7 @@ import re
 from typing import Any
 
 from governance.code_checks import check_ac_coverage, check_bundle, check_routes, check_ui_calls, check_ux
+from governance.integration_checks import check_integration, is_payment
 from governance.urs_checks import failures
 
 from ..gates import GateDecision
@@ -28,7 +29,7 @@ from ..workspace import Workspace
 from .base import SkillRunner, StageFailed
 from .callers import AgentCaller
 
-COMMIT_TYPE = {"S6": "docs", "S7": "feat", "S8": "feat", "S9": "feat", "S10": "test"}
+COMMIT_TYPE = {"S6": "docs", "S7": "feat", "S7c": "feat", "S8": "feat", "S9": "feat", "S10": "test"}
 
 
 def component_of(task_id: str) -> str:
@@ -71,7 +72,7 @@ class BuildStage(SkillRunner):
             "threats": [t for t in arch["threats"] if comp["id"] in t["component_ids"]],
             "middleware_paths": [c["module_path"] for c in arch["components"] if c["kind"] == "middleware"],
         }
-        if comp["kind"] == "backend" or task.stage == "S10":
+        if comp["kind"] in ("backend", "integration") or task.stage == "S10":
             ctx["data_model"] = arch["data_model"]
         if task.stage == "S9":
             try:
@@ -132,6 +133,8 @@ class BuildStage(SkillRunner):
                 results.append(check_ac_coverage(bundle, [a["id"] for a in ctx["acceptance_criteria"]]))
             elif task.stage == "S6" and spec is not None:
                 results.append(check_ux(spec, ctx["component"]["fr_refs"], {e["id"] for e in ctx["all_endpoints"]}))
+            elif task.stage == "S7c":
+                results += check_integration(bundle, ctx["component"], payment=is_payment(ctx["component"], ctx["requirements"]))
         return failures(results)
 
     # -- run one task ------------------------------------------------------------------------------
@@ -172,7 +175,7 @@ def integrate_on_approval(store: RunStore, workspace: Workspace, plan: RunPlan):
     """A16 Integrator: when a build stage is approved, merge its task branches into the topic branch."""
     def integrate(stage: str, decision: GateDecision | None) -> None:
         tasks = [t for t in plan.tasks if t.stage == stage]
-        if not tasks or not re.fullmatch(r"S(6|7|8|9|10)", stage):
+        if not tasks or not re.fullmatch(r"S(6|7|7c|8|9|10)", stage):
             return
         branches = [store.read_artifact(f"build-{t.id}")["branch"] for t in tasks]
         merged = workspace.integrate(branches)

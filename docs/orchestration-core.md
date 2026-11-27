@@ -1,33 +1,33 @@
-# Orchestration core (build phase P1Ã¢â‚¬â€œP2)
+# Orchestration core (build phase P1–P2)
 
 The first runnable pieces of the platform, below the Langflow canvas. Everything here is plain Python with tests; no LLM call is needed to run it.
 
 | Module | What it does | Blueprint |
 |---|---|---|
 | [`platform_core/llm/`](../platform_core/llm) | Provider-agnostic LLM gateway; vendor and key come from config ([guide](llm-gateway.md)) | ADR-0011 |
-| [`platform_core/scheduler.py`](../platform_core/scheduler.py) | Runs an approved task DAG: parallel tasks, a gate per stage, rework on "changes", stop on "reject", retries, budget gate E1 | Ã‚Â§4, Ã‚Â§16 |
-| [`platform_core/gates.py`](../platform_core/gates.py) | Gate service interface; scripted gates for tests; recording gates that write append-only approvals bound to artifact hashes | Ã‚Â§16 |
-| [`platform_core/runstore.py`](../platform_core/runstore.py) | `runs/<run-id>/`: state, hashed artifacts, approvals, event log | Ã‚Â§11 |
-| [`platform_core/preflight.py`](../platform_core/preflight.py) | Stage P: checks prerequisites in parallel, installs nothing | Ã‚Â§5 |
-| [`governance/git_naming.py`](../governance/git_naming.py) | Branch names from [`config/git.yaml`](../config/git.yaml): `feature/`, `bug_fix/`, `hot_fix/`, `infra/`, `cicd/`, task and sub-agent branches | Ã‚Â§12 |
-| [`governance/contracts.py`](../governance/contracts.py) | Contract check (V1) against [`contracts/*.schema.json`](../contracts) | Ã‚Â§7 |
-| [`platform_core/stages/urs.py`](../platform_core/stages/urs.py) | Stage S2 URS: A1 with three skill sub-agents, checks C01Ã¢â‚¬â€œC12, A2 validator, G-URS answers guard ([details](stages/urs.md)) | Ã‚Â§7.1 |
-| [`platform_core/stages/requirements.py`](../platform_core/stages/requirements.py) | Stage S3 Requirements: FR/NFR, parallel acceptance-criteria sub-agents, checks R01Ã¢â‚¬â€œR10 with two-way traceability ([details](stages/requirements.md)) | Ã‚Â§7.2 |
-| [`platform_core/stages/architecture.py`](../platform_core/stages/architecture.py) | Stage S4 Architecture (A18): solution first, then data, API, security, deployment sub-agents in parallel; checks A01Ã¢â‚¬â€œA11; OpenAPI; G-ARCH | Ã‚Â§7.3 |
-| [`platform_core/stages/plan.py`](../platform_core/stages/plan.py) | Stage S5 Plan (A0): build-phase DAG derived from the architecture, refined by A0; checks P01Ã¢â‚¬â€œP08; G-PLAN | Ã‚Â§7.4 |
-| [`platform_core/pipeline.py`](../platform_core/pipeline.py) | Design phase S2Ã¢â€ â€™S5 as one scheduler run with four gates; `python -m platform_core.pipeline` asks you at each gate in the terminal | Ã‚Â§2 |
-| [`platform_core/stages/build.py`](../platform_core/stages/build.py) | Build stages S6â€“S10 on one engine: skill sub-agents, code checks K01â€“K09/U01, task worktrees, Integrator ([details](stages/build.md)) | Â§8 |
-| [`platform_core/workspace.py`](../platform_core/workspace.py) | A12 Repo Setup, task worktrees, A16 Integrator (real git) | Â§5.3 |
+| [`platform_core/scheduler.py`](../platform_core/scheduler.py) | Runs an approved task DAG: parallel tasks, a gate per stage, rework on "changes", stop on "reject", retries, budget gate E1 | §4, §16 |
+| [`platform_core/gates.py`](../platform_core/gates.py) | Gate service interface; scripted gates for tests; recording gates that write append-only approvals bound to artifact hashes | §16 |
+| [`platform_core/runstore.py`](../platform_core/runstore.py) | `runs/<run-id>/`: state, hashed artifacts, approvals, event log | §11 |
+| [`platform_core/preflight.py`](../platform_core/preflight.py) | Stage P: checks prerequisites in parallel, installs nothing | §5 |
+| [`governance/git_naming.py`](../governance/git_naming.py) | Branch names from [`config/git.yaml`](../config/git.yaml): `feature/`, `bug_fix/`, `hot_fix/`, `infra/`, `cicd/`, task and sub-agent branches | §12 |
+| [`governance/contracts.py`](../governance/contracts.py) | Contract check (V1) against [`contracts/*.schema.json`](../contracts) | §7 |
+| [`platform_core/stages/urs.py`](../platform_core/stages/urs.py) | Stage S2 URS: A1 with three skill sub-agents, checks C01–C12, A2 validator, G-URS answers guard ([details](stages/urs.md)) | §7.1 |
+| [`platform_core/stages/requirements.py`](../platform_core/stages/requirements.py) | Stage S3 Requirements: FR/NFR, parallel acceptance-criteria sub-agents, checks R01–R10 with two-way traceability ([details](stages/requirements.md)) | §7.2 |
+| [`platform_core/stages/architecture.py`](../platform_core/stages/architecture.py) | Stage S4 Architecture (A18): solution first, then data, API, security, deployment sub-agents in parallel; checks A01–A11; OpenAPI; G-ARCH | §7.3 |
+| [`platform_core/stages/plan.py`](../platform_core/stages/plan.py) | Stage S5 Plan (A0): build-phase DAG derived from the architecture, refined by A0; checks P01–P08; G-PLAN | §7.4 |
+| [`platform_core/pipeline.py`](../platform_core/pipeline.py) | Design phase S2→S5 as one scheduler run with four gates; `python -m platform_core.pipeline` asks you at each gate in the terminal | §2 |
+| [`platform_core/stages/build.py`](../platform_core/stages/build.py) | Build stages S6–S10 on one engine: skill sub-agents, code checks K01–K09/U01, task worktrees, Integrator ([details](stages/build.md)) | §8 |
+| [`platform_core/workspace.py`](../platform_core/workspace.py) | A12 Repo Setup, task worktrees, A16 Integrator (real git) | §5.3 |
 | [`platform_core/stages/delivery.py`](../platform_core/stages/delivery.py) | Delivery S11–S15: review (scanners + A8), test run (real pytest), package (A10), local run with security and performance, local acceptance, PR ([details](stages/delivery.md)) | §9 |
 | [`platform_core/tools.py`](../platform_core/tools.py) | Tool runner: scanners, pytest, docker; secrets stripped; missing tools reported as not_run | §9.1 |
-| [`platform_core/skills.py`](../platform_core/skills.py) | Skill catalog: agent roles and skill prompts from files, agentÃ¢â€ â€™skill mapping enforced | Ã‚Â§14 |
+| [`platform_core/skills.py`](../platform_core/skills.py) | Skill catalog: agent roles and skill prompts from files, agent→skill mapping enforced | §14 |
 | [`platform_components/agentic_platform/llm_agent.py`](../platform_components/agentic_platform/llm_agent.py) | "LLM Agent" Langflow node (agent_id only) | ADR-0011 |
 
 ## Scheduler rules (as implemented and tested)
 
 - A task starts when its dependencies are done and, for each dependency in another stage, that stage's gate is approved; up to `max_parallel` tasks run at once.
 - When all tasks of a stage are done, its gate opens. It blocks only stages that depend on it: while G-UX waits, backend and middleware continue.
-- **approve** Ã¢â€ â€™ dependants may start Ã‚Â· **request_changes** Ã¢â€ â€™ the stage's tasks rerun with the reviewer's comment as feedback (max `max_change_rounds`, then E2) Ã‚Â· **reject** Ã¢â€ â€™ the run stops and downstream tasks are cancelled.
+- **approve** → dependants may start · **request_changes** → the stage's tasks rerun with the reviewer's comment as feedback (max `max_change_rounds`, then E2) · **reject** → the run stops and downstream tasks are cancelled.
 - A failing task retries (`max_attempts`) with the error as feedback, then fails the run.
 - Each task reserves its budget; if the run budget would be exceeded, gate **E1** opens (`raise_budget` with an amount, or `stop`).
 - Every event, artifact and gate decision is written to the run store; a decision is refused if an artifact changed after the request.
@@ -37,7 +37,7 @@ The first runnable pieces of the platform, below the Langflow canvas. Everything
 | Piece | What it does |
 |---|---|
 | `client.py` | Async client for Langflow 1.13: auto-login or `LANGFLOW_API_KEY`, create/update flows, v2 workflows (`POST /api/v2/workflows` background, status, `/pending`, `/{job_id}/resume`) |
-| `flows.py` | Builds the flows in code and uploads them: **agentic-task** (Chat Input Ã¢â€ â€™ LLM Agent Ã¢â€ â€™ Chat Output), **agentic-stage-gate** (Human Input: Approve / Request Changes / Reject), **agentic-budget-gate** (Raise Budget / Stop) |
+| `flows.py` | Builds the flows in code and uploads them: **agentic-task** (Chat Input → LLM Agent → Chat Output), **agentic-stage-gate** (Human Input: Approve / Request Changes / Reject), **agentic-budget-gate** (Raise Budget / Stop) |
 | `executor.py` | Scheduler executor: each task is a Langflow background job; `agent_id`, prompts and schema go in as tweaks of the LLM Agent node (never a vendor); the JSON result becomes the task's artifact |
 | `gates.py` | Gate service on the native Human Input node: the gate job pauses (SUSPENDED); a person decides in Langflow's Playground card or through `decide()` (Approval Inbox / CLI, with comment); the branch that ran is the decision |
 | `setup.py` | `python -m platform_core.langflow.setup` uploads the flows; `wire()` returns executor + gates ready for the Scheduler |
@@ -68,11 +68,11 @@ $env:AGENTIC_LIVE_LANGFLOW="1"; .\.venv\Scripts\python.exe -m pytest tests/live 
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-183 tests (+1 live, skipped by default): LLM gateway (42), scheduler (13, including real parallel timing and "gate blocks only its dependents"), Langflow integration against an in-memory Langflow API (7), URS stage (20), Requirements stage (16), Architecture (18), Plan (10), full design phase S2Ã¢â€ â€™S5 (2), run store, git naming, preflight with a fake command runner.
+199 tests (+1 live, skipped by default): LLM gateway (42), scheduler (13, including real parallel timing and "gate blocks only its dependents"), Langflow integration against an in-memory Langflow API (7), URS stage (20), Requirements stage (16), Architecture (18), Plan (10), full design phase S2→S5 (2), build S6–S10 and delivery S11–S15 with real git, integration and payments (16), run store, git naming, preflight with a fake command runner.
 
 ## Try the design phase
 
-Needs an LLM key in `.env` (costs tokens: roughly $1Ã¢â‚¬â€œ3 for one run on the default model, an estimate). It asks you at G-URS, G-REQ, G-ARCH and G-PLAN in the terminal and writes everything under `runs/<run-id>/docs/`.
+Needs an LLM key in `.env` (costs tokens: roughly $1–3 for one run on the default model, an estimate). It asks you at G-URS, G-REQ, G-ARCH and G-PLAN in the terminal and writes everything under `runs/<run-id>/docs/`.
 
 ```powershell
 .\.venv\Scripts\python.exe -m platform_core.pipeline --need "Employees request leave; managers approve or reject; HR sees balances" --run-id run-0001

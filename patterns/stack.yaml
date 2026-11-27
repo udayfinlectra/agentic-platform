@@ -9,4 +9,5 @@ module_roots:
   backend: backend/app/
   frontend: frontend/
   middleware: backend/app/middleware/
+  integration: backend/app/integrations/
   tests: tests/

@@ -1,0 +1,6 @@
+name: contract-tests
+version: 1.0.0
+output_contract: code_bundle
+tools: [git.commit]
+file_scope: backend/app/integrations/**, tests/**
+evals: evals/skills/contract-tests/

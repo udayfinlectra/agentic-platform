@@ -1,0 +1,6 @@
+agent: a19-integration
+skills:
+  - {name: client-from-spec, version: 1.0.0}
+  - {name: adapter, version: 1.0.0}
+  - {name: webhooks, version: 1.0.0}
+  - {name: contract-tests, version: 1.0.0}

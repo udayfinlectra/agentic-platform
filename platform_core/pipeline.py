@@ -49,7 +49,7 @@ async def run_design_phase(need: str, caller: AgentCaller, reviewer: GateService
     async def router(ctx):
         return await executors[ctx.task.stage](ctx)
 
-    gates = RecordingGates(urs.URSAnswerGuard(reviewer, store), store)
+    gates = RecordingGates(urs.URSAnswerGuard(architecture.IntegrationApprovalGuard(reviewer, store), store), store)
     hooks = chain_hooks(urs.finalize_on_approval(store), requirements.finalize_on_approval(store),
                         architecture.finalize_on_approval(store), plan.finalize_on_approval(store))
     run_plan = design_plan(store.run_id, state.get("work_type", "new_development"), state.get("topic_branch", "feature/initial-setup"),

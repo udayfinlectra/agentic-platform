@@ -29,6 +29,8 @@ PLANNER = "a00-planner"
 BUILD_STAGES = {
     "S6": {"title": "UX", "gate": "G-UX", "agent": "a04-ux", "skills": ["ux-spec", "wireframing"]},
     "S7": {"title": "Backend", "gate": "G-BE", "agent": "a05-backend", "skills": ["sqlalchemy-models", "fastapi-backend", "db-migrations"]},
+    "S7c": {"title": "Integration", "gate": "G-INTB", "agent": "a19-integration",
+            "skills": ["client-from-spec", "adapter", "webhooks", "contract-tests"]},
     "S8": {"title": "Middleware", "gate": "G-MW", "agent": "a06-middleware", "skills": ["middleware-security", "error-handling"]},
     "S9": {"title": "UI", "gate": "G-UI", "agent": "a07-ui", "skills": ["frontend-ui", "api-client"]},
     "S10": {"title": "Test authoring", "gate": "G-TESTS", "agent": "a09-test", "skills": ["test-authoring"]},
@@ -52,6 +54,8 @@ def derive_skeleton(arch: dict[str, Any]) -> list[dict[str, Any]]:
 
     for comp in by_kind.get("backend", []):
         add("S7", comp, "be", [comp["module_path"] + "**"])
+    for comp in by_kind.get("integration", []):  # S7c runs in parallel with S7 (blueprint §8.1)
+        add("S7c", comp, "int", [comp["module_path"] + "**", f"tests/{_slug(comp['name'])}-contract/**"])
     backend_ids = [t["id"] for t in tasks if t["stage"] == "S7"]
     for comp in by_kind.get("middleware", []):
         add("S8", comp, "mw", [comp["module_path"] + "**"], backend_ids)
@@ -59,7 +63,8 @@ def derive_skeleton(arch: dict[str, Any]) -> list[dict[str, Any]]:
         add("S6", comp, "ux", [f"docs/ux/{_slug(comp['name'])}/**"])
         add("S9", comp, "ui", [comp["module_path"] + "**"], [f"ux-{comp['id'].lower()}"])
     # every component that carries code gets a test task (middleware too: threats often live there)
-    for comp in [*by_kind.get("backend", []), *by_kind.get("middleware", []), *by_kind.get("frontend", [])]:
+    for comp in [*by_kind.get("backend", []), *by_kind.get("integration", []), *by_kind.get("middleware", []),
+                 *by_kind.get("frontend", [])]:
         add("S10", comp, "test", [f"tests/{_slug(comp['name'])}/**"])
     return tasks
 
@@ -109,7 +114,7 @@ def check_plan(arch: dict[str, Any], req: dict[str, Any], plan: dict[str, Any], 
 
     comps = {c["id"]: c for c in arch["components"]}
     tasks = {t["id"]: t for t in plan["tasks"]}
-    build_frs = {f for t in plan["tasks"] if t["stage"] in ("S7", "S9") for f in comps[t["id"].split("-", 1)[1].upper()]["fr_refs"]}
+    build_frs = {f for t in plan["tasks"] if t["stage"] in ("S7", "S7c", "S9") for f in comps[t["id"].split("-", 1)[1].upper()]["fr_refs"]}
     test_frs = {f for t in plan["tasks"] if t["stage"] == "S10" for f in comps[t["id"].split("-", 1)[1].upper()]["fr_refs"]}
     fr_ids = [f["id"] for f in req["functional"]]
     add("P05", "FR coverage", [f"{f} has no build task" for f in fr_ids if f not in build_frs]

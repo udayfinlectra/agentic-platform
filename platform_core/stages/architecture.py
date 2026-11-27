@@ -145,6 +145,45 @@ def architecture_executor(stage: ArchitectureStage, store: RunStore):
     return execute
 
 
+class IntegrationApprovalGuard:
+    """G-INT folded into G-ARCH: when the architecture has integration components, approval must name, for each,
+    the provider, the data shared and the expected cost (decision.data["providers"][COMP-id]). Asked again otherwise.
+    The person creates provider accounts, accepts terms and gets test keys; agents never do."""
+
+    REQUIRED = ("provider", "data_shared", "cost")
+
+    def __init__(self, inner, store: RunStore, gate: str = "G-ARCH", max_asks: int = 3):
+        self._inner, self._store, self._gate, self._max_asks = inner, store, gate, max_asks
+
+    def _missing(self, ids: list[str], providers: dict[str, Any]) -> list[str]:
+        return [f"{cid}.{field}" for cid in ids for field in self.REQUIRED if not str((providers.get(cid) or {}).get(field, "")).strip()]
+
+    async def request(self, req):
+        from ..gates import GateDecision, GateRequest
+
+        if req.gate != self._gate:
+            return await self._inner.request(req)
+        arch = self._store.read_artifact("architecture")
+        ids = [c["id"] for c in arch["components"] if c["kind"] == "integration"]
+        if not ids:
+            return await self._inner.request(req)
+        note = (f"\nG-INT: approving also approves the external providers for {', '.join(ids)}. Give provider, data_shared and cost "
+                "for each. You create the provider accounts, accept their terms and obtain test-mode keys.")
+        current = GateRequest(req.gate, req.stage, req.round, req.summary + note, req.artifacts, req.allowed, {**req.data, "integrations": ids})
+        decision = None
+        for _ in range(self._max_asks):
+            decision = await self._inner.request(current)
+            if decision.decision != "approve":
+                return decision
+            missing = self._missing(ids, decision.data.get("providers") or {})
+            if not missing:
+                return decision
+            current = GateRequest(req.gate, req.stage, req.round, req.summary + note + f"\nStill missing: {', '.join(missing)}",
+                                  req.artifacts, req.allowed, {**req.data, "integrations": ids, "missing": missing})
+        return GateDecision("request_changes", reviewer=decision.reviewer if decision else "unknown",
+                            comment="Provider approval incomplete (G-INT); clarify the integrations.")
+
+
 def finalize_on_approval(store: RunStore):
     def finalize(stage: str, decision: GateDecision | None) -> None:
         if stage != "S4" or decision is None:
@@ -154,6 +193,12 @@ def finalize_on_approval(store: RunStore):
         store.write_artifact("architecture_approved", arch)
         docs = store.path / "docs" / "architecture"
         docs.mkdir(parents=True, exist_ok=True)
+        providers = decision.data.get("providers") or {}
+        if providers:  # G-INT: provider approvals given at G-ARCH
+            store.write_artifact("integration_approvals", {"approved_by": decision.reviewer, "providers": providers})
+            lines = ["# Integration approvals (G-INT)", "", "| Component | Provider | Data shared | Cost |", "|---|---|---|---|"]
+            lines += [f"| {cid} | {p.get('provider', '')} | {p.get('data_shared', '')} | {p.get('cost', '')} |" for cid, p in providers.items()]
+            (docs / "integrations.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
         (docs / "overview.md").write_text(render_markdown(arch, title), encoding="utf-8")
         (docs / "openapi.yaml").write_text(yaml.safe_dump(openapi, sort_keys=False), encoding="utf-8")
         memory = store.path / "memory"
