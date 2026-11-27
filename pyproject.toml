@@ -1,0 +1,30 @@
+[project]
+name = "agentic-platform"
+version = "0.1.0"
+description = "Governed multi-agent software-development platform: Langflow orchestration, provider-agnostic LLM gateway."
+requires-python = ">=3.13"
+dependencies = [
+  "anthropic",
+  "openai",
+  "google-genai",
+  "httpx",
+  "jsonschema",
+  "pyyaml",
+]
+
+[tool.setuptools.packages.find]
+include = ["platform_core*", "platform_components*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint.per-file-ignores]
+# Langflow components declare inputs/outputs as class attributes by design.
+"platform_components/**" = ["RUF012"]
