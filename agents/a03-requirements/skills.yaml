@@ -1,0 +1,5 @@
+agent: a03-requirements
+skills:
+  - {name: requirements-analysis, version: 1.0.0}
+  - {name: acceptance-criteria, version: 1.0.0}
+# Traceability is checked deterministically (governance/requirements_checks.py R03-R05), not by an LLM skill.

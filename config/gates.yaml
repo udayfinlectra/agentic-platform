@@ -1,0 +1,48 @@
+# Gates (blueprint §16.1, §16.5). Read by platform_core.settings -> PolicyGates.
+# Every gate: reviewer role, decisions offered, whether major/minor findings may be waived.
+# Roles map to people; locally one person holds every role. There are no skip profiles:
+# relaxing a gate is a reviewed change to this file.
+
+roles:
+  tech_lead: [me]
+  product_owner: [me]
+  qa_lead: [me]
+  release_owner: [me]
+
+defaults:
+  decisions: [approve, request_changes, reject]
+  waivable: false
+
+gates:
+  G-INTAKE:   {role: tech_lead}
+  G-URS:      {role: product_owner}
+  G-BUG:      {role: product_owner}
+  G-REQ:      {role: product_owner}
+  G-ARCH:     {role: tech_lead}
+  G-INT:      {role: [tech_lead, product_owner]}
+  G-PLAN:     {role: tech_lead}
+  G-UX:       {role: product_owner}
+  G-BE:       {role: tech_lead}
+  G-INTB:     {role: tech_lead}
+  G-MW:       {role: tech_lead}
+  G-UI:       {role: product_owner}
+  G-TESTS:    {role: qa_lead}
+  G-FIX:      {role: tech_lead}
+  G-REVIEW:   {role: tech_lead, waivable: true}   # major/minor only; critical never
+  G-TESTRUN:  {role: qa_lead}
+  G-PACKAGE:  {role: tech_lead}
+  G-SECURITY: {role: tech_lead, waivable: true}   # high/major only with reason; critical never
+  G-PERF:     {role: tech_lead, waivable: true}   # a missed target accepted with reason
+  G-LOCAL:    {role: product_owner}
+  G-PR:       {role: tech_lead}
+  G-DELIVERY: {role: release_owner}
+  G-INFRA:    {role: tech_lead}
+  G-CICD:     {role: tech_lead}
+  G-APPLY:    {role: release_owner}
+  # exception gates
+  E1: {role: tech_lead, decisions: [raise_budget, stop]}
+  E2: {role: tech_lead}
+  E3: {role: tech_lead}
+  E4: {role: tech_lead}
+  E5: {role: tech_lead}
+  E6: {role: tech_lead, decisions: [accept, send_back, stop]}

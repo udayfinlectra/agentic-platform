@@ -1,0 +1,3 @@
+# Skill: test-authoring
+
+Write pytest tests for the component in your file scope. For each acceptance criterion of the component's requirements write at least one test named `test_<ac_id_lowercase>_<short_name>` (e.g. `test_ac_001_submit_request`) following its Given / When / Then, using `httpx.AsyncClient` against `backend.app.main:app` for backend components, or checking the served HTML and `api.js` calls for frontend components. Add the security test named in the threat model when a threat lists this component (`test_sec_test_001_...`).

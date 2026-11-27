@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ux_spec",
+  "title": "Output of skill ux-spec (structured-output schema)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["screens", "notes"],
+  "properties": {
+    "screens": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "purpose", "actor_ids", "fr_refs", "elements", "actions"],
+        "properties": {
+          "id": {"type": "string"},
+          "name": {"type": "string"},
+          "purpose": {"type": "string"},
+          "actor_ids": {"type": "array", "items": {"type": "string"}},
+          "fr_refs": {"type": "array", "items": {"type": "string"}},
+          "elements": {"type": "array", "items": {"type": "string"}},
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["label", "endpoint_id", "result"],
+              "properties": {"label": {"type": "string"}, "endpoint_id": {"type": "string"}, "result": {"type": "string"}}
+            }
+          }
+        }
+      }
+    },
+    "notes": {"type": "array", "items": {"type": "string"}}
+  }
+}

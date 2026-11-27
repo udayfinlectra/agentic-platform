@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arch_security",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "threats"
+  ],
+  "properties": {
+    "threats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stride",
+          "asset",
+          "threat",
+          "mitigation",
+          "nfr_refs",
+          "component_ids"
+        ],
+        "properties": {
+          "stride": {
+            "enum": [
+              "spoofing",
+              "tampering",
+              "repudiation",
+              "information_disclosure",
+              "denial_of_service",
+              "elevation_of_privilege"
+            ]
+          },
+          "asset": {
+            "type": "string"
+          },
+          "threat": {
+            "type": "string"
+          },
+          "mitigation": {
+            "type": "string"
+          },
+          "nfr_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "component_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "acceptance_criteria",
+  "title": "Output of skill acceptance-criteria (structured-output schema)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["criteria"],
+  "properties": {
+    "criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fr_id", "scenario", "given", "when", "then"],
+        "properties": {
+          "fr_id": {"type": "string"},
+          "scenario": {"type": "string"},
+          "given": {"type": "string"},
+          "when": {"type": "string"},
+          "then": {"type": "string"}
+        }
+      }
+    }
+  }
+}

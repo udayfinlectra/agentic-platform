@@ -1,0 +1,6 @@
+name: security-review
+version: 1.0.0
+output_contract: review_findings
+tools: [git.read]
+file_scope: read-only
+evals: evals/skills/security-review/

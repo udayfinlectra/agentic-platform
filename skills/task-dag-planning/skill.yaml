@@ -1,0 +1,6 @@
+name: task-dag-planning
+version: 1.0.0
+output_contract: plan_refinement
+tools: []            # LLM-only skill
+file_scope: docs/agentic/**
+evals: evals/skills/task-dag-planning/

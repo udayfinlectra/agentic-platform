@@ -1,0 +1,6 @@
+name: urs-validation
+version: 1.0.0
+output_contract: urs_validation_report
+tools: []            # LLM-only skill: no git, executor or network access
+file_scope: docs/agentic/**
+evals: evals/skills/urs-validation/

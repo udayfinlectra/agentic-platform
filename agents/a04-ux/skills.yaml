@@ -1,0 +1,4 @@
+agent: a04-ux
+skills:
+  - {name: ux-spec, version: 1.0.0}
+  - {name: wireframing, version: 1.0.0}

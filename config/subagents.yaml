@@ -1,0 +1,15 @@
+# Skill sub-agents (blueprint §14.2, §16.5). Read by platform_core.settings and the build stages.
+depth: 1                      # sub-agents are leaves; they never start sub-agents
+max_per_agent: 4
+own_branches: true            # each skill sub-agent commits on <topic>--<agent>-<skill>, merged into its task branch
+branch_pattern: "{topic}--{agent}-{skill}"
+never_stops_at_gate: true     # only level-1 stages have gates
+
+# Which skills run as separate sub-agents per agent (others run inside the parent call).
+splits:
+  a05-backend: [sqlalchemy-models, fastapi-backend, db-migrations]
+  a06-middleware: [middleware-security, error-handling]
+  a07-ui: [frontend-ui, api-client]
+  a19-integration: [client-from-spec, adapter, webhooks, contract-tests]
+  a09-test: [test-authoring]
+  a04-ux: [ux-spec, wireframing]

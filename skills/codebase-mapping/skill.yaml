@@ -1,0 +1,6 @@
+name: codebase-mapping
+version: 1.0.0
+output_contract: context_summary
+tools: [git.read]
+file_scope: read-only
+evals: evals/skills/codebase-mapping/

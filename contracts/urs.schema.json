@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urs",
+  "title": "User Requirements Specification (stage S2 output, reviewed at G-URS)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["work_id", "title", "summary", "actors", "scope", "requirements", "constraints", "assumptions",
+               "open_questions", "glossary"],
+  "properties": {
+    "work_id": {"type": "string", "minLength": 1},
+    "title": {"type": "string"},
+    "summary": {"type": "string"},
+    "actors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "description"],
+        "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "description": {"type": "string"}}
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["in", "out"],
+      "properties": {"in": {"type": "array", "items": {"type": "string"}}, "out": {"type": "array", "items": {"type": "string"}}}
+    },
+    "requirements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "type", "category", "statement", "rationale", "priority", "actor_ids", "acceptance_hint"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^URS-[0-9]{3}$"},
+          "type": {"enum": ["functional", "non_functional"]},
+          "category": {"enum": ["feature", "security", "performance", "data", "availability", "usability", "compliance", "operability"]},
+          "statement": {"type": "string"},
+          "rationale": {"type": "string"},
+          "priority": {"enum": ["must", "should", "could"]},
+          "actor_ids": {"type": "array", "items": {"type": "string"}},
+          "acceptance_hint": {"type": "string"}
+        }
+      }
+    },
+    "constraints": {"type": "array", "items": {"type": "string"}},
+    "assumptions": {"type": "array", "items": {"type": "string"}},
+    "open_questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "question", "why_it_matters"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^OQ-[0-9]{3}$"},
+          "question": {"type": "string"},
+          "why_it_matters": {"type": "string"}
+        }
+      }
+    },
+    "resolved_questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "question", "answer", "answered_by"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^OQ-[0-9]{3}$"},
+          "question": {"type": "string"},
+          "answer": {"type": "string", "minLength": 1},
+          "answered_by": {"type": "string"}
+        }
+      }
+    },
+    "glossary": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["term", "definition"],
+        "properties": {"term": {"type": "string"}, "definition": {"type": "string"}}
+      }
+    }
+  }
+}

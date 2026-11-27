@@ -1,0 +1,6 @@
+name: requirements-analysis
+version: 1.0.0
+output_contract: requirements_analysis
+tools: []            # LLM-only skill
+file_scope: docs/agentic/**
+evals: evals/skills/requirements-analysis/

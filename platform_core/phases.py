@@ -1,0 +1,140 @@
+"""Run the phases after design from the terminal, on the run store the design phase filled.
+
+    python -m platform_core.phases build   --run-id run-0001 --repo D:/GIT/leave-app
+    python -m platform_core.phases deliver --run-id run-0001 --repo D:/GIT/leave-app [--push]
+    python -m platform_core.phases release --run-id run-0001 --repo D:/GIT/leave-app [--push]
+    python -m platform_core.phases fix     --run-id fix-0001 --repo D:/GIT/leave-app --bug "Balance goes negative ..." [--hot]
+
+build    S6–S10 from the approved plan (run_plan_approved); creates the repo (A12) for new development when it is missing
+deliver  S11–S15 on the integrated topic branch (rebased and re-tested when development moved)
+release  S16–S19 after the topic branch is merged into development
+fix      W3 bug fix / W4 hot fix (--hot): S1 Intake, S2b Bug investigation, S7b Scoped fix; then run `deliver` on the same run id
+
+Gates are asked in the terminal (--gates console, default) or in the Approval Inbox (--gates inbox; start it with
+`python -m platform_core.inbox`). After each phase A15 commits the project memory (.agentic/memory/) on the topic branch.
+Nothing is pushed unless --push is given (and the repo has an `origin` remote).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from governance.git_naming import GitRules
+
+from .gates import GateService, RecordingGates
+from .memory import MemoryGates, MemoryKeeper
+from .runstore import RunStore
+from .scheduler import RunPlan, RunResult, Scheduler
+from .settings import Orchestration, PolicyGates, SubagentPolicy
+from .stages.build import BuildStage, build_executor, integrate_on_approval
+from .stages.callers import AgentCaller
+from .workspace import Workspace
+
+GIT_CONFIG = Path(__file__).resolve().parents[1] / "config" / "git.yaml"
+
+
+def worktree_root_default(repo: str | Path) -> Path:
+    return Path(yaml.safe_load(GIT_CONFIG.read_text(encoding="utf-8")).get("worktree_root") or Path(repo).parent / ".worktrees")
+
+
+def workspace_for(store: RunStore, repo: str | Path, rules: GitRules | None = None, worktree_root: str | Path | None = None) -> Workspace:
+    """The target repo for a run: created with main/development/topic for new development, else the topic is ensured."""
+    rules = rules or GitRules.load()
+    state = store.load_state()
+    topic = state.get("topic_branch") or "feature/initial-setup"
+    ws = Workspace(repo, worktree_root or worktree_root_default(repo), topic, rules)
+    if not (Path(repo) / ".git").exists():
+        if state.get("work_type", "new_development") != "new_development":
+            raise FileNotFoundError(f"{repo} is not a git repository; only new development creates one")
+        urs = store.read_artifact("urs_approved") if (store.path / "artifacts" / "urs_approved.json").exists() else {}
+        ws.init_new(urs.get("title") or Path(repo).name)
+    else:
+        ws.ensure_topic()
+    return ws
+
+
+def wrap_reviewer(reviewer: GateService, store: RunStore) -> GateService:
+    """Every phase: gates.yaml policy next to the person, every decision recorded for the Memory Keeper."""
+    return MemoryGates(PolicyGates(reviewer), MemoryKeeper(store))
+
+
+async def run_build_phase(store: RunStore, ws: Workspace, caller: AgentCaller, reviewer: GateService, max_parallel: int = 4,
+                          scheduler_kwargs: dict[str, Any] | None = None, subagents: SubagentPolicy | None = None) -> RunResult:
+    plan = RunPlan.from_dict(store.read_artifact("run_plan_approved"))
+    stage = BuildStage(caller, store, ws, subagents=subagents)
+    kwargs = {"max_parallel": max_parallel, **(scheduler_kwargs or {})}
+    return await Scheduler(plan, build_executor(stage), RecordingGates(reviewer, store), store=store,
+                           on_stage_approved=integrate_on_approval(store, ws, plan), **kwargs).run()
+
+
+def reviewer_for(kind: str, store: RunStore) -> GateService:
+    from .inbox import InboxGates
+    from .pipeline import ConsoleGates
+
+    return InboxGates(store) if kind == "inbox" else ConsoleGates(store)
+
+
+async def _main(args: argparse.Namespace) -> RunResult:
+    from .llm import default_gateway
+    from .stages import bugfix, delivery, release
+    from .stages.callers import GatewayCaller
+
+    orch = Orchestration.load()
+    caller = GatewayCaller(default_gateway())
+    if args.phase == "fix":
+        if not args.bug:
+            raise SystemExit("--bug is required for the fix phase")
+        work_type = "hot_fix" if args.hot else "bug_fix"
+        store = RunStore(args.runs, args.run_id) if (Path(args.runs) / args.run_id).exists() else \
+            RunStore.create(args.runs, args.run_id, need=args.bug, work_type=work_type, topic_branch="")
+        fix = bugfix.BugFix(caller, store, args.repo, args.bug, hint=work_type, worktree_root=worktree_root_default(args.repo))
+        result = await bugfix.run_fix_phase(fix, wrap_reviewer(reviewer_for(args.gates, store), store), store,
+                                            budget_usd=orch.budget("fix", 3.0))
+        if fix.ws is not None:
+            MemoryKeeper(store).flush(fix.ws)
+        return result
+
+    store = RunStore(args.runs, args.run_id)
+    if not store.path.exists():
+        raise SystemExit(f"run {args.run_id} not found under {args.runs}; run the design phase first (python -m platform_core.pipeline)")
+    reviewer = wrap_reviewer(reviewer_for(args.gates, store), store)
+    ws = workspace_for(store, args.repo)
+    keeper = MemoryKeeper(store)
+    if args.phase == "build":
+        result = await run_build_phase(store, ws, caller, reviewer, scheduler_kwargs=orch.scheduler_kwargs("build"),
+                                       subagents=SubagentPolicy.load())
+        keeper.flush(ws)
+    elif args.phase == "deliver":
+        result = await delivery.run_delivery_phase(delivery.Delivery(caller, store, ws, push=args.push), reviewer, store,
+                                                   budget_usd=orch.budget("delivery", 5.0))
+        keeper.flush(ws)
+    else:
+        rel = release.Release(caller, store, ws, reviewer, push=args.push)
+        result = await release.run_release_phase(rel, reviewer, store, budget_usd=orch.budget("release", 3.0))
+        if rel.infra_branch in ws.branches():  # memory rides on the infra PR; the merged topic is not touched again
+            keeper.flush(ws, rel.infra_branch)
+    return result
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run the build, delivery, release or fix phase")
+    parser.add_argument("phase", choices=["build", "deliver", "release", "fix"])
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--runs", default="runs")
+    parser.add_argument("--repo", required=True, help="target project repository (created for new development)")
+    parser.add_argument("--push", action="store_true", help="push branches and open PRs (off by default)")
+    parser.add_argument("--gates", choices=["console", "inbox"], default="console", help="where gates are answered")
+    parser.add_argument("--bug", default="", help="fix phase: the bug report")
+    parser.add_argument("--hot", action="store_true", help="fix phase: hot fix from main (PR into main only)")
+    result = asyncio.run(_main(parser.parse_args()))
+    print(json.dumps({"status": result.status, "reason": result.reason, "spent_usd": result.spent_usd}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

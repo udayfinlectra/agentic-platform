@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "code_bundle",
+  "title": "Files written by a build skill sub-agent (structured-output schema)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["files", "notes"],
+  "properties": {
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "content", "purpose"],
+        "properties": {
+          "path": {"type": "string"},
+          "content": {"type": "string"},
+          "purpose": {"type": "string"}
+        }
+      }
+    },
+    "notes": {"type": "array", "items": {"type": "string"}}
+  }
+}

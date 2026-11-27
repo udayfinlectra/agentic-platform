@@ -1,0 +1,13 @@
+# Approved technology stack (decision D22). A18 designs within it; it does not choose a stack.
+name: python-web-v1
+backend: FastAPI 0.1xx on Python 3.13, SQLAlchemy 2, Alembic migrations, pytest
+database: PostgreSQL 16 in Docker (SQLite for unit tests)
+frontend: HTML, CSS and vanilla JavaScript served by the backend (no build step)
+runtime: Docker Compose (local), images built from a Dockerfile per service
+auth: session cookie with role-based access in the backend
+module_roots:
+  backend: backend/app/
+  frontend: frontend/
+  middleware: backend/app/middleware/
+  integration: backend/app/integrations/
+  tests: tests/

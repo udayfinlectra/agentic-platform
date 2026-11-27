@@ -5,8 +5,10 @@
 # Orchestrator (GUI canvas)  - ADR-0002
 langflow==1.13.2
 
-# Claude API                 - ADR-0003
+# LLM vendors (provider-agnostic gateway, ADR-0011; Claude is the default)
 anthropic
+openai
+google-genai
 
 # Governance: contracts, configs (gates.yaml, models.yaml, budgets.yaml)
 jsonschema

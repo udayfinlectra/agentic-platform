@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "review_findings",
+  "title": "Output of review skills code-review, security-review, traceability-check (structured-output schema)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["findings", "summary"],
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "category", "file", "line", "issue", "suggestion", "requirement_ids"],
+        "properties": {
+          "severity": {"enum": ["critical", "major", "minor"]},
+          "category": {"enum": ["correctness", "security", "traceability", "maintainability", "performance", "accessibility"]},
+          "file": {"type": "string"},
+          "line": {"type": "integer"},
+          "issue": {"type": "string"},
+          "suggestion": {"type": "string"},
+          "requirement_ids": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "summary": {"type": "string"}
+  }
+}

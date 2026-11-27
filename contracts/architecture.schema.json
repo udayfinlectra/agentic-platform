@@ -1,0 +1,406 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "architecture",
+  "title": "Architecture (stage S4 output, reviewed at G-ARCH)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "work_id",
+    "requirements_sha256",
+    "stack",
+    "components",
+    "data_model",
+    "endpoints",
+    "threats",
+    "deployment",
+    "decisions",
+    "nfr_mapping"
+  ],
+  "properties": {
+    "work_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "requirements_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "stack": {
+      "type": "object"
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "responsibility",
+          "module_path",
+          "fr_refs",
+          "nfr_refs",
+          "depends_on"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^COMP-[0-9]{2}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "backend",
+              "frontend",
+              "middleware",
+              "worker",
+              "integration"
+            ]
+          },
+          "responsibility": {
+            "type": "string"
+          },
+          "module_path": {
+            "type": "string"
+          },
+          "fr_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nfr_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "data_model": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "table",
+          "fields"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "type",
+                "nullable",
+                "primary_key",
+                "references"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "string",
+                    "text",
+                    "integer",
+                    "decimal",
+                    "boolean",
+                    "date",
+                    "datetime",
+                    "enum",
+                    "uuid",
+                    "foreign_key"
+                  ]
+                },
+                "nullable": {
+                  "type": "boolean"
+                },
+                "primary_key": {
+                  "type": "boolean"
+                },
+                "references": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "endpoints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "method",
+          "path",
+          "summary",
+          "component_id",
+          "need_refs",
+          "fr_refs",
+          "request_fields",
+          "response_fields",
+          "auth"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^EP-[0-9]{3}$"
+          },
+          "method": {
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "component_id": {
+            "type": "string"
+          },
+          "need_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fr_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "request_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "response_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "auth": {
+            "enum": [
+              "public",
+              "user",
+              "role"
+            ]
+          }
+        }
+      }
+    },
+    "threats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "stride",
+          "asset",
+          "threat",
+          "mitigation",
+          "nfr_refs",
+          "component_ids",
+          "test_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^THR-[0-9]{3}$"
+          },
+          "stride": {
+            "enum": [
+              "spoofing",
+              "tampering",
+              "repudiation",
+              "information_disclosure",
+              "denial_of_service",
+              "elevation_of_privilege"
+            ]
+          },
+          "asset": {
+            "type": "string"
+          },
+          "threat": {
+            "type": "string"
+          },
+          "mitigation": {
+            "type": "string"
+          },
+          "nfr_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "component_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "test_id": {
+            "type": "string",
+            "pattern": "^SEC-TEST-[0-9]{3}$"
+          }
+        }
+      }
+    },
+    "deployment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "services",
+        "volumes"
+      ],
+      "properties": {
+        "services": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "image",
+              "build_context",
+              "ports",
+              "depends_on",
+              "env_vars",
+              "component_ids"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "image": {
+                "type": "string"
+              },
+              "build_context": {
+                "type": "string"
+              },
+              "ports": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "depends_on": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "env_vars": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "component_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "volumes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "decision",
+          "rationale"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^ADR-[0-9]{2}$"
+          },
+          "title": {
+            "type": "string"
+          },
+          "decision": {
+            "type": "string"
+          },
+          "rationale": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "nfr_mapping": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "nfr_id",
+          "approach",
+          "component_ids"
+        ],
+        "properties": {
+          "nfr_id": {
+            "type": "string"
+          },
+          "approach": {
+            "type": "string"
+          },
+          "component_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

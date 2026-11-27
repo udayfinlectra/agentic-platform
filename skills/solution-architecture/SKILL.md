@@ -1,0 +1,16 @@
+# Skill: solution-architecture
+
+Decide the components of the solution.
+
+**components** (`COMP-01`, `COMP-02`, …):
+- `kind`: backend, frontend, middleware, worker or integration.
+- `responsibility`: one or two sentences.
+- `module_path`: the folder this component owns, under the stack's module roots (e.g. `backend/app/leave/`, `frontend/leave/`). Paths must not overlap: no path may be inside another component's path.
+- `fr_refs` / `nfr_refs`: the requirements this component implements. Every FR must appear in at least one component.
+- `depends_on`: other component ids it calls. No cycles.
+
+Typical small web app: one backend component per business area, one middleware component (auth, errors), one frontend component per screen group. Do not add workers or integrations unless a requirement needs them.
+
+**decisions** (become ADRs): the 2–5 choices a reviewer must understand (e.g. how approval state is modelled, how roles are enforced), each with a one-paragraph rationale.
+
+**nfr_mapping**: for every NFR id, the approach that meets it and the components involved.

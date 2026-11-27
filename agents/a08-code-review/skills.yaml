@@ -1,0 +1,5 @@
+agent: a08-code-review
+skills:
+  - {name: code-review, version: 1.0.0}
+  - {name: security-review, version: 1.0.0}
+  - {name: traceability-check, version: 1.0.0}

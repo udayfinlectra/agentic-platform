@@ -1,0 +1,31 @@
+# Release phase S16–S19 (blueprint §10). Read by platform_core.stages.release.
+#
+# Where the release goes is decided at G-DELIVERY (data.target); `profile` is the default when the reviewer leaves it blank.
+#   local -> Terraform Docker provider on this machine, local state, apply only after G-APPLY
+#   cloud -> remote state, OIDC, cost estimates; offered at the gate but not available until `available: true`
+profile: local
+
+targets:
+  local: {available: true, label: "Docker on this machine"}
+  cloud: {available: false, label: "Cloud provider", reason: "the cloud profile (remote state, OIDC, cost estimates) is not built yet"}
+
+terraform:
+  # Local state lives outside the repository, one file per project (passed with -backend-config=path=...).
+  state_dir: D:\GIT\.agentic-state
+  # Optional shared provider cache so `terraform init` reuses downloaded providers (TF_PLUGIN_CACHE_DIR).
+  plugin_cache_dir: ""
+  timeouts: {init: 300, validate: 120, plan: 600, apply: 900}
+
+cicd:
+  integration_branch: development
+
+apply:
+  health_path: /health
+  health_attempts: 30
+  health_interval_s: 2
+
+tools:
+  # Python scanners (checkov, semgrep, bandit) live in their own venv, installed by scripts/install-tools.ps1.
+  venv: D:\GIT\.agentic-tools
+  # Container images used when the native tool is missing.
+  images: {zap: zaproxy/zap-stable, k6: grafana/k6, trivy: aquasec/trivy}

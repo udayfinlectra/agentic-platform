@@ -1,0 +1,17 @@
+# Git conventions (blueprint §12). Read by governance.git_naming; agents never hard-code these.
+long_lived: { production: main, integration: development }
+prefixes:
+  new_development: feature/      # always feature/initial-setup
+  enhancement: feature/
+  bug_fix: bug_fix/
+  hot_fix: hot_fix/
+  infra: infra/
+  cicd: cicd/
+task_separator: "--"
+name_pattern: "^[a-z0-9]+(-[a-z0-9]+)*$"
+name_max_length: 40
+base_branch: { hot_fix: main, default: development }
+pr_into: { hot_fix: main, default: development }   # back-merge of hot fixes and releases to main stay manual
+merge_method: { "feature/": squash, "bug_fix/": squash, "hot_fix/": merge, "infra/": squash, "cicd/": squash }
+worktree_root: D:\GIT\.worktrees
+protect: [main, development]

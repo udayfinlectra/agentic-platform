@@ -1,0 +1,37 @@
+"""Shared plumbing for stages: call one agent with one mapped skill and check its output contract."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from governance.contracts import check_contract
+
+from ..skills import SkillCatalog
+from .callers import AgentCaller
+
+
+class StageFailed(RuntimeError):
+    """Retries used up (E2)."""
+
+
+class SkillRunner:
+    def __init__(self, caller: AgentCaller, catalog: SkillCatalog | None = None):
+        self._caller = caller
+        self._catalog = catalog or SkillCatalog()
+
+    async def run_skill(self, agent: str, skill: str, user: str, run_id: str | None, calls: list[str]) -> tuple[Any, float]:
+        spec = self._catalog.skill(skill)
+        result = await self._caller.call(agent, self._catalog.system_prompt(agent, skill), user, spec.schema(), run_id)
+        check = check_contract(spec.output_contract, result.data)
+        if not check.ok:
+            raise ValueError(f"{skill} output breaks {spec.output_contract}: {'; '.join(check.errors[:3])}")
+        calls.append(f"{agent}/{skill}@{spec.version} via {result.provider}/{result.model}")
+        return result.data, result.cost_usd
+
+
+def chain_hooks(*hooks):
+    """Combine several on_stage_approved hooks into one (each decides whether the stage is its own)."""
+    def run(stage, decision):
+        for hook in hooks:
+            hook(stage, decision)
+    return run

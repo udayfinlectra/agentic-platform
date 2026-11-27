@@ -1,0 +1,5 @@
+agent: a07-ui
+skills:
+  - {name: frontend-ui, version: 1.0.0}
+  - {name: api-client, version: 1.0.0}
+  - {name: scoped-fix, version: 1.0.0}

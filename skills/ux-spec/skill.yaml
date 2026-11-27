@@ -1,0 +1,6 @@
+name: ux-spec
+version: 1.0.0
+output_contract: ux_spec
+tools: []
+file_scope: docs/ux/**
+evals: evals/skills/ux-spec/

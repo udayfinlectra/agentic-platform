@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bug_investigation",
+  "title": "Output of bug_investigation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "root_cause",
+    "fix_files",
+    "fix_plan",
+    "regression_risk"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string"
+    },
+    "root_cause": {
+      "type": "string",
+      "minLength": 10
+    },
+    "fix_files": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+        "type": "string"
+      }
+    },
+    "fix_plan": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      }
+    },
+    "regression_risk": {
+      "type": "string"
+    }
+  }
+}

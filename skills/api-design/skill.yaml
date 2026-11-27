@@ -1,0 +1,6 @@
+name: api-design
+version: 1.0.0
+output_contract: arch_api
+tools: []            # LLM-only skill
+file_scope: docs/architecture/**
+evals: evals/skills/api-design/

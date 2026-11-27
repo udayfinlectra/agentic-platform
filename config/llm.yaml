@@ -1,0 +1,89 @@
+# Provider-agnostic LLM configuration (ADR-0011).
+#
+# Flows and agents never name a vendor, model or key. A flow node only knows its agent_id;
+# this file maps agent_id -> profile -> provider + model, and each provider names the
+# environment variable that holds its key.
+#
+#   Change the key:     set a new value for the variable named in `credential` (e.g. in .env).
+#   Change the vendor:  change `provider` (and `model`) of a profile below.
+#   Quick override:     AGENTIC_LLM_PROFILE_<PROFILE>=<provider>:<model>, e.g.
+#                       AGENTIC_LLM_PROFILE_AUTHOR=openai:<model-id>
+#   Add a new vendor:   add a provider whose `adapter` is a built-in name or "package.module:Class".
+#
+# Changes take effect on the next run; no flow is edited. Keys never go in this file.
+
+providers:
+  anthropic:
+    adapter: anthropic
+    credential: ANTHROPIC_API_KEY
+    options:
+      server_side_fallback: true     # Claude refusal fallbacks ("default" routing)
+  openai:
+    adapter: openai_compatible
+    credential: OPENAI_API_KEY
+  gemini:
+    adapter: gemini
+    credential: GEMINI_API_KEY
+  ollama:                            # any OpenAI-compatible server (Ollama, vLLM, LM Studio, gateways)
+    adapter: openai_compatible
+    base_url: http://127.0.0.1:11434/v1
+    credential: null
+    options:
+      max_tokens_param: max_tokens
+      strict_schema: false
+  fake:                              # offline, scripted; used by tests and dry runs
+    adapter: fake
+
+profiles:
+  author:
+    provider: anthropic
+    model: claude-opus-5-5
+    effort: medium
+    max_tokens: 32000
+    price: {input: 4.00, output: 20.00, cache_read: 0.20, cache_write: 5.00}
+    # fallback: author-alt           # optional: another profile (may be another vendor) tried when this one is unavailable
+  checker:
+    provider: anthropic
+    model: claude-opus-5-5
+    effort: high
+    max_tokens: 16000
+    price: {input: 4.00, output: 20.00, cache_read: 0.20, cache_write: 5.00}
+  coder:
+    provider: anthropic
+    model: claude-opus-5-5
+    effort: high
+    max_tokens: 64000
+    price: {input: 4.00, output: 20.00, cache_read: 0.20, cache_write: 5.00}
+  mechanical:
+    provider: anthropic
+    model: claude-opus-5-5
+    effort: low
+    max_tokens: 8000
+    price: {input: 4.00, output: 20.00, cache_read: 0.20, cache_write: 5.00}
+  offline:
+    provider: fake
+    model: scripted
+
+agents:
+  default: author
+  a00-planner: author
+  a01-urs-author: author
+  a02-urs-validator: checker
+  a03-requirements: author
+  a04-ux: author
+  a05-backend: coder
+  a06-middleware: coder
+  a07-ui: coder
+  a08-code-review: checker
+  a09-test: coder
+  a10-devops: mechanical
+  a11-intake: author
+  a13-context: mechanical
+  a14-bug-investigator: checker
+  a15-memory-keeper: mechanical
+  a18-architect: author
+  a19-integration: coder
+  a20-security: checker
+  a21-performance: mechanical
+  w5-infra: coder
+  w6-cicd: coder

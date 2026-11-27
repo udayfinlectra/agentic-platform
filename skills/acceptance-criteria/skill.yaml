@@ -1,0 +1,6 @@
+name: acceptance-criteria
+version: 1.0.0
+output_contract: acceptance_criteria
+tools: []            # LLM-only skill
+file_scope: docs/agentic/**
+evals: evals/skills/acceptance-criteria/

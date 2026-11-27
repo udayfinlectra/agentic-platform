@@ -1,0 +1,112 @@
+"""Deterministic checks for build-stage output (blueprint §7 V2–V5). No LLM.
+
+K01 contract       bundle matches contracts/code_bundle.schema.json
+K02 file scope     every path is relative, safe and inside the task's file scope
+K03 duplicates     no path written twice
+K04 syntax         every .py file compiles
+K05 secrets        no hard-coded keys, tokens or passwords
+K06 size           no file larger than 200 kB, no empty file
+K07 routes         backend: every endpoint assigned to the component appears in its code (V2)
+K08 UI calls       frontend: every /api/... path in the code matches an endpoint in the API contract (V2)
+K09 AC coverage    tests: every acceptance criterion of the component's FRs has a test naming it
+U01 UX coverage    UX: every FR of the component is on a screen; every action calls an existing endpoint
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import re
+from typing import Any
+
+from .contracts import check_contract
+from .urs_checks import CheckResult
+
+SECRET_PATTERNS = [
+    re.compile(r"sk-(ant|live|proj|test)[-_][A-Za-z0-9]{12,}"),
+    re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    re.compile(r"(?i)(password|passwd|secret|api_key|apikey|token)\s*[:=]\s*['\"][^'\"\s{}$]{8,}['\"]"),
+]
+MAX_BYTES = 200_000
+
+
+def _result(cid: str, name: str, problems: list[str]) -> CheckResult:
+    return CheckResult(cid, name, not problems, tuple(problems))
+
+
+def _in_scope(path: str, scope: list[str]) -> bool:
+    return any(fnmatch.fnmatchcase(path, g) or path.startswith(g.removesuffix("**")) for g in scope)
+
+
+def check_bundle(bundle: dict[str, Any], scope: list[str]) -> list[CheckResult]:
+    contract = check_contract("code_bundle", bundle)
+    results = [_result("K01", "contract", list(contract.errors))]
+    if not contract.ok:
+        return results
+    files = bundle["files"]
+    problems = []
+    for f in files:
+        p = f["path"]
+        if p.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", p) or ".." in p.split("/") or "\\" in p:
+            problems.append(f"{p!r} is not a safe relative path with forward slashes")
+        elif not _in_scope(p, scope):
+            problems.append(f"{p} is outside the file scope {scope}")
+    results.append(_result("K02", "file scope", problems))
+    paths = [f["path"] for f in files]
+    results.append(_result("K03", "duplicates", [f"{p} written more than once" for p in sorted({p for p in paths if paths.count(p) > 1})]))
+    problems = []
+    for f in files:
+        if f["path"].endswith(".py"):
+            try:
+                compile(f["content"], f["path"], "exec")
+            except SyntaxError as exc:
+                problems.append(f"{f['path']}:{exc.lineno}: {exc.msg}")
+    results.append(_result("K04", "syntax", problems))
+    results.append(_result("K05", "secrets", [f"{f['path']} contains what looks like a secret" for f in files
+                                              if any(p.search(f["content"]) for p in SECRET_PATTERNS)]))
+    results.append(_result("K06", "size", [f"{f['path']} is empty" for f in files if not f["content"].strip()]
+                           + [f"{f['path']} is larger than {MAX_BYTES} bytes" for f in files if len(f["content"].encode()) > MAX_BYTES]))
+    return results
+
+
+def check_routes(bundle: dict[str, Any], endpoints: list[dict[str, Any]]) -> CheckResult:
+    code = "\n".join(f["content"] for f in bundle["files"] if f["path"].endswith(".py"))
+    missing = []
+    for ep in endpoints:
+        tail = ep["path"]
+        variants = {tail, tail.removeprefix("/api")}
+        if not any(v and v in code for v in variants) or ep["method"].lower() not in code.lower():
+            missing.append(f"{ep['id']} {ep['method']} {ep['path']} is not implemented")
+    return _result("K07", "routes", missing)
+
+
+def _pattern(path: str) -> re.Pattern[str]:
+    return re.compile("^" + re.sub(r"\\\{[^/]+?\\\}", r"[^/]+", re.escape(path)) + "$")
+
+
+def check_ui_calls(bundle: dict[str, Any], endpoints: list[dict[str, Any]]) -> CheckResult:
+    patterns = [_pattern(ep["path"]) for ep in endpoints]
+    problems = []
+    for f in bundle["files"]:
+        if not f["path"].endswith((".js", ".html")):
+            continue
+        for raw in re.findall(r"['\"`](/api/[^'\"`?#\s]*)", f["content"]):
+            path = re.sub(r"\$\{[^}]+\}", "x", raw).rstrip("/") or raw
+            if not any(p.match(path) or p.match(path + "/") for p in patterns):
+                problems.append(f"{f['path']} calls {raw}, which is not in the API contract")
+    return _result("K08", "UI calls", problems)
+
+
+def check_ac_coverage(bundle: dict[str, Any], ac_ids: list[str]) -> CheckResult:
+    names = " ".join(re.findall(r"def (test_\w+)", "\n".join(f["content"] for f in bundle["files"]))).lower()
+    return _result("K09", "AC coverage", [f"{ac} has no test named test_{ac.lower().replace('-', '_')}_..." for ac in ac_ids
+                                          if f"test_{ac.lower().replace('-', '_')}" not in names])
+
+
+def check_ux(spec: dict[str, Any], fr_ids: list[str], endpoint_ids: set[str]) -> CheckResult:
+    on_screen = {f for s in spec["screens"] for f in s["fr_refs"]}
+    problems = [f"{f} is on no screen" for f in fr_ids if f not in on_screen]
+    problems += [f"{s['id']} action {a['label']!r} calls unknown endpoint {a['endpoint_id']}" for s in spec["screens"]
+                 for a in s["actions"] if a["endpoint_id"] not in endpoint_ids]
+    problems += [] if spec["screens"] else ["no screens"]
+    return _result("U01", "UX coverage", problems)

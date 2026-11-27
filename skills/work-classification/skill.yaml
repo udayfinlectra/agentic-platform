@@ -1,0 +1,6 @@
+name: work-classification
+version: 1.0.0
+output_contract: intake_classification
+tools: [git.read]
+file_scope: read-only
+evals: evals/skills/work-classification/
