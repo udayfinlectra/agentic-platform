@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arch_data",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "entities"
+  ],
+  "properties": {
+    "entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "table",
+          "fields"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "type",
+                "nullable",
+                "primary_key",
+                "references"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "string",
+                    "text",
+                    "integer",
+                    "decimal",
+                    "boolean",
+                    "date",
+                    "datetime",
+                    "enum",
+                    "uuid",
+                    "foreign_key"
+                  ]
+                },
+                "nullable": {
+                  "type": "boolean"
+                },
+                "primary_key": {
+                  "type": "boolean"
+                },
+                "references": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

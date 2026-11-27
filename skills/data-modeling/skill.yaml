@@ -1,0 +1,6 @@
+name: data-modeling
+version: 1.0.0
+output_contract: arch_data
+tools: []            # LLM-only skill
+file_scope: docs/architecture/**
+evals: evals/skills/data-modeling/

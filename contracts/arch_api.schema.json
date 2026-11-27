@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arch_api",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "endpoints"
+  ],
+  "properties": {
+    "endpoints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "method",
+          "path",
+          "summary",
+          "component_id",
+          "need_refs",
+          "fr_refs",
+          "request_fields",
+          "response_fields",
+          "auth"
+        ],
+        "properties": {
+          "method": {
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "component_id": {
+            "type": "string"
+          },
+          "need_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fr_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "request_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "response_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "auth": {
+            "enum": [
+              "public",
+              "user",
+              "role"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
