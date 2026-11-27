@@ -1,8 +1,13 @@
 # Release phase S16–S19 (blueprint §10). Read by platform_core.stages.release.
 #
-# profile: local  -> Terraform Docker provider, local state, apply only after G-APPLY.
-# profile: cloud  -> later (remote state, OIDC, cost estimates); not implemented yet.
+# Where the release goes is decided at G-DELIVERY (data.target); `profile` is the default when the reviewer leaves it blank.
+#   local -> Terraform Docker provider on this machine, local state, apply only after G-APPLY
+#   cloud -> remote state, OIDC, cost estimates; offered at the gate but not available until `available: true`
 profile: local
+
+targets:
+  local: {available: true, label: "Docker on this machine"}
+  cloud: {available: false, label: "Cloud provider", reason: "the cloud profile (remote state, OIDC, cost estimates) is not built yet"}
 
 terraform:
   # Local state lives outside the repository, one file per project (passed with -backend-config=path=...).

@@ -42,6 +42,7 @@ from .delivery import HttpGet, http_status
 
 INFRA, CICD = "w5-infra", "w6-cicd"
 SCOPES = ("both", "infra", "cicd", "skip")
+TARGETS = ("local", "cloud")
 CONFIG = Path(__file__).resolve().parents[2] / "config" / "delivery.yaml"
 INFRA_GITIGNORE = ".terraform/\ntfplan\n*.tfstate\n*.tfstate.*\n*.auto.tfvars.json\n"
 NEEDS = {"S17": "infra", "S18": "cicd", "S19": "infra", "S19b": "infra"}
@@ -84,12 +85,28 @@ def read_env_file(path: Path) -> dict[str, str]:
     return out
 
 
-class ReleaseGates:
-    """G-DELIVERY must carry a scope (asked again otherwise); gates of stages outside the scope are approved by the
-    platform without asking (and recorded as such by the RecordingGates around this)."""
+def default_target(cfg: dict[str, Any]) -> str:
+    return cfg.get("profile") or "local"
 
-    def __init__(self, inner: GateService, store: RunStore, max_asks: int = 3):
+
+def target_problem(cfg: dict[str, Any], target: str) -> str | None:
+    """Why a deployment target cannot be chosen, or None when it can."""
+    if target not in TARGETS:
+        return f"unknown target {target!r}; choose {' or '.join(TARGETS)}"
+    spec = (cfg.get("targets") or {}).get(target, {"available": target == "local"})
+    if not spec.get("available", False):
+        return f"{target} is not available yet: {spec.get('reason', 'not configured')}"
+    return None
+
+
+class ReleaseGates:
+    """G-DELIVERY must carry a scope and decides the deployment target (local or cloud; blank = the default from
+    config/delivery.yaml, local). Asked again without a valid scope or with a target that is not available. Gates of
+    stages outside the scope are approved by the platform without asking (recorded by the RecordingGates around this)."""
+
+    def __init__(self, inner: GateService, store: RunStore, max_asks: int = 3, config: dict[str, Any] | None = None):
         self._inner, self._store, self._max_asks = inner, store, max_asks
+        self._cfg = config or load_config()
 
     def scope(self) -> str:
         try:
@@ -99,19 +116,32 @@ class ReleaseGates:
 
     async def request(self, req: GateRequest) -> GateDecision:
         if req.gate == "G-DELIVERY":
-            note = "\nChoose scope: both · infra · cicd · skip (decision.data.scope)."
-            current = GateRequest(req.gate, req.stage, req.round, req.summary + note, req.artifacts, req.allowed, {**req.data, "scopes": SCOPES})
+            default = default_target(self._cfg)
+            offered = {t: (self._cfg.get("targets") or {}).get(t, {}) for t in TARGETS}
+            lines = [f"  {t}: {o.get('label', t)}" + ("" if not target_problem(self._cfg, t) else f" (not available: {o.get('reason', '')})")
+                     for t, o in offered.items()]
+            note = ("\nChoose scope: both · infra · cicd · skip (decision.data.scope)."
+                    f"\nChoose target: local · cloud (decision.data.target; blank = {default}).\n" + "\n".join(lines))
+            data = {**req.data, "scopes": SCOPES, "targets": TARGETS, "default_target": default,
+                    "available_targets": [t for t in TARGETS if not target_problem(self._cfg, t)]}
+            current = GateRequest(req.gate, req.stage, req.round, req.summary + note, req.artifacts, req.allowed, data)
             decision = None
             for _ in range(self._max_asks):
                 decision = await self._inner.request(current)
                 if decision.decision != "approve":
                     return decision
-                if decision.data.get("scope") in SCOPES:
-                    self._store.write_artifact("delivery_scope", {"scope": decision.data["scope"], "by": decision.reviewer})
+                target = str(decision.data.get("target") or "").strip() or default
+                problems = [] if decision.data.get("scope") in SCOPES else ["a valid scope"]
+                if decision.data.get("scope") != "skip" and (why := target_problem(self._cfg, target)):
+                    problems.append(f"a target that is available ({why})")
+                if not problems:
+                    self._store.write_artifact("delivery_scope", {"scope": decision.data["scope"], "target": target, "by": decision.reviewer,
+                                                                  "target_defaulted": not decision.data.get("target")})
                     return decision
-                current = GateRequest(req.gate, req.stage, req.round, req.summary + note + "\nStill missing: a valid scope.",
-                                      req.artifacts, req.allowed, {**req.data, "scopes": SCOPES})
-            return GateDecision("request_changes", reviewer=decision.reviewer if decision else "unknown", comment="no delivery scope given")
+                current = GateRequest(req.gate, req.stage, req.round, req.summary + note + "\nStill missing: " + "; ".join(problems),
+                                      req.artifacts, req.allowed, data)
+            return GateDecision("request_changes", reviewer=decision.reviewer if decision else "unknown",
+                                comment="no valid delivery scope and target given")
         if req.stage and not in_scope(self.scope(), req.stage):
             return GateDecision("approve", reviewer="platform", comment=f"skipped at G-DELIVERY (scope={self.scope()})")
         return await self._inner.request(req)
@@ -220,10 +250,16 @@ class Release(SkillRunner):
         arch = self._artifact("architecture_approved", {"deployment": {"services": []}})
         services = ", ".join(s["name"] for s in arch["deployment"]["services"]) or "none"
         info = {"integration_head": self.ws.head(integration), "services": services, "infra_branch": self.infra_branch,
-                "cicd_branch": self.cicd_branch, "profile": self.cfg["profile"]}
+                "cicd_branch": self.cicd_branch, "default_target": default_target(self.cfg)}
         return TaskOutcome(artifacts={"release_context": info}, summary=(
-            f"{integration} at {info['integration_head'][:8]}; infra: Terraform for {services} on local Docker "
-            f"({self.infra_branch}); CI/CD: GitHub Actions ({self.cicd_branch})"))
+            f"{integration} at {info['integration_head'][:8]}; infra: Terraform for {services} "
+            f"({self.infra_branch}); CI/CD: GitHub Actions ({self.cicd_branch}); deployment target: {default_target(self.cfg)} unless "
+            "you choose otherwise"))
+
+    @property
+    def target(self) -> str:
+        """The deployment target decided at G-DELIVERY (default from config/delivery.yaml: local)."""
+        return self._artifact("delivery_scope", {}).get("target") or default_target(self.cfg)
 
     # ---- S17 W5 Infra ----------------------------------------------------------------------------
 
@@ -237,6 +273,8 @@ class Release(SkillRunner):
     async def infra(self, ctx: TaskContext) -> TaskOutcome:
         if skipped := self._skipped("S17"):
             return skipped
+        if why := target_problem(self.cfg, self.target):
+            raise StageFailed(f"S17 cannot build for this target: {why}")
         if self.runner(["terraform", "version"], self.ws.repo, 30).code != 0:
             raise StageFailed("terraform is not installed; install it to run S17 (nothing was faked)")
         ok, why = docker_available(self.runner)
@@ -252,7 +290,7 @@ class Release(SkillRunner):
             user = f"<context>\n{context}\n</context>" + (f"\n\n<review_feedback>\n{problems}\n</review_feedback>" if problems else "")
             bundle, c = await self.run_skill(INFRA, "terraform-authoring", user, ctx.run_id, calls)
             cost += c
-            failed = failures(check_terraform(bundle, arch["deployment"], self.cfg["profile"]))
+            failed = failures(check_terraform(bundle, arch["deployment"], self.target))
             if failed:
                 problems = "The automated infra checks failed:\n- " + "\n- ".join(failed)
                 continue
@@ -309,10 +347,10 @@ class Release(SkillRunner):
             summary = plan_summary(plan_json)
             info = {"branch": self.infra_branch, "commit": commit, "files": [f["path"] for f in files], "steps": steps, "plan": summary,
                     "planned_with_placeholders": placeholders, "destructive": destructive, "e6": e6, "attempts": attempt, "calls": calls,
-                    "state_file": str(self.state_file)}
+                    "state_file": str(self.state_file), "target": self.target}
             self.store.write_artifact("infra", info)
             return TaskOutcome(cost_usd=round(cost, 6), artifacts={"infra": info}, summary=(
-                f"plan: {summary['create']} to create, {summary['update']} to update, {summary['replace']} to replace, "
+                f"target {self.target}; plan: {summary['create']} to create, {summary['update']} to update, {summary['replace']} to replace, "
                 f"{summary['delete']} to delete; tflint {steps['tflint']['status']}, checkov {steps['checkov']['status']}"
                 + (f"; placeholders for {', '.join(placeholders)} (put them in .env before G-APPLY)" if placeholders else "")))
         raise StageFailed(f"Infra not accepted after {self.max_attempts} attempts (E2). Last problems:\n{problems}")
@@ -498,7 +536,7 @@ async def run_release_phase(release: Release, reviewer: GateService, store: RunS
 
     state = store.load_state()
     plan = release_plan(store.run_id, state.get("work_type", "new_development"), release.ws.topic, budget_usd)
-    gates = RecordingGates(ReleaseGates(reviewer, store), store)
+    gates = RecordingGates(ReleaseGates(reviewer, store, config=release.cfg), store)
     release.gates = gates  # E6 goes through the same recorded gate service
     return await Scheduler(plan, release.router(), gates, store=store, max_parallel=2, max_attempts=1,  # no second apply after a rollback
                            on_stage_approved=release.on_stage_approved).run()

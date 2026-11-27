@@ -14,9 +14,9 @@ Branch `feature/llm-gateway-foundation`. What runs today, how to run it, and wha
 | Build | S6 UX, S7 Backend, S7c Integration (payments), S8 Middleware, S9 UI, S10 Tests; task worktrees, skill sub-agents on their own branches, Integrator | A4, A5, A19, A6, A7, A9, A16 | G-UX, G-BE, G-INTB, G-MW, G-UI, G-TESTS, E5 | `stages/build.md`, `stages/integration.md` |
 | Fix (W3/W4) | S1 Intake, S2b Bug investigation (failing test first), S7b Scoped fix; hot fix from `main` | A11, A14, A5 / A7 | G-INTAKE, G-BUG, G-FIX | `stages/bugfix.md` |
 | Delivery | S11 Review (+ bandit, semgrep, gitleaks), S12 Test run, S13 Package (+ trivy fs), S14 Local run, S14a Security (+ trivy image, ZAP), S14b Performance (k6 + baseline), S14c Local acceptance, S15 PR (rebase and re-test) | A8, A9, A10, A17, A20, A21 | G-REVIEW, G-TESTRUN, G-PACKAGE, G-SECURITY, G-PERF, G-LOCAL, G-PR, E3, E4, E5 | `stages/delivery.md` |
-| Release | S16 Delivery decision, S17 Infra (Terraform, local Docker, tflint, checkov), S18 CI/CD (GitHub Actions, actionlint, act dry run), S19 Apply + rollback | W5, W6 | G-DELIVERY, G-INFRA, G-CICD, G-APPLY, E6 | `stages/release.md` |
+| Release | S16 Delivery decision (scope + local/cloud target, default local), S17 Infra (Terraform, local Docker, tflint, checkov), S18 CI/CD (GitHub Actions, actionlint, act dry run), S19 Apply + rollback | W5, W6 | G-DELIVERY, G-INFRA, G-CICD, G-APPLY, E6 | `stages/release.md` |
 
-267 tests (+1 live Langflow test, opt-in). Every check that decides pass/fail is code, not an LLM.
+270 tests (+1 live Langflow test, opt-in). Every check that decides pass/fail is code, not an LLM.
 
 ## Tools installed on this machine
 
@@ -78,7 +78,7 @@ tflint and checkov were run for real through the platform on a sample Terraform 
 
 | Gap | Blueprint | Notes |
 |---|---|---|
-| Cloud profile (remote state, OIDC, cost estimates) | §10 | `profile: cloud` is reserved in `config/delivery.yaml`; needs a cloud account and your decision on provider |
+| Cloud profile (remote state, OIDC, cost estimates) | §10 | G-DELIVERY already offers `cloud` (default `local`); it stays unavailable until this profile is built, which needs a cloud account and your choice of provider |
 | Build / delivery / release / fix as Langflow flows | §4.3, §16 | the scheduler drives them in-process; Langflow is used for gates and agent calls. Moving them is a packaging change, not new behaviour |
 | `max_parallel_runs` / `max_parallel_llm_calls` | §4.2 | configured in `orchestration.yaml` but not enforced yet (one run per command; LLM calls limited by `max_parallel_tasks`) |
 | pip-audit, pip-licenses, authz test generation (A20), resource profiling (A21) | §9.1 | trivy covers dependency vulnerabilities; licences and generated authz tests are not built |

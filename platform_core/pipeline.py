@@ -105,6 +105,10 @@ class ConsoleGates:
         if choice == "approve" and req.gate == "G-DELIVERY":
             while data.get("scope") not in ("both", "infra", "cicd", "skip"):
                 data["scope"] = input("Scope [both/infra/cicd/skip]: ").strip()
+            default = req.data.get("default_target", "local")
+            target = input(f"Deployment target [local/cloud] (Enter = {default}): ").strip()
+            if target:
+                data["target"] = target
         if choice == "approve" and req.data.get("integrations"):
             data["providers"] = {cid: {f: input(f"{cid} {f}: ").strip() for f in ("provider", "data_shared", "cost")}
                                  for cid in req.data["integrations"]}

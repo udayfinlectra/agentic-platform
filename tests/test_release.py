@@ -412,3 +412,45 @@ async def test_without_terraform_s17_fails_honestly(tmp_path):
     store, _ws, release = await release_setup(tmp_path, tools, agent_script(), env=FULL_ENV)
     result = await run_release_phase(release, ScriptedGates({"G-DELIVERY": [approve(scope="infra")]}), store)
     assert result.status == "failed" and "terraform is not installed" in result.reason
+
+
+# ---- deployment target decided at G-DELIVERY -----------------------------------------------------
+
+
+async def test_target_defaults_to_local_when_left_blank(tmp_path):
+    tools = FakeTools()
+    store, _ws, release = await release_setup(tmp_path, tools, agent_script(), env=FULL_ENV)
+    reviewer = ScriptedGates({"G-DELIVERY": [approve(scope="infra")]})
+    result = await run_release_phase(release, reviewer, store)
+    assert result.status == "completed", result.reason
+    asked = reviewer.requests[0]
+    assert asked.data["default_target"] == "local" and asked.data["available_targets"] == ["local"]
+    assert "Choose target: local · cloud (decision.data.target; blank = local)" in asked.summary
+    assert "cloud: Cloud provider (not available:" in asked.summary
+    decided = store.read_artifact("delivery_scope")
+    assert decided["target"] == "local" and decided["target_defaulted"] is True
+    assert store.read_artifact("infra")["target"] == "local"
+
+
+async def test_cloud_is_asked_again_while_not_available(tmp_path):
+    store, _ws, release = await release_setup(tmp_path, FakeTools(), agent_script(), env=FULL_ENV)
+    reviewer = ScriptedGates({"G-DELIVERY": [approve(scope="both", target="cloud"), approve(scope="both", target="local")]})
+    result = await run_release_phase(release, reviewer, store)
+    assert result.status == "completed", result.reason
+    assert [r.gate for r in reviewer.requests][:2] == ["G-DELIVERY", "G-DELIVERY"]
+    assert "cloud is not available yet" in reviewer.requests[1].summary
+    assert store.read_artifact("delivery_scope")["target"] == "local"
+
+
+async def test_cloud_target_runs_once_it_is_enabled_and_skip_needs_no_target(tmp_path):
+    from platform_core.stages.release import target_problem
+
+    cfg = load_config()
+    assert target_problem(cfg, "local") is None and "not available" in target_problem(cfg, "cloud")
+    assert "unknown target" in target_problem(cfg, "moon")
+    cfg["targets"]["cloud"]["available"] = True
+    assert target_problem(cfg, "cloud") is None
+    store, _ws, release = await release_setup(tmp_path, FakeTools(), agent_script())
+    reviewer = ScriptedGates({"G-DELIVERY": [approve(scope="skip", target="cloud")]})  # skip: target is irrelevant
+    result = await run_release_phase(release, reviewer, store)
+    assert result.status == "completed" and len(reviewer.requests) == 1

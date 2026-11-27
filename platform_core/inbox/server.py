@@ -141,7 +141,13 @@ function render(items) {
     field(c, it.gate === "E6" ? "Reason (required to accept)" : "Comment" + (d.waivable ? " (needed to accept a miss or waive)" : ""), "_comment", "area");
     (d.open_questions || d.missing_answers || []).forEach(q => field(c, `Answer for ${q}`, `answers.${q}`));
     (d.integrations || []).forEach(id => { ["provider", "data_shared", "cost"].forEach(f => field(c, `${id} ${f}`, `providers.${id}.${f}`)); });
-    if (it.gate === "G-DELIVERY") field(c, "Scope", "scope", "text", ["both", "infra", "cicd", "skip"]);
+    if (it.gate === "G-DELIVERY") {
+      field(c, "Scope", "scope", "text", ["both", "infra", "cicd", "skip"]);
+      const dflt = d.default_target || "local", avail = d.available_targets || ["local"];
+      const t = field(c, "Deployment target", "target", "text", [dflt, ...(d.targets || ["local", "cloud"]).filter(x => x !== dflt)]);
+      [...t.options].forEach(o => { if (!avail.includes(o.value)) { o.disabled = true; o.textContent += " (not available yet)"; } });
+      t.value = dflt;
+    }
     if (it.gate === "G-PLAN") field(c, "New build budget in USD (optional)", "budget_usd", "number");
     if (it.gate === "G-INTAKE") { field(c, "Correct the work type (optional)", "work_type", "text", ["", "new_development", "enhancement", "bug_fix", "hot_fix", "infra", "cicd"]); field(c, "Correct the branch name (optional)", "name"); }
     if (d.waivable && it.gate === "G-REVIEW") field(c, 'Waivers as JSON, e.g. {"F-003": "reason"} (major/minor only)', "waivers_json", "area");

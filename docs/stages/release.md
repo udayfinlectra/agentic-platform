@@ -10,13 +10,20 @@ S16 G-DELIVERY ──► S17 W5 Infra ──► G-INFRA ──┐
 
 | Stage | What happens | Gate |
 |---|---|---|
-| S16 Delivery decision | Refuses unless the topic branch is merged into `development`. The person picks the scope; gates outside it are recorded as approved by `platform` without asking | **G-DELIVERY** (asked again without a valid `scope`) |
+| S16 Delivery decision | Refuses unless the topic branch is merged into `development`. The person picks the scope (both · infra · cicd · skip) and the **deployment target** (local · cloud; left blank = `profile` in `config/delivery.yaml`, **local**). Gates outside the scope are recorded as approved by `platform` without asking | **G-DELIVERY** (asked again without a valid scope, or with a target that is not available) |
 | S17 Infra (W5) | Agent writes Terraform under `infra/`; checks T01–T07; on branch `infra/<name>` from `development`: `terraform fmt`, `init` (state path passed in, outside the repo), `validate`, tflint and checkov (installed by `scripts/install-tools.ps1`; `not_run` when missing), `plan`, `show -json`. A failed check, validate or plan goes back to the agent (2 attempts, then E2) | **G-INFRA**; **E6** first if the plan deletes or replaces resources |
 | S18 CI/CD (W6) | Agent writes `.github/workflows/`; checks C01–C08; actionlint when installed; committed on `cicd/<name>`. Dry run `act -n pull_request` on the committed workflows (needs act and a running Docker engine, else `not_run`) | **G-CICD** |
 | S19 Apply approval | Refuses when `.env` lacks a value the plan needed; shows what will be applied | **G-APPLY** |
 | S19b Apply | `terraform apply` of the approved commit, then `GET /health` on the app URL (Terraform output). On failure: re-apply the last applied commit, or `terraform destroy` of the new resources when nothing was applied before; the run fails with the reason | — |
 
 On G-INFRA / G-CICD approval: `docs/infra.md` / `docs/pipelines.md` are written and a PR to `development` is opened **only** with `--push` and an `origin` remote; otherwise recorded as `not_pushed`.
+
+## Deployment target
+
+`config/delivery.yaml` → `targets` lists what G-DELIVERY offers. `local` (Docker on this machine) is available and the default.
+`cloud` is offered but marked `available: false` until the cloud profile (remote state, OIDC, cost estimates) is built; choosing
+it asks again with that reason, and S17 refuses an unavailable target even if the gate were bypassed. The decision is stored in
+`delivery_scope.json` (`target`, `target_defaulted`) and shown in the infra result and at G-INFRA / G-APPLY.
 
 ## Checks (no LLM)
 
