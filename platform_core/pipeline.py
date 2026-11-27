@@ -1,0 +1,116 @@
+"""Design phase: S2 URS -> S3 Requirements -> S4 Architecture -> S5 Plan, one scheduler run, four gates.
+
+The approved build plan (run_plan_approved) is the input of the build phase (S6–S10).
+
+    python -m platform_core.pipeline --need "Employees request leave ..." --run-id run-0001
+        (uses the configured LLM vendor; asks you at each gate in the terminal)
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+from pathlib import Path
+
+from governance.git_naming import GitRules, topic_branch
+
+from .gates import GateDecision, GateRequest, GateService, RecordingGates
+from .llm import default_gateway
+from .runstore import RunStore
+from .scheduler import RunPlan, RunResult, Scheduler
+from .stages import architecture, plan, requirements, urs
+from .stages.base import chain_hooks
+from .stages.callers import AgentCaller, GatewayCaller
+
+DESIGN_STAGES = [("S2", "URS", "G-URS", "urs", "a01-urs-author"), ("S3", "Requirements", "G-REQ", "requirements", "a03-requirements"),
+                 ("S4", "Architecture", "G-ARCH", "architecture", "a18-architect"), ("S5", "Plan", "G-PLAN", "plan", "a00-planner")]
+
+
+def design_plan(run_id: str, work_type: str, topic: str, budget_usd: float) -> RunPlan:
+    tasks, prev = [], None
+    for stage, _title, _gate, task_id, agent in DESIGN_STAGES:
+        tasks.append({"id": task_id, "stage": stage, "agent_id": agent, "depends_on": [prev] if prev else []})
+        prev = task_id
+    return RunPlan.from_dict({"run_id": run_id, "work_type": work_type, "topic_branch": topic, "budget_usd": budget_usd,
+                              "stages": [{"name": s, "title": t, "gate": g} for s, t, g, _, _ in DESIGN_STAGES], "tasks": tasks})
+
+
+async def run_design_phase(need: str, caller: AgentCaller, reviewer: GateService, store: RunStore, *,
+                           build_budget: float = 10.0, design_budget: float = 5.0, context: str = "") -> RunResult:
+    state = store.load_state()
+    executors = {
+        "S2": urs.urs_executor(urs.URSStage(caller), need, context),
+        "S3": requirements.requirements_executor(requirements.RequirementsStage(caller), store),
+        "S4": architecture.architecture_executor(architecture.ArchitectureStage(caller), store),
+        "S5": plan.plan_executor(plan.PlanStage(caller), store, budget=build_budget),
+    }
+
+    async def router(ctx):
+        return await executors[ctx.task.stage](ctx)
+
+    gates = RecordingGates(urs.URSAnswerGuard(reviewer, store), store)
+    hooks = chain_hooks(urs.finalize_on_approval(store), requirements.finalize_on_approval(store),
+                        architecture.finalize_on_approval(store), plan.finalize_on_approval(store))
+    run_plan = design_plan(store.run_id, state.get("work_type", "new_development"), state.get("topic_branch", "feature/initial-setup"),
+                           design_budget)
+    return await Scheduler(run_plan, router, gates, store=store, on_stage_approved=hooks, max_parallel=1).run()
+
+
+def build_plan(store: RunStore) -> RunPlan:
+    return RunPlan.from_dict(store.read_artifact("run_plan_approved"))
+
+
+class ConsoleGates:
+    """Asks the person at the terminal (for trying the pipeline locally)."""
+
+    def __init__(self, store: RunStore, reviewer: str = "console"):
+        self._store, self._reviewer = store, reviewer
+
+    async def request(self, req: GateRequest) -> GateDecision:
+        return await asyncio.to_thread(self._ask, req)
+
+    def _ask(self, req: GateRequest) -> GateDecision:
+        print(f"\n=== {req.gate} (round {req.round}) ===\n{req.summary}")
+        for name in req.artifacts:
+            print(f"  artifact: {self._store.path / 'artifacts' / (name + '.json')}")
+        choice = ""
+        while choice not in req.allowed:
+            choice = input(f"Decision {list(req.allowed)}: ").strip()
+        comment = input("Comment (optional): ").strip()
+        data: dict = {}
+        if choice == "approve" and req.data.get("open_questions"):
+            data["answers"] = {q: input(f"Answer for {q}: ").strip() for q in req.data["open_questions"]}
+        if choice == "approve" and req.gate == "G-PLAN":
+            raised = input("New build budget in USD (Enter to keep): ").strip()
+            if raised:
+                data["budget_usd"] = float(raised)
+        if choice == "raise_budget":
+            data["amount"] = float(input("Add how many USD? ").strip() or 0)
+        return GateDecision(choice, reviewer=self._reviewer, comment=comment, data=data)
+
+
+async def _main(args: argparse.Namespace) -> None:
+    rules = GitRules.load()
+    topic = topic_branch(rules, args.work_type, args.name or args.need)
+    store = RunStore.create(args.runs, args.run_id, need=args.need, work_type=args.work_type, topic_branch=topic)
+    result = await run_design_phase(args.need, GatewayCaller(default_gateway()), ConsoleGates(store), store,
+                                    build_budget=args.build_budget)
+    print(json.dumps({"status": result.status, "reason": result.reason, "spent_usd": result.spent_usd}, indent=2))
+    if result.status == "completed":
+        print(f"Build plan: {store.path / 'docs' / 'plan.md'}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run the design phase (S2-S5) with terminal gates")
+    parser.add_argument("--need", required=True)
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--work-type", default="new_development")
+    parser.add_argument("--name", default="")
+    parser.add_argument("--runs", default=str(Path("runs")))
+    parser.add_argument("--build-budget", type=float, default=10.0)
+    asyncio.run(_main(parser.parse_args()))
+
+
+if __name__ == "__main__":
+    main()
