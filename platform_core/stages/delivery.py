@@ -26,7 +26,7 @@ from ..gates import GateDecision
 from ..runstore import RunStore
 from ..scheduler import RunPlan, TaskContext, TaskOutcome
 from ..skills import SkillCatalog
-from ..tools import Runner, default_runner, docker_available, run_pytest, run_scanners
+from ..tools import Runner, default_runner, docker_available, k6_script, run_k6, run_pytest, run_scanners, scan_trivy
 from ..workspace import Workspace
 from .base import SkillRunner, StageFailed
 from .callers import AgentCaller
@@ -83,6 +83,13 @@ class Delivery(SkillRunner):
             return self.store.read_artifact(name)
         except FileNotFoundError:
             return default
+
+    def _arch(self) -> dict[str, Any]:
+        arch = self._artifact("architecture_approved")
+        if arch is None:
+            raise StageFailed("no approved architecture in this run or in the project memory (.agentic/memory/architecture.json); "
+                              "packaging and the local run need the deployment view")
+        return arch
 
     def _topic_checkout(self) -> Path:
         self.ws.git("checkout", "-q", self.ws.topic)
@@ -182,7 +189,7 @@ class Delivery(SkillRunner):
         return problems
 
     async def package(self, ctx: TaskContext) -> TaskOutcome:
-        arch = self._artifact("architecture_approved")
+        arch = self._arch()
         urs, req = self._artifact("urs_approved", {}), self._artifact("requirements_approved", {})
         context = json.dumps({"deployment": arch["deployment"], "components": arch["components"], "endpoints": arch["endpoints"],
                               "stack": arch["stack"], "title": urs.get("title"), "requirements": req.get("functional", []),
@@ -206,16 +213,18 @@ class Delivery(SkillRunner):
                     info["compose_config"] = "valid" if probe.code == 0 else f"invalid: {probe.stderr[:200]}"
                 else:
                     info["compose_config"] = f"not_run: {why}"
+                info["dependency_scan"] = scan_trivy(".", self.runner, wt.path, mode="fs").as_dict()
                 self.ws.remove_worktree(wt)
                 return TaskOutcome(cost_usd=round(cost, 6), artifacts={"package": info},
-                                   summary=f"{len(bundle['files'])} files on {wt.branch}; compose check {info['compose_config']}")
+                                   summary=f"{len(bundle['files'])} files on {wt.branch}; compose check {info['compose_config']}; "
+                                           f"dependency scan {info['dependency_scan']['status']}")
             problems = "The automated packaging checks failed:\n- " + "\n- ".join(failed)
         raise StageFailed(f"Package not accepted after {self.max_attempts} attempts (E2). Last problems:\n{problems}")
 
     # ---- S14 Local environment, security, performance, acceptance ----------------------------
 
     def _app_port(self) -> str:
-        arch = self._artifact("architecture_approved")
+        arch = self._arch()
         app = next((s for s in arch["deployment"]["services"] if not s["image"]), arch["deployment"]["services"][0])
         return app["ports"][0].split(":")[0] if app["ports"] else "8000"
 
@@ -245,8 +254,23 @@ class Delivery(SkillRunner):
             raise StageFailed(f"local run failed: health {status}, smoke {smoke}")
         return TaskOutcome(artifacts={"local_env": report}, summary=f"app up at {base}; {len(smoke)} smoke checks passed")
 
+    def _local_images(self) -> list[str]:
+        """Images of the S14 compose project (for the trivy image scan)."""
+        project = self._artifact("local_env", {}).get("project", "")
+        if not project:
+            return []
+        listed = self.runner(["docker", "compose", "-p", project, "images", "--format", "json"], self.ws.repo, 60)
+        if listed.code != 0:
+            return []
+        try:
+            rows = json.loads(listed.stdout or "[]")
+        except ValueError:
+            return []
+        rows = rows if isinstance(rows, list) else [rows]
+        return sorted({f"{r.get('Repository')}:{r.get('Tag') or 'latest'}" for r in rows if r.get("Repository")})
+
     async def security_test(self, ctx: TaskContext) -> TaskOutcome:
-        arch = self._artifact("architecture_approved")
+        arch = self._arch()
         tests = "\n".join(Path(self.ws.repo, p).read_text(encoding="utf-8", errors="ignore") for p in self.ws.files_on_topic()
                           if p.startswith("tests/") and p.endswith(".py"))
         missing = [t["test_id"] for t in arch["threats"] if f"test_{t['test_id'].lower().replace('-', '_')}" not in tests.lower()]
@@ -257,22 +281,42 @@ class Delivery(SkillRunner):
             res = self.runner(["docker", "run", "--rm", "--network", "host", "zaproxy/zap-stable", "zap-baseline.py", "-t", url, "-I"],
                               self.ws.repo, 900)
             zap = {"tool": "owasp-zap", "status": "ok" if res.code == 0 else "findings", "detail": res.stdout[-1500:]}
-        report = {"threat_tests_missing": missing, "scanners": review["scanners"], "dast": zap}
+        image_scans = [scan_trivy(img, self.runner, self.ws.repo).as_dict() for img in self._local_images()] or \
+            [{"tool": "trivy", "status": "not_run", "findings": [], "detail": "no images from the local run to scan"}]
+        critical = [f for scan in image_scans for f in scan["findings"] if f["severity"] == "critical"]
+        report = {"threat_tests_missing": missing, "scanners": review["scanners"], "dast": zap, "image_scans": image_scans}
         self.store.write_artifact("security_report", report)
         if missing:
             raise StageFailed("threats without a security test: " + ", ".join(missing))
+        if critical:
+            raise SecurityBlocked(f"E3: {len(critical)} critical vulnerabilities in the images: "
+                                  + "; ".join(f["issue"] for f in critical[:5]))
         return TaskOutcome(artifacts={"security_report": report},
-                           summary=f"{len(arch['threats'])} threat tests present; DAST {zap['status']}")
+                           summary=f"{len(arch['threats'])} threat tests present; DAST {zap['status']}; "
+                                   f"image scan {', '.join(sorted({x['status'] for x in image_scans}))}")
 
     async def perf_test(self, ctx: TaskContext) -> TaskOutcome:
         req = self._artifact("requirements_approved", {"non_functional": []})
         targets = [{"id": n["id"], "metric": n["metric"]} for n in req["non_functional"] if n["category"] == "performance"]
-        k6 = {"tool": "k6", "status": "not_run", "detail": "image grafana/k6 not present (pull it to enable)"}
-        if self.runner(["docker", "image", "inspect", "grafana/k6"], self.ws.repo, 30).code == 0:
-            k6 = {"tool": "k6", "status": "not_run", "detail": "k6 present; load scripts are generated in a later version"}
-        report = {"targets": targets, "load_test": k6}
+        env = self._artifact("local_env", {})
+        openapi = self._artifact("openapi", {"paths": {}})
+        paths = [p for p, ops in openapi["paths"].items() if "get" in ops and "{" not in p]
+        script = k6_script(env.get("url") or f"http://127.0.0.1:{self._app_port()}", paths, targets)
+        k6 = run_k6(script, self.store.path / "perf", self.runner).as_dict()
+        report = {"targets": targets, "load_test": k6, "script": str(self.store.path / "perf" / "load.js"),
+                  "misses": [f["issue"] for f in k6["findings"]], "baseline": None, "regression": None}
+        baseline_file = self._topic_checkout() / ".agentic" / "memory" / "perf-baseline.json"
+        if k6["status"] == "ok" and baseline_file.exists():
+            baseline = json.loads(baseline_file.read_text(encoding="utf-8"))
+            current = json.loads(k6["detail"] or "{}").get("p95_ms")
+            report["baseline"] = baseline
+            if current and baseline.get("p95_ms") and current > 1.10 * baseline["p95_ms"]:
+                report["regression"] = f"p95 {current:.0f} ms is more than 10 % above the baseline {baseline['p95_ms']:.0f} ms"
+                report["misses"].append(report["regression"])
         self.store.write_artifact("perf_report", report)
-        return TaskOutcome(artifacts={"perf_report": report}, summary=f"{len(targets)} performance targets; load test {k6['status']}")
+        flag = ("; MISSED: " + "; ".join(report["misses"]) + " (approving needs a reason)") if report["misses"] else ""
+        return TaskOutcome(artifacts={"perf_report": report},
+                           summary=f"{len(targets)} performance targets; load test {k6['status']}{flag}")
 
     async def local_acceptance(self, ctx: TaskContext) -> TaskOutcome:
         env = self._artifact("local_env", {})
@@ -286,6 +330,11 @@ class Delivery(SkillRunner):
         urs, req = self._artifact("urs_approved", {}), self._artifact("requirements_approved", {})
         tests, review = self._artifact("test_report", {}), self._artifact("review_report", {"counts": {}, "scanners": []})
         lines = [f"## {urs.get('title', 'Change')}", "", urs.get("summary", ""), "", "### Requirements covered", ""]
+        bug = self._artifact("bug_investigation_approved")
+        if bug:
+            lines = [f"## Fix: {bug['summary']}", "", f"Root cause: {bug['root_cause']}", "",
+                     f"Reproduced by `{bug['failing_test']}` (failed before, passes now).", "", "### Changed files", "",
+                     *(f"- {f}" for f in bug["fix_files"]), "", "### Requirements covered", ""]
         lines += [f"- {f['id']}: {f['statement']}" for f in req.get("functional", [])]
         lines += ["", "### Evidence", "", f"- Tests: {tests.get('tests', 0)} passed, coverage {tests.get('coverage_percent')}%",
                   f"- Review: {review['counts']}",
@@ -294,11 +343,33 @@ class Delivery(SkillRunner):
                   "", "Generated by agentic-platform; every stage was approved at its gate (see the run's approvals)."]
         return "\n".join(lines) + "\n"
 
+    def rebase_and_retest(self, target: str) -> dict[str, Any]:
+        """Blueprint §9: when the target moved since the topic was cut, rebase the topic onto it and run the tests again.
+        A conflict is E5; failing tests after the rebase fail the stage."""
+        if target not in self.ws.branches():
+            return {"status": "skipped", "reason": f"no {target} branch"}
+        base, head = self.ws.git("merge-base", self.ws.topic, target), self.ws.head(target)
+        if base == head:
+            return {"status": "up_to_date", "target_head": head}
+        self.ws.git("checkout", "-q", self.ws.topic)
+        out = self.ws.git("rebase", "-q", target, check=False)
+        if self.ws.git("rev-parse", "-q", "--verify", "REBASE_HEAD", check=False) or (self.ws.repo / ".git" / "rebase-merge").exists():
+            self.ws.git("rebase", "--abort", check=False)
+            raise StageFailed(f"E5: rebasing {self.ws.topic} onto {target} conflicts; resolve by hand. {out[:300]}")
+        tests = run_pytest(self.ws.repo, self.runner)
+        result = {"status": "rebased", "onto": head, "topic_head": self.ws.head(self.ws.topic),
+                  "tests": tests["tests"], "failures": tests["failures"] + tests["errors"], "failed_tests": tests["failed_tests"][:20]}
+        if result["failures"]:
+            raise StageFailed(f"after rebasing onto {target}, {result['failures']} test(s) fail: {', '.join(result['failed_tests'][:5])}")
+        return result
+
     async def pull_request(self, ctx: TaskContext) -> TaskOutcome:
-        body = self.pr_body()
         target = self.ws.rules.production if self.ws.topic.startswith("hot_fix/") else self.ws.rules.integration
+        rebase = await asyncio.to_thread(self.rebase_and_retest, target)
+        body = self.pr_body() + (f"\nRebased onto `{target}` {rebase['onto'][:8]}; {rebase['tests']} tests passed again.\n"
+                                 if rebase["status"] == "rebased" else "")
         remotes = self.ws.git("remote").split()
-        info: dict[str, Any] = {"base": target, "head": self.ws.topic, "body": body, "status": "not_pushed"}
+        info: dict[str, Any] = {"base": target, "head": self.ws.topic, "body": body, "status": "not_pushed", "rebase": rebase}
         if not self.push:
             info["reason"] = "push disabled (enable explicitly)"
         elif "origin" not in remotes:
@@ -349,6 +420,10 @@ class Delivery(SkillRunner):
                                                  f"- coverage: {r['coverage_percent']}\n", encoding="utf-8")
         elif stage == "S13":
             self.ws.integrate([self.store.read_artifact("package")["branch"]])
+        elif stage == "S14b" and decision is not None:
+            misses = self.store.read_artifact("perf_report").get("misses") or []
+            if misses and not decision.comment.strip():
+                raise ValueError("G-PERF: a missed performance target or a regression can only be accepted with a reason")
         elif stage == "S14c":
             env = self._artifact("local_env")
             if env:

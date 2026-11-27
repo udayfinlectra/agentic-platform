@@ -1,0 +1,6 @@
+name: reproduce-bug
+version: 1.0.0
+output_contract: code_bundle
+tools: [git.commit]
+file_scope: tests/**
+evals: evals/skills/reproduce-bug/

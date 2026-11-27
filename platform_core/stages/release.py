@@ -19,7 +19,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -35,7 +34,7 @@ from ..gates import GateDecision, GateRequest, GateService
 from ..runstore import RunStore
 from ..scheduler import RunPlan, TaskContext, TaskOutcome
 from ..skills import SkillCatalog
-from ..tools import CommandResult, Runner, default_runner, docker_available
+from ..tools import CommandResult, Runner, default_runner, docker_available, find_tool, tool_command
 from ..workspace import Workspace
 from .base import SkillRunner, StageFailed
 from .callers import AgentCaller
@@ -161,9 +160,10 @@ class Release(SkillRunner):
             target.write_text(f["content"], encoding="utf-8", newline="\n")
 
     def _tool(self, exe: str, args: list[str], cwd: Path, timeout: int = 120) -> dict[str, Any]:
-        if self.runner([exe, "--version"], cwd, 30).code != 0:
-            return {"tool": exe, "status": "not_run", "detail": f"{exe} is not installed"}
-        res = self.runner([exe, *args], cwd, timeout)
+        base = tool_command(exe) or [exe]
+        if self.runner([*base, "--version"], cwd, 30).code != 0:
+            return {"tool": exe, "status": "not_run", "detail": f"{exe} is not installed (scripts/install-tools.ps1 -Only {exe})"}
+        res = self.runner([*base, *args], cwd, timeout)
         return {"tool": exe, "status": "ok" if res.code == 0 else "findings", "detail": (res.stdout + res.stderr)[-1500:]}
 
     def _tf(self, args: list[str], cwd: Path, timeout_key: str):
@@ -348,13 +348,27 @@ class Release(SkillRunner):
             finally:
                 if wt.path.exists():
                     self.ws.remove_worktree(wt)
-            dry = {"tool": "act", "status": "not_run", "detail": "dry run needs `act`; not installed" if not shutil.which("act") else "act present; not wired yet"}
+            dry = self._act_dry_run(commit)
             info = {"branch": self.cicd_branch, "commit": commit, "files": [f["path"] for f in bundle["files"]], "actionlint": lint,
                     "dry_run": dry, "attempts": attempt, "calls": calls}
             self.store.write_artifact("cicd", info)
             return TaskOutcome(cost_usd=round(cost, 6), artifacts={"cicd": info},
                                summary=f"{len(bundle['files'])} workflow files on {self.cicd_branch}; actionlint {lint['status']}; dry run {dry['status']}")
         raise StageFailed(f"CI/CD not accepted after {self.max_attempts} attempts (E2). Last problems:\n{problems}")
+
+    def _act_dry_run(self, commit: str) -> dict[str, Any]:
+        """`act -n pull_request` on a detached checkout of the commit: parses the workflows and plans the jobs without
+        running them. Needs act and a running Docker engine; otherwise not_run."""
+        if not find_tool("act"):
+            return {"tool": "act", "status": "not_run", "detail": "act is not installed (scripts/install-tools.ps1 -Only act)"}
+        ok, why = docker_available(self.runner)
+        if not ok:
+            return {"tool": "act", "status": "not_run", "detail": f"act needs a running Docker engine ({why})"}
+        path = self.ws.checkout_worktree(commit, f"act-{commit[:8]}")
+        try:
+            return self._tool("act", ["pull_request", "-n", "--container-architecture", "linux/amd64"], path, 300)
+        finally:
+            self.ws.git("worktree", "remove", "--force", str(path), check=False)
 
     # ---- S19 Apply ----------------------------------------------------------------------------
 

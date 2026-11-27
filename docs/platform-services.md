@@ -1,0 +1,69 @@
+# Platform services: Approval Inbox, project memory, configuration, tools
+
+## Approval Inbox (blueprint §16.4)
+
+A local page at **http://127.0.0.1:7870** listing every waiting gate of every run, grouped by run, with the inputs each gate
+needs (answers to open questions, provider approvals at G-ARCH, the scope at G-DELIVERY, a new budget at G-PLAN, work-type
+corrections at G-INTAKE, waivers at G-REVIEW, a required reason for E6 accept). Artifacts open as JSON from each card.
+
+```powershell
+.\.venv\Scripts\python.exe -m platform_core.inbox
+```
+
+Then run any phase with `--gates inbox`. Requests and decisions are files under `runs/<id>/inbox/`; the run's own append-only
+approval records and artifact-hash check are unchanged. The server only listens on 127.0.0.1 and refuses cross-origin posts.
+
+## Project memory, A15 Memory Keeper (blueprint §13)
+
+`.agentic/memory/` in the target repo, committed on the topic branch at the end of every phase (`docs(memory): ...`), so it is
+reviewed in the PR. Release-phase memory goes on the `infra/<name>` branch.
+
+| File | From |
+|---|---|
+| `state.json` | runs, last work type and topic, open hot-fix back-merges |
+| `decisions.md` | every gate decision of every run (comment text redacted) |
+| `architecture.json`, `architecture.md`, `modules.md` | the approved architecture (input of W2 deltas) |
+| `security.md` | threats, mitigations, test IDs, waivers |
+| `perf-baseline.json` | the last passing k6 run (S14b compares against it; > 10 % slower p95 needs a reason at G-PERF) |
+| `integrations.md`, `infra.md`, `pipelines.md` | provider approvals, release docs |
+| `runs/<run-id>/` | the stage records and a run summary |
+
+Values that look like secrets are redacted before writing.
+
+## Configuration (blueprint §16.5)
+
+| File | Read by | Controls |
+|---|---|---|
+| `config/gates.yaml` | `PolicyGates` around every reviewer | reviewer role per gate, decisions offered (e.g. E6: accept · send back · stop), where waivers are allowed; a decision from someone outside the role is refused when roles name people |
+| `config/orchestration.yaml` | `phases` | parallel tasks, attempts, change rounds per phase; budgets per phase |
+| `config/subagents.yaml` | build stages | depth 1, max sub-agents per agent, `own_branches`, which skills run as separate sub-agents |
+| `config/delivery.yaml` | release, tools | profile, Terraform state, apply checks, the tools venv |
+
+With `own_branches: true` each split skill commits on `<topic>--<agent>-<skill>` (cut from the topic) and the parent merges them
+into its task branch; a conflict between siblings is E5.
+
+## Tools
+
+`scripts/install-tools.ps1` installs what the stages use (re-runnable; `-Check` reports only, `-Only name,...` limits it):
+
+| Tool | How | Used in |
+|---|---|---|
+| tflint, actionlint, trivy, k6, gitleaks, act | winget (per user) | S17, S18, S13/S14a, S14b, S11, S18 |
+| checkov, semgrep, bandit | own venv `D:\GIT\.agentic-tools` (kept apart from Langflow's packages) | S17, S11 |
+| OWASP ZAP | Docker image `zaproxy/zap-stable` (needs Docker Desktop running) | S14a |
+
+`platform_core.tools.tool_command()` finds a tool on PATH or in the tools venv (checkov runs as `python -m checkov.main`,
+because its Windows launcher picks up the wrong Python). Preflight lists all of them (optional checks). A missing tool is
+reported `not_run`, never faked.
+
+What each adds:
+- **S13**: `trivy fs` dependency scan of the packaged tree.
+- **S14a**: `trivy image` on every image of the local compose run; a critical vulnerability is E3 (cannot be waived).
+- **S14b**: a k6 script generated from the OpenAPI GET endpoints, thresholds from the performance NFRs (strictest p95; error
+  rate < 1 %); compared with the memory baseline.
+- **S18**: `act -n pull_request` dry run of the workflows (needs Docker running).
+- **checkov** has no rules for the Terraform Docker provider, so on the local profile it parses but reports 0 checks; it
+  matters for the cloud profile.
+
+Tests never depend on what is installed: `tests/conftest.py` makes every external tool look missing unless a test marks it
+with `@pytest.mark.tools(...)`.

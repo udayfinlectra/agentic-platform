@@ -1,0 +1,19 @@
+# Scheduler limits (blueprint §4.2, §16.5). Read by platform_core.settings.
+max_parallel_runs: 2          # runs the Approval Inbox lets execute at once
+max_parallel_tasks: 6         # per run (16 GB RAM)
+max_parallel_llm_calls: 3     # across a run's tasks and sub-agents
+max_attempts: 2               # a failing task retries once, then E2
+max_change_rounds: 3          # request_changes rounds per gate, then E2
+
+phases:                       # per-phase overrides
+  design:   {max_parallel_tasks: 1}
+  build:    {max_parallel_tasks: 4}
+  delivery: {max_parallel_tasks: 2}
+  release:  {max_parallel_tasks: 2, max_attempts: 1}
+  fix:      {max_parallel_tasks: 1}
+
+budgets_usd: {design: 5.0, build: 10.0, delivery: 5.0, release: 3.0, fix: 3.0}
+
+resume:
+  skip_merged_tasks: true     # a task whose branch is already merged into the topic is not re-run
+  gate_wait: forever          # paused gates never expire

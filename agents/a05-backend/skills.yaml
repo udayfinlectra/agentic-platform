@@ -3,3 +3,4 @@ skills:
   - {name: sqlalchemy-models, version: 1.0.0}
   - {name: fastapi-backend, version: 1.0.0}
   - {name: db-migrations, version: 1.0.0}
+  - {name: scoped-fix, version: 1.0.0}

@@ -18,12 +18,14 @@ import re
 from typing import Any
 
 from governance.code_checks import check_ac_coverage, check_bundle, check_routes, check_ui_calls, check_ux
+from governance.git_naming import subagent_branch
 from governance.integration_checks import check_integration, is_payment
 from governance.urs_checks import failures
 
 from ..gates import GateDecision
 from ..runstore import RunStore
 from ..scheduler import RunPlan, TaskContext, TaskOutcome
+from ..settings import SubagentPolicy
 from ..skills import SkillCatalog
 from ..workspace import Workspace
 from .base import SkillRunner, StageFailed
@@ -47,11 +49,13 @@ def render_ux_spec(spec: dict[str, Any], component: dict[str, Any]) -> str:
 
 class BuildStage(SkillRunner):
     def __init__(self, caller: AgentCaller, store: RunStore, workspace: Workspace, catalog: SkillCatalog | None = None,
-                 max_attempts: int = 2):
+                 max_attempts: int = 2, subagents: SubagentPolicy | None = None):
         super().__init__(caller, catalog)
         self._store = store
         self._ws = workspace
         self._max_attempts = max_attempts
+        self.subagents = subagents or SubagentPolicy()
+        self._groups: dict[str, list[tuple[str, list[dict[str, Any]]]]] = {}  # task id -> files per skill sub-agent
 
     # -- context ------------------------------------------------------------------------------
 
@@ -107,14 +111,19 @@ class BuildStage(SkillRunner):
                 bundle = {"files": bundle["files"] + wf["files"], "notes": bundle["notes"] + wf["notes"]}
                 cost += c
             return bundle, spec, cost
+        problems = self.subagents.check(task.agent_id, skills)
+        if problems:
+            raise StageFailed("; ".join(problems))
         first, rest = skills[0], skills[1:]
         lead, cost = await self.run_skill(task.agent_id, first, self._user(ctx, feedback), run_id, calls)
+        self._groups[task.id] = [(first, lead["files"])]
         if not rest:
             return lead, None, cost
         shown = f"<files_from_{first}>\n{json.dumps(lead['files'], ensure_ascii=False, indent=1)}\n</files_from_{first}>"
         others = await asyncio.gather(*(self.run_skill(task.agent_id, s, self._user(ctx, feedback, shown), run_id, calls) for s in rest))
         files, notes = list(lead["files"]), list(lead["notes"])
-        for bundle, c in others:
+        for skill, (bundle, c) in zip(rest, others, strict=True):
+            self._groups[task.id].append((skill, bundle["files"]))
             files += bundle["files"]
             notes += bundle["notes"]
             cost += c
@@ -137,6 +146,28 @@ class BuildStage(SkillRunner):
                 results += check_integration(bundle, ctx["component"], payment=is_payment(ctx["component"], ctx["requirements"]))
         return failures(results)
 
+    # -- sub-agent branches (blueprint §14.2) ----------------------------------------------------
+
+    def _commit_subagents(self, task, wt, run_id: str) -> list[str]:
+        """Each skill sub-agent commits on its own branch <topic>--<agent>-<skill> (from the topic); the parent merges them
+        into its task branch. Off when subagents.yaml own_branches is false or fewer than two split skills produced files."""
+        split = set(self.subagents.splits.get(task.agent_id, []))
+        groups = [(skill, files) for skill, files in self._groups.get(task.id, []) if files and skill in split]
+        if not self.subagents.own_branches or len(groups) < 2:
+            return []
+        branches = []
+        for skill, files in groups:
+            branch = subagent_branch(self._ws.rules, self._ws.topic, task.agent_id, skill)
+            swt = self._ws.branch_worktree(branch, self._ws.topic, f"{task.id}:{skill}", branch.replace("/", "_"))
+            self._ws.commit_files(swt, files, f"{COMMIT_TYPE[task.stage]}({skill}): {len(files)} files", run_id)
+            self._ws.remove_worktree(swt)
+            out = self._ws.git("merge", "--no-ff", "-q", "-m", f"chore(subagent): merge {branch}", branch, cwd=wt.path, check=False)
+            if self._ws.git("rev-parse", "-q", "--verify", "MERGE_HEAD", cwd=wt.path, check=False):
+                self._ws.git("merge", "--abort", cwd=wt.path, check=False)
+                raise StageFailed(f"sub-agent branch {branch} conflicts with its siblings (E5): {out[:200]}")
+            branches.append(branch)
+        return branches
+
     # -- run one task ------------------------------------------------------------------------------
 
     async def run_task(self, tctx: TaskContext) -> TaskOutcome:
@@ -152,11 +183,13 @@ class BuildStage(SkillRunner):
                 wt = self._ws.task_worktree(task.id)
                 comp = ctx["component"]
                 message = f"{COMMIT_TYPE[task.stage]}({task.agent_id.split('-', 1)[1]}): {comp['name']} ({len(bundle['files'])} files)"
-                commit = self._ws.commit_files(wt, bundle["files"], message, tctx.run_id)
+                sub_branches = self._commit_subagents(task, wt, tctx.run_id)
+                commit = self._ws.commit_files(wt, [] if sub_branches else bundle["files"], message, tctx.run_id)
                 self._ws.remove_worktree(wt)
                 artifacts: dict[str, Any] = {f"build-{task.id}": {
                     "task_id": task.id, "stage": task.stage, "component_id": comp["id"], "branch": wt.branch, "commit": commit,
-                    "files": [f["path"] for f in bundle["files"]], "notes": bundle["notes"], "calls": calls, "attempts": attempt}}
+                    "files": [f["path"] for f in bundle["files"]], "notes": bundle["notes"], "calls": calls, "attempts": attempt,
+                    "subagent_branches": sub_branches}}
                 if spec is not None:
                     artifacts[f"ux-spec-{comp['id'].lower()}"] = spec
                 return TaskOutcome(cost_usd=round(cost, 6), artifacts=artifacts,

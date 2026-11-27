@@ -1,0 +1,3 @@
+agent: a13-context
+skills:
+  - {name: codebase-mapping, version: 1.0.0}

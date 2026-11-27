@@ -1,0 +1,6 @@
+name: scoped-fix
+version: 1.0.0
+output_contract: code_bundle
+tools: [git.commit]
+file_scope: approved fix files only
+evals: evals/skills/scoped-fix/

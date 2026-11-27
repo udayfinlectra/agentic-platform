@@ -23,6 +23,7 @@ from ..scheduler import TaskContext, TaskOutcome
 from ..skills import ROOT, SkillCatalog
 from .base import SkillRunner, StageFailed
 from .callers import AgentCaller
+from .delta import architecture_delta, delta_summary, strip_refs
 
 ARCHITECT = "a18-architect"
 PARALLEL_SKILLS = ("data-modeling", "api-design", "security-architecture", "deployment-architecture")
@@ -58,17 +59,22 @@ class ArchitectureStage(SkillRunner):
         self._max_attempts = max_attempts
         self.stack = stack or load_stack()
 
-    def _base(self, urs, req, feedback) -> str:
+    def _base(self, urs, req, feedback, current=None) -> str:
         text = (f"<approved_stack>\n{yaml.safe_dump(self.stack, sort_keys=False)}</approved_stack>\n\n"
                 f"<approved_urs_summary>\n{json.dumps({'title': urs['title'], 'actors': urs['actors']}, ensure_ascii=False)}\n"
                 f"</approved_urs_summary>\n\n<approved_requirements>\n{json.dumps(req, ensure_ascii=False, indent=1)}\n"
                 f"</approved_requirements>")
+        if current:  # W2 enhancement: change the existing architecture, do not redesign it
+            text += (f"\n\n<current_architecture>\n{json.dumps(strip_refs(current), ensure_ascii=False, indent=1)}\n</current_architecture>\n\n"
+                     "This is an enhancement. Return the full updated architecture: keep existing component ids, module paths, "
+                     "endpoint paths and tables unless the approved requirements need them changed; add what is new; map only the "
+                     "approved requirements above (fr_refs/nfr_refs) to the components that implement them.")
         if feedback:
             text += f"\n\n<review_feedback>\n{feedback}\n</review_feedback>"
         return text
 
-    async def design(self, urs, req, feedback, run_id, calls) -> tuple[dict[str, Any], float]:
-        base = self._base(urs, req, feedback)
+    async def design(self, urs, req, feedback, run_id, calls, current=None) -> tuple[dict[str, Any], float]:
+        base = self._base(urs, req, feedback, current)
         solution, c0 = await self.run_skill(ARCHITECT, "solution-architecture", base, run_id, calls)
         with_components = f"{base}\n\n<components>\n{json.dumps(solution['components'], ensure_ascii=False, indent=1)}\n</components>"
         results = await asyncio.gather(*(self.run_skill(ARCHITECT, s, with_components, run_id, calls) for s in PARALLEL_SKILLS))
@@ -87,12 +93,13 @@ class ArchitectureStage(SkillRunner):
         }
         return arch, c0 + c1 + c2 + c3 + c4
 
-    async def run(self, urs: dict[str, Any], req: dict[str, Any], feedback: str | None = None, run_id: str | None = None):
+    async def run(self, urs: dict[str, Any], req: dict[str, Any], feedback: str | None = None, run_id: str | None = None,
+                  current: dict[str, Any] | None = None):
         calls: list[str] = []
         cost, problems = 0.0, feedback
         roots = list(self.stack.get("module_roots", {}).values())
         for attempt in range(1, self._max_attempts + 1):
-            arch, c = await self.design(urs, req, problems, run_id, calls)
+            arch, c = await self.design(urs, req, problems, run_id, calls, current)
             cost += c
             failed = failures(check_architecture(req, arch, roots))
             if not failed:
@@ -138,10 +145,19 @@ def render_markdown(arch: dict[str, Any], title: str) -> str:
 def architecture_executor(stage: ArchitectureStage, store: RunStore):
     async def execute(ctx: TaskContext) -> TaskOutcome:
         urs, req = store.read_artifact("urs_approved"), store.read_artifact("requirements_approved")
-        arch, openapi, attempts, cost, _ = await stage.run(urs, req, feedback=ctx.feedback, run_id=ctx.run_id)
-        return TaskOutcome(cost_usd=cost, artifacts={"architecture": arch, "openapi": openapi}, summary=(
+        current = None
+        if store.load_state().get("work_type") == "enhancement" and (store.path / "artifacts" / "current_architecture.json").exists():
+            current = store.read_artifact("current_architecture")
+        arch, openapi, attempts, cost, _ = await stage.run(urs, req, feedback=ctx.feedback, run_id=ctx.run_id, current=current)
+        artifacts = {"architecture": arch, "openapi": openapi}
+        note = ""
+        if current is not None:
+            delta = architecture_delta(current, arch)
+            artifacts["architecture_delta"] = delta
+            note = f"; {delta_summary(delta)}"
+        return TaskOutcome(cost_usd=cost, artifacts=artifacts, summary=(
             f"{len(arch['components'])} components, {len(arch['data_model'])} tables, {len(arch['endpoints'])} endpoints, "
-            f"{len(arch['threats'])} threats, {len(arch['deployment']['services'])} services; attempts: {attempts}"))
+            f"{len(arch['threats'])} threats, {len(arch['deployment']['services'])} services; attempts: {attempts}{note}"))
     return execute
 
 

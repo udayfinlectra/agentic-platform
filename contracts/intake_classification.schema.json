@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "intake_classification",
+  "title": "Output of intake_classification",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "work_type",
+    "name",
+    "summary",
+    "scope_in",
+    "scope_out",
+    "affected_modules",
+    "risks",
+    "questions"
+  ],
+  "properties": {
+    "work_type": {
+      "enum": [
+        "new_development",
+        "enhancement",
+        "bug_fix",
+        "hot_fix",
+        "infra",
+        "cicd"
+      ]
+    },
+    "name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 60
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 10
+    },
+    "scope_in": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "scope_out": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "affected_modules": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "risks": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

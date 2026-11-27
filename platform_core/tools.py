@@ -63,11 +63,52 @@ class ScanResult:
         return asdict(self)
 
 
+TOOLS_CONFIG = Path(__file__).resolve().parents[1] / "config" / "delivery.yaml"
+
+
+def tools_venv() -> Path | None:
+    """The separate venv for Python scanners (scripts/install-tools.ps1), from config/delivery.yaml -> tools.venv."""
+    try:
+        import yaml
+
+        venv = (yaml.safe_load(TOOLS_CONFIG.read_text(encoding="utf-8")) or {}).get("tools", {}).get("venv")
+    except (OSError, ValueError):
+        return None
+    return Path(venv) if venv else None
+
+
+def find_tool(exe: str) -> str | None:
+    """Full path of a tool on PATH or in the tools venv; None when it is not installed."""
+    found = shutil.which(exe)
+    if found:
+        return found
+    venv = tools_venv()
+    if venv:
+        for candidate in (venv / "Scripts" / f"{exe}.exe", venv / "bin" / exe):
+            if candidate.exists():
+                return str(candidate)
+    return None
+
+
+# Tools whose Windows launcher would pick up the wrong Python; run as a module of the tools venv instead.
+VENV_MODULES = {"checkov": "checkov.main"}
+
+
+def tool_command(exe: str) -> list[str] | None:
+    """The command prefix that runs a tool, or None when it is not installed."""
+    venv = tools_venv()
+    if exe in VENV_MODULES and venv:
+        python = next((p for p in (venv / "Scripts" / "python.exe", venv / "bin" / "python") if p.exists()), None)
+        if python and any((venv / lib / "site-packages" / exe).is_dir() for lib in ("Lib", *(f"lib/python3.{m}" for m in range(10, 16)))):
+            return [str(python), "-m", VENV_MODULES[exe]]
+    found = find_tool(exe)
+    return [found] if found else None
+
+
 def _available(exe: str, module: str | None = None) -> list[str] | None:
     if module and importlib.util.find_spec(module):
         return [sys.executable, "-m", module]
-    path = shutil.which(exe)
-    return [path] if path else None
+    return tool_command(exe)
 
 
 def scan_bandit(repo: Path, runner: Runner = default_runner) -> ScanResult:
@@ -161,3 +202,71 @@ def docker_available(runner: Runner = default_runner) -> tuple[bool, str]:
         return False, "docker is not installed"
     res = runner(["docker", "info", "--format", "{{.ServerVersion}}"], Path.cwd(), 30)
     return (res.code == 0, res.stdout.strip() if res.code == 0 else (res.stderr or res.stdout).strip()[:200])
+
+
+def scan_trivy(target: str, runner: Runner = default_runner, cwd: Path | None = None, mode: str = "image") -> ScanResult:
+    """trivy vulnerability scan (HIGH/CRITICAL, fixable only). mode "image" scans a built image, "fs" a source tree."""
+    base = _available("trivy")
+    if not base:
+        return ScanResult("trivy", "not_run", detail="trivy is not installed (scripts/install-tools.ps1 -Only trivy)")
+    res = runner([*base, mode, "--quiet", "--format", "json", "--severity", "HIGH,CRITICAL", "--ignore-unfixed", target],
+                 cwd or Path.cwd(), 900)
+    try:
+        data = json.loads(res.stdout or "{}")
+    except ValueError:
+        return ScanResult("trivy", "error", detail=(res.stderr or res.stdout)[:300])
+    sev = {"CRITICAL": "critical", "HIGH": "major"}
+    findings = [{"severity": sev.get(v.get("Severity", ""), "minor"), "category": "security", "file": r.get("Target", target), "line": 0,
+                 "issue": f"{v.get('VulnerabilityID')} in {v.get('PkgName')} {v.get('InstalledVersion')}",
+                 "suggestion": f"upgrade to {v.get('FixedVersion')}" if v.get("FixedVersion") else "", "requirement_ids": []}
+                for r in data.get("Results", []) or [] for v in r.get("Vulnerabilities", []) or []]
+    return ScanResult("trivy", "findings" if findings else "ok", findings)
+
+
+def k6_script(base_url: str, paths: list[str], targets: list[dict[str, Any]], vus: int = 10, duration: str = "30s") -> str:
+    """A k6 load script for the GET endpoints, with thresholds from the performance NFRs (p95 latency, error rate).
+    Targets are dicts with `metric` text such as "p95 < 300 ms"; the strictest latency found becomes the threshold."""
+    p95 = [int(m.group(1)) for t in targets if (m := re.search(r"p9[59]\D{0,30}?(\d+)\s*ms", t.get("metric", ""), re.IGNORECASE))]
+    thresholds = {"http_req_failed": ["rate<0.01"], "http_req_duration": [f"p(95)<{min(p95) if p95 else 500}"]}
+    urls = json.dumps([base_url.rstrip("/") + p for p in (paths or ["/health"])])
+    lines = [
+        "import http from 'k6/http';",
+        "import { check, sleep } from 'k6';",
+        "",
+        f"export const options = {{ vus: {vus}, duration: '{duration}', thresholds: {json.dumps(thresholds)} }};",
+        f"const urls = {urls};",
+        "",
+        "export default function () {",
+        "  for (const url of urls) {",
+        "    const res = http.get(url);",
+        "    check(res, { 'status < 500': (r) => r.status < 500 });",
+        "  }",
+        "  sleep(1);",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def run_k6(script: str, workdir: Path, runner: Runner = default_runner) -> ScanResult:
+    """Run a k6 script; thresholds failing makes k6 exit 99 -> findings."""
+    base = _available("k6")
+    if not base:
+        return ScanResult("k6", "not_run", detail="k6 is not installed (scripts/install-tools.ps1 -Only k6)")
+    workdir.mkdir(parents=True, exist_ok=True)
+    path = workdir / "load.js"
+    summary = workdir / "k6-summary.json"
+    path.write_text(script, encoding="utf-8")
+    res = runner([*base, "run", "--quiet", f"--summary-export={summary}", str(path)], workdir, 600)
+    metrics: dict[str, Any] = {}
+    if summary.exists():
+        data = json.loads(summary.read_text(encoding="utf-8"))
+        dur = data.get("metrics", {}).get("http_req_duration", {})
+        metrics = {"p95_ms": dur.get("p(95)"), "avg_ms": dur.get("avg"),
+                   "error_rate": data.get("metrics", {}).get("http_req_failed", {}).get("value")}
+    if res.code == 0:
+        return ScanResult("k6", "ok", detail=json.dumps(metrics))
+    if res.code == 99:
+        return ScanResult("k6", "findings", [{"severity": "major", "category": "performance", "file": "load.js", "line": 0,
+                                              "issue": f"performance thresholds not met: {metrics}", "suggestion": "", "requirement_ids": []}],
+                          detail=json.dumps(metrics))
+    return ScanResult("k6", "error", detail=(res.stderr or res.stdout)[-500:])

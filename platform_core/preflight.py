@@ -145,6 +145,18 @@ class Preflight:
         first = out.splitlines()[0] if out else ""
         return CheckResult("terraform", "docker", code == 0, False, first or out[:80], "winget install Hashicorp.Terraform")
 
+    def delivery_tools(self) -> list[CheckResult]:
+        """Scanners and checkers (blueprint §5): optional; a missing one is reported `not_run` by its stage."""
+        from .tools import tool_command
+
+        out = []
+        for name, group in (("tflint", "infra"), ("checkov", "infra"), ("actionlint", "cicd"), ("act", "cicd"), ("trivy", "security"),
+                            ("gitleaks", "security"), ("semgrep", "security"), ("bandit", "security"), ("k6", "performance")):
+            cmd = tool_command(name)
+            out.append(CheckResult(name, group, cmd is not None, False, " ".join(cmd) if cmd else "not installed",
+                                   f"powershell -ExecutionPolicy Bypass -File scripts\\install-tools.ps1 -Only {name}"))
+        return out
+
     # -- run --------------------------------------------------------------------------------
 
     def checks(self) -> list[Callable[[], CheckResult]]:
@@ -153,7 +165,8 @@ class Preflight:
 
     def run(self) -> list[CheckResult]:
         with ThreadPoolExecutor(max_workers=8) as pool:  # checks run in parallel (blueprint §5)
-            return list(pool.map(lambda fn: fn(), self.checks()))
+            results = list(pool.map(lambda fn: fn(), self.checks()))
+        return results + self.delivery_tools()
 
 
 def passed(results: list[CheckResult]) -> bool:

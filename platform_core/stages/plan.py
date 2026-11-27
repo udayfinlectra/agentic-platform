@@ -41,10 +41,13 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
-def derive_skeleton(arch: dict[str, Any]) -> list[dict[str, Any]]:
+def derive_skeleton(arch: dict[str, Any], only: set[str] | None = None) -> list[dict[str, Any]]:
+    """`only`: component ids to build (W2 enhancement delta); None builds every component."""
     tasks: list[dict[str, Any]] = []
     by_kind: dict[str, list[dict[str, Any]]] = {}
     for comp in arch["components"]:
+        if only is not None and comp["id"] not in only:
+            continue
         by_kind.setdefault(comp["kind"], []).append(comp)
 
     def add(stage, comp, prefix, scope, deps=()):
@@ -164,10 +167,11 @@ class PlanStage(SkillRunner):
         }
 
     async def run(self, arch, req, *, run_id: str, work_type: str, topic: str, budget: float,
-                  feedback: str | None = None) -> tuple[dict[str, Any], dict[str, Any], int, float, list[str]]:
-        skeleton = derive_skeleton(arch)
+                  feedback: str | None = None, only: set[str] | None = None) -> tuple[dict[str, Any], dict[str, Any], int, float, list[str]]:
+        skeleton = derive_skeleton(arch, only)
         if not skeleton:
-            raise StageFailed("the architecture has no buildable components")
+            raise StageFailed("no component is affected by this change (W2 'no change'); reject at G-ARCH or revise the requirements"
+                              if only is not None else "the architecture has no buildable components")
         calls: list[str] = []
         cost, problems = 0.0, feedback
         for attempt in range(1, self._max_attempts + 1):
@@ -211,10 +215,13 @@ def render_markdown(plan: dict[str, Any], meta: dict[str, Any]) -> str:
 def plan_executor(stage: PlanStage, store: RunStore, budget: float):
     async def execute(ctx: TaskContext) -> TaskOutcome:
         state = store.load_state()
+        only = None
+        if state.get("work_type") == "enhancement" and (store.path / "artifacts" / "architecture_delta.json").exists():
+            only = set(store.read_artifact("architecture_delta")["affected_components"])
         plan, meta, attempts, cost, _ = await stage.run(
             store.read_artifact("architecture_approved"), store.read_artifact("requirements_approved"),
             run_id=ctx.run_id, work_type=state.get("work_type", "new_development"),
-            topic=state.get("topic_branch", "feature/initial-setup"), budget=budget, feedback=ctx.feedback)
+            topic=state.get("topic_branch", "feature/initial-setup"), budget=budget, feedback=ctx.feedback, only=only)
         return TaskOutcome(cost_usd=cost, artifacts={"run_plan": plan, "plan_meta": meta}, summary=(
             f"{len(plan['tasks'])} build tasks in {len(plan['stages'])} stages, planned "
             f"${sum(t['budget_usd'] for t in plan['tasks']):.2f} of ${plan['budget_usd']:.2f}; attempts: {attempts}"))
