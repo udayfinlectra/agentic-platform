@@ -6,7 +6,7 @@ You describe a need in plain English. Agents turn it into a validated URS, a spe
 
 | | |
 |---|---|
-| Status | Blueprint v2 on `development`; first code: the provider-agnostic LLM gateway ([docs/llm-gateway.md](docs/llm-gateway.md)). |
+| Status | Blueprint v2 on `development`; first code: LLM gateway, scheduler, run store, gates, preflight, governance ([docs/orchestration-core.md](docs/orchestration-core.md)). |
 | Orchestrator | Langflow 1.13.2 (MIT), GUI-first |
 | LLM | Any vendor through the gateway; Claude (`claude-opus-5-5`) by default. Switch vendor or key in `config/llm.yaml` / `.env`, never in flows. |
 | Predecessor | [udayfinlectra/Agentic-dev](https://github.com/udayfinlectra/Agentic-dev) (Langflow shell + Python pipeline + Gemini) |
@@ -15,6 +15,7 @@ You describe a need in plain English. Agents turn it into a validated URS, a spe
 
 | Document | What it covers |
 |---|---|
+| [docs/orchestration-core.md](docs/orchestration-core.md) | What is built so far and how to run it (scheduler, gates, run store, preflight) |
 | [docs/llm-gateway.md](docs/llm-gateway.md) | How to switch LLM vendor or key without touching a flow |
 | [docs/blueprint-v2-approval-gates.md](docs/blueprint-v2-approval-gates.md) | **v2 (rev 4):** a review gate per stage, detailed URS / Architecture (A18) / Planner stages, artifact map, parallel orchestration, skill sub-agents, local run and PR flow, Terraform and CI/CD agents, memory, gap review. Detailed SVG flows in `docs/images/visual/` |
 | [docs/spikes/third-party-integration.md](docs/spikes/third-party-integration.md) | Spike: third-party API integration built mock-first (contract, resilience, security tests pass) |

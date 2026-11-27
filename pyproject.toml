@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["platform_core*", "platform_components*"]
+include = ["platform_core*", "platform_components*", "governance*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

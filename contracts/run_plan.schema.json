@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "run_plan",
+  "title": "Task DAG produced by A0 Planner and approved at G-PLAN",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "work_type", "topic_branch", "budget_usd", "stages", "tasks"],
+  "properties": {
+    "run_id": {"type": "string", "minLength": 1},
+    "work_type": {"enum": ["new_development", "enhancement", "bug_fix", "hot_fix", "infra", "cicd"]},
+    "topic_branch": {"type": "string", "minLength": 3},
+    "budget_usd": {"type": "number", "minimum": 0},
+    "stages": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "gate"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^S[0-9]+[a-z]?$"},
+          "title": {"type": "string"},
+          "gate": {"type": ["string", "null"], "pattern": "^G-[A-Z]+$"}
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "stage", "agent_id"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"},
+          "stage": {"type": "string"},
+          "agent_id": {"type": "string"},
+          "depends_on": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+          "file_scope": {"type": "array", "items": {"type": "string"}},
+          "budget_usd": {"type": "number", "minimum": 0},
+          "skills": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    }
+  }
+}
