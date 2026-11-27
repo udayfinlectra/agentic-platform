@@ -141,7 +141,9 @@ class RunResult:
 class Scheduler:
     def __init__(self, plan: RunPlan, executor: Executor, gates: GateService, store: RunStore | None = None,
                  max_parallel: int = 4, max_attempts: int = 2, max_change_rounds: int = 3,
-                 on_event: Callable[[dict[str, Any]], None] | None = None):
+                 on_event: Callable[[dict[str, Any]], None] | None = None,
+                 on_stage_approved: Callable[[str, GateDecision | None], Awaitable[None] | None] | None = None):
+        self._on_stage_approved = on_stage_approved
         self.plan = plan
         self._execute = executor
         self._gates = gates
@@ -156,6 +158,19 @@ class Scheduler:
         self._stage_tasks: dict[str, list[str]] = defaultdict(list)
         for t in plan.tasks:
             self._stage_tasks[t.stage].append(t.id)
+
+    async def _approved(self, stage: str, decision: GateDecision | None) -> str | None:
+        """Run the on_stage_approved hook; return an error message if it fails."""
+        self._event("stage_approved", stage=stage, gate=self._stage_specs[stage].gate)
+        if self._on_stage_approved is None:
+            return None
+        try:
+            maybe = self._on_stage_approved(stage, decision)
+            if maybe is not None:
+                await maybe
+        except Exception as exc:  # noqa: BLE001 - a failing hook fails the run with its message
+            return f"after approving {stage}: {exc}"
+        return None
 
     def _event(self, kind: str, **data: Any) -> None:
         event = {"event": kind, "run_id": self.plan.run_id, **data}
@@ -264,7 +279,9 @@ class Scheduler:
                         gate = self._stage_specs[stage].gate
                         if gate is None:
                             stage_status[stage] = "approved"
-                            self._event("stage_approved", stage=stage, gate=None)
+                            error = await self._approved(stage, None)
+                            if error:
+                                return finish("failed", error)
                         else:
                             stage_status[stage] = "awaiting_gate"
                             rounds[stage] += 1
@@ -287,6 +304,9 @@ class Scheduler:
                     self._event("gate_decided", gate=gate, stage=stage, decision=decision.decision, round=rounds[stage])
                     if decision.decision == "approve":
                         stage_status[stage] = "approved"
+                        error = await self._approved(stage, decision)
+                        if error:
+                            return finish("failed", error)
                     elif decision.decision == "request_changes":
                         if rounds[stage] >= self._max_change_rounds:
                             return finish("failed", f"{gate}: {rounds[stage]} change rounds used (E2)")

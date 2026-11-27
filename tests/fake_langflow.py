@@ -72,7 +72,10 @@ class FakeLangflow:
                               "status": {"status": "suspended", "job_id": jid}}
         else:
             tweaks = body["tweaks"]["agent"]
-            task = json.loads(body["input_value"].split("\n\n<review_feedback>")[0])["task"]
+            try:
+                task = json.loads(body["input_value"].split("\n\n<review_feedback>")[0]).get("task")
+            except ValueError:
+                task = None  # stage inputs are tagged text, not JSON
             if task in self._fail_tasks:
                 status = {"status": "failed", "job_id": jid, "error": "component error"}
             else:

@@ -11,6 +11,8 @@ The first runnable pieces of the platform, below the Langflow canvas. Everything
 | [`platform_core/preflight.py`](../platform_core/preflight.py) | Stage P: checks prerequisites in parallel, installs nothing | §5 |
 | [`governance/git_naming.py`](../governance/git_naming.py) | Branch names from [`config/git.yaml`](../config/git.yaml): `feature/`, `bug_fix/`, `hot_fix/`, `infra/`, `cicd/`, task and sub-agent branches | §12 |
 | [`governance/contracts.py`](../governance/contracts.py) | Contract check (V1) against [`contracts/*.schema.json`](../contracts) | §7 |
+| [`platform_core/stages/urs.py`](../platform_core/stages/urs.py) | Stage S2 URS: A1 with three skill sub-agents, checks C01–C12, A2 validator, G-URS answers guard ([details](stages/urs.md)) | §7.1 |
+| [`platform_core/skills.py`](../platform_core/skills.py) | Skill catalog: agent roles and skill prompts from files, agent→skill mapping enforced | §14 |
 | [`platform_components/agentic_platform/llm_agent.py`](../platform_components/agentic_platform/llm_agent.py) | "LLM Agent" Langflow node (agent_id only) | ADR-0011 |
 
 ## Scheduler rules (as implemented and tested)
@@ -58,4 +60,4 @@ $env:AGENTIC_LIVE_LANGFLOW="1"; .\.venv\Scripts\python.exe -m pytest tests/live 
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-95 tests (+1 live, skipped by default): LLM gateway (42), scheduler (13, including real parallel timing and "gate blocks only its dependents"), Langflow integration against an in-memory Langflow API (7), run store, git naming, preflight with a fake command runner.
+115 tests (+1 live, skipped by default): LLM gateway (42), scheduler (13, including real parallel timing and "gate blocks only its dependents"), Langflow integration against an in-memory Langflow API (7), URS stage (20), run store, git naming, preflight with a fake command runner.

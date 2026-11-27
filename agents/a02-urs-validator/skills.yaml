@@ -1,0 +1,3 @@
+agent: a02-urs-validator
+skills:
+  - {name: urs-validation, version: 1.0.0}

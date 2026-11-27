@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urs_validation_report",
+  "title": "Output of A2 URS Validator (structured-output schema and contract)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "findings"],
+  "properties": {
+    "verdict": {"enum": ["pass", "needs_clarification", "fail"]},
+    "summary": {"type": "string"},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "requirement_ids", "issue", "suggestion"],
+        "properties": {
+          "severity": {"enum": ["critical", "major", "minor"]},
+          "requirement_ids": {"type": "array", "items": {"type": "string"}},
+          "issue": {"type": "string"},
+          "suggestion": {"type": "string"}
+        }
+      }
+    }
+  }
+}
