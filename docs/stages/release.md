@@ -56,7 +56,7 @@ State: `config/delivery.yaml` → `terraform.state_dir` (default `D:\GIT\.agenti
 ## Run it
 
 ```powershell
-.\.venv\Scripts\python.exe -m platform_core.stages.release --run-id run-0001 --repo D:\GIT\leave-app --topic feature/initial-setup
+.\.venv\Scripts\python.exe -m platform_core.phases release --run-id run-0001 --repo D:\GIT\leave-app
 ```
 
 The first `terraform init` downloads the Docker provider from the Terraform registry (set `terraform.plugin_cache_dir` to reuse it across projects).

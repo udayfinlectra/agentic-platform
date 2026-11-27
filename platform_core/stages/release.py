@@ -488,35 +488,3 @@ async def run_release_phase(release: Release, reviewer: GateService, store: RunS
     release.gates = gates  # E6 goes through the same recorded gate service
     return await Scheduler(plan, release.router(), gates, store=store, max_parallel=2, max_attempts=1,  # no second apply after a rollback
                            on_stage_approved=release.on_stage_approved).run()
-
-
-def main() -> None:
-    """python -m platform_core.stages.release --run-id run-0001 --repo D:/GIT/leave-app --topic feature/initial-setup
-    Asks you at G-DELIVERY, G-INFRA, G-CICD, G-APPLY (and E6) in the terminal. Never pushes unless --push is given."""
-    import argparse
-
-    from governance.git_naming import GitRules
-
-    from ..llm import default_gateway
-    from ..pipeline import ConsoleGates
-    from .callers import GatewayCaller
-
-    parser = argparse.ArgumentParser(description="Run the release phase (S16-S19) with terminal gates")
-    parser.add_argument("--run-id", required=True)
-    parser.add_argument("--runs", default="runs")
-    parser.add_argument("--repo", required=True)
-    parser.add_argument("--topic", required=True)
-    parser.add_argument("--push", action="store_true", help="push infra/ and cicd/ branches and open PRs (off by default)")
-    args = parser.parse_args()
-    rules = GitRules.load()
-    store = RunStore(args.runs, args.run_id) if (Path(args.runs) / args.run_id).exists() else RunStore.create(args.runs, args.run_id)
-    git_cfg = yaml.safe_load((CONFIG.parent / "git.yaml").read_text(encoding="utf-8"))
-    ws = Workspace(args.repo, git_cfg.get("worktree_root", str(Path(args.repo).parent / ".worktrees")), args.topic, rules)
-    gates = ConsoleGates(store)
-    release = Release(GatewayCaller(default_gateway()), store, ws, gates, push=args.push)
-    result = asyncio.run(run_release_phase(release, gates, store))
-    print(json.dumps({"status": result.status, "reason": result.reason, "spent_usd": result.spent_usd}, indent=2))
-
-
-if __name__ == "__main__":
-    main()
