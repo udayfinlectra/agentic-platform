@@ -22,7 +22,31 @@ The first runnable pieces of the platform, below the Langflow canvas. Everything
 - Each task reserves its budget; if the run budget would be exceeded, gate **E1** opens (`raise_budget` with an amount, or `stop`).
 - Every event, artifact and gate decision is written to the run store; a decision is refused if an artifact changed after the request.
 
-The executor is pluggable: today tests use an in-process executor; the next step plugs in Langflow background jobs (`POST /api/v2/workflows`) and the native Human Input gate, as proven in the [P1 spike](spikes/langflow-pause-resume.md).
+## Running on Langflow ([`platform_core/langflow/`](../platform_core/langflow))
+
+| Piece | What it does |
+|---|---|
+| `client.py` | Async client for Langflow 1.13: auto-login or `LANGFLOW_API_KEY`, create/update flows, v2 workflows (`POST /api/v2/workflows` background, status, `/pending`, `/{job_id}/resume`) |
+| `flows.py` | Builds the flows in code and uploads them: **agentic-task** (Chat Input → LLM Agent → Chat Output), **agentic-stage-gate** (Human Input: Approve / Request Changes / Reject), **agentic-budget-gate** (Raise Budget / Stop) |
+| `executor.py` | Scheduler executor: each task is a Langflow background job; `agent_id`, prompts and schema go in as tweaks of the LLM Agent node (never a vendor); the JSON result becomes the task's artifact |
+| `gates.py` | Gate service on the native Human Input node: the gate job pauses (SUSPENDED); a person decides in Langflow's Playground card or through `decide()` (Approval Inbox / CLI, with comment); the branch that ran is the decision |
+| `setup.py` | `python -m platform_core.langflow.setup` uploads the flows; `wire()` returns executor + gates ready for the Scheduler |
+
+**Live result (real Langflow 1.13.2, all profiles on the offline fake vendor):** the 10-task feature plan completed in 13.2 s; all 10 gates (9 stage gates + 1 rework round of G-ARCH) were real SUSPENDED Langflow jobs resumed through the API; up to 4 task jobs ran at once; approvals with artifact hashes landed in the run store.
+
+```powershell
+$env:LANGFLOW_COMPONENTS_PATH="D:\GIT\agentic-platform\platform_components"; $env:PYTHONPATH="D:\GIT\agentic-platform"; .\.venv\Scripts\langflow.exe run --backend-only --env-file .env
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m platform_core.langflow.setup
+```
+
+Live test (needs the server above, with `AGENTIC_LLM_PROFILE_AUTHOR/CHECKER/CODER/MECHANICAL=fake:scripted` for a no-cost run):
+
+```powershell
+$env:AGENTIC_LIVE_LANGFLOW="1"; .\.venv\Scripts\python.exe -m pytest tests/live -q -s
+```
 
 ## Run it
 
@@ -34,4 +58,4 @@ The executor is pluggable: today tests use an in-process executor; the next step
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-88 tests: LLM gateway (42), scheduler (13, including real parallel timing and "gate blocks only its dependents"), run store, git naming, preflight with a fake command runner.
+95 tests (+1 live, skipped by default): LLM gateway (42), scheduler (13, including real parallel timing and "gate blocks only its dependents"), Langflow integration against an in-memory Langflow API (7), run store, git naming, preflight with a fake command runner.
