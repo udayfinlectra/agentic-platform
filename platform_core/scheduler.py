@@ -183,6 +183,7 @@ class Scheduler:
         status = {tid: "pending" for tid in self._tasks}
         attempts = dict.fromkeys(self._tasks, 0)
         feedback: dict[str, str | None] = dict.fromkeys(self._tasks)
+        summaries: dict[str, str] = {}
         stage_status = {name: "open" for name in self._stage_specs}
         rounds = dict.fromkeys(self._stage_specs, 0)
         artifacts: dict[str, dict[str, str]] = defaultdict(dict)  # stage -> artifact -> sha
@@ -270,6 +271,7 @@ class Scheduler:
                         status[key] = "failed"
                         return finish("failed", f"task {key} failed after {attempts[key]} attempts: {exc}")
                     spent += outcome.cost_usd
+                    summaries[key] = outcome.summary
                     status[key], feedback[key] = "done", None
                     for name, data in outcome.artifacts.items():
                         artifacts[task.stage][name] = self._store.write_artifact(name, data) if self._store else ""
@@ -287,7 +289,8 @@ class Scheduler:
                             rounds[stage] += 1
                             open_gate(gate, stage, GateRequest(
                                 gate=gate, stage=stage, round=rounds[stage],
-                                summary=f"{stage} {self._stage_specs[stage].title}".strip() + f": {len(self._stage_tasks[stage])} task(s) done",
+                                summary=f"{stage} {self._stage_specs[stage].title}".strip() + f": {len(self._stage_tasks[stage])} task(s) done"
+                                + "".join(f"\n- {t}: {summaries[t]}" for t in self._stage_tasks[stage] if summaries.get(t)),
                                 artifacts=dict(artifacts[stage])))
 
                 else:  # gate decision

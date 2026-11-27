@@ -1,0 +1,6 @@
+name: github-actions-authoring
+version: 1.0.0
+output_contract: code_bundle
+tools: [git.commit]
+file_scope: .github/workflows/**
+evals: evals/skills/github-actions-authoring/

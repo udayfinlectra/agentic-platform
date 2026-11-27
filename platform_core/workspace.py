@@ -83,15 +83,33 @@ class Workspace:
 
     def task_worktree(self, task_id: str) -> TaskWorktree:
         branch = task_branch(self.rules, self.topic, task_id)
-        path = self.worktree_root / work_slug(branch).replace("--", "__")
+        return self.branch_worktree(branch, self.topic, task_id, work_slug(branch).replace("--", "__"))
+
+    def branch_worktree(self, branch: str, base: str, task_id: str = "", folder: str = "") -> TaskWorktree:
+        """A fresh worktree on `branch`, created from `base` (an existing branch of that name is recreated)."""
+        path = self.worktree_root / (folder or branch.replace("/", "_"))
         if path.exists():
             self.git("worktree", "remove", "--force", str(path), check=False)
             shutil.rmtree(path, ignore_errors=True)
         if branch in self.branches():
             self.git("branch", "-D", branch)
         self.worktree_root.mkdir(parents=True, exist_ok=True)
-        self.git("worktree", "add", "-q", "-b", branch, str(path), self.topic)
-        return TaskWorktree(task_id, branch, path)
+        self.git("worktree", "add", "-q", "-b", branch, str(path), base)
+        return TaskWorktree(task_id or branch, branch, path)
+
+    def checkout_worktree(self, ref: str, name: str) -> Path:
+        """A detached worktree at `ref` (read-only use, e.g. applying a previously approved commit)."""
+        path = self.worktree_root / name
+        if path.exists():
+            self.git("worktree", "remove", "--force", str(path), check=False)
+            shutil.rmtree(path, ignore_errors=True)
+        self.worktree_root.mkdir(parents=True, exist_ok=True)
+        self.git("worktree", "add", "-q", "--detach", str(path), ref)
+        return path
+
+    def is_merged(self, branch: str, into: str) -> bool:
+        return subprocess.run(["git", "merge-base", "--is-ancestor", branch, into], cwd=self.repo, capture_output=True,
+                              check=False).returncode == 0
 
     def commit_files(self, wt: TaskWorktree, files: list[dict[str, str]], message: str, run_id: str) -> str:
         for f in files:

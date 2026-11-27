@@ -1,0 +1,20 @@
+# Release phase S16–S19 (blueprint §10). Read by platform_core.stages.release.
+#
+# profile: local  -> Terraform Docker provider, local state, apply only after G-APPLY.
+# profile: cloud  -> later (remote state, OIDC, cost estimates); not implemented yet.
+profile: local
+
+terraform:
+  # Local state lives outside the repository, one file per project (passed with -backend-config=path=...).
+  state_dir: D:\GIT\.agentic-state
+  # Optional shared provider cache so `terraform init` reuses downloaded providers (TF_PLUGIN_CACHE_DIR).
+  plugin_cache_dir: ""
+  timeouts: {init: 300, validate: 120, plan: 600, apply: 900}
+
+cicd:
+  integration_branch: development
+
+apply:
+  health_path: /health
+  health_attempts: 30
+  health_interval_s: 2

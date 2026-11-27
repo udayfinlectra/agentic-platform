@@ -85,6 +85,15 @@ class ConsoleGates:
             raised = input("New build budget in USD (Enter to keep): ").strip()
             if raised:
                 data["budget_usd"] = float(raised)
+        if choice == "approve" and req.gate == "G-DELIVERY":
+            while data.get("scope") not in ("both", "infra", "cicd", "skip"):
+                data["scope"] = input("Scope [both/infra/cicd/skip]: ").strip()
+        if choice == "approve" and req.data.get("integrations"):
+            data["providers"] = {cid: {f: input(f"{cid} {f}: ").strip() for f in ("provider", "data_shared", "cost")}
+                                 for cid in req.data["integrations"]}
+        if choice == "accept" and req.gate == "E6":
+            while not comment:
+                comment = input("Reason for accepting the destructive change (required): ").strip()
         if choice == "raise_budget":
             data["amount"] = float(input("Add how many USD? ").strip() or 0)
         return GateDecision(choice, reviewer=self._reviewer, comment=comment, data=data)

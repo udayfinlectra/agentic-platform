@@ -85,3 +85,5 @@ agents:
   a19-integration: coder
   a20-security: checker
   a21-performance: mechanical
+  w5-infra: coder
+  w6-cicd: coder

@@ -1,0 +1,3 @@
+agent: w6-cicd
+skills:
+  - {name: github-actions-authoring, version: 1.0.0}

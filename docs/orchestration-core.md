@@ -68,7 +68,7 @@ $env:AGENTIC_LIVE_LANGFLOW="1"; .\.venv\Scripts\python.exe -m pytest tests/live 
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-199 tests (+1 live, skipped by default): LLM gateway (42), scheduler (13, including real parallel timing and "gate blocks only its dependents"), Langflow integration against an in-memory Langflow API (7), URS stage (20), Requirements stage (16), Architecture (18), Plan (10), full design phase S2→S5 (2), build S6–S10 and delivery S11–S15 with real git, integration and payments (16), run store, git naming, preflight with a fake command runner.
+237 tests (+1 live, skipped by default): LLM gateway (42), scheduler (13, including real parallel timing and "gate blocks only its dependents"), Langflow integration against an in-memory Langflow API (7), URS stage (20), Requirements stage (16), Architecture (18), Plan (10), full design phase S2→S5 (2), build S6–S10 and delivery S11–S15 with real git, integration and payments (16), release S16–S19 with Terraform and GitHub Actions checks (38), run store, git naming, preflight with a fake command runner.
 
 ## Try the design phase
 
