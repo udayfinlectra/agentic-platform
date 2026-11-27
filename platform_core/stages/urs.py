@@ -14,20 +14,16 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from governance.contracts import check_contract
 from governance.urs_checks import check_urs, failures
 
 from ..gates import GateDecision, GateRequest, GateService
 from ..runstore import RunStore
 from ..scheduler import TaskContext, TaskOutcome
 from ..skills import SkillCatalog
+from .base import SkillRunner, StageFailed
 from .callers import AgentCaller
 
 AUTHOR, VALIDATOR = "a01-urs-author", "a02-urs-validator"
-
-
-class StageFailed(RuntimeError):
-    """Retries used up (E2)."""
 
 
 @dataclass(frozen=True)
@@ -73,20 +69,10 @@ def merge(work_id: str, scope: dict[str, Any], functional: dict[str, Any], nonfu
     }
 
 
-class URSStage:
+class URSStage(SkillRunner):
     def __init__(self, caller: AgentCaller, catalog: SkillCatalog | None = None, max_attempts: int = 2):
-        self._caller = caller
-        self._catalog = catalog or SkillCatalog()
+        super().__init__(caller, catalog)
         self._max_attempts = max_attempts
-
-    async def _skill(self, agent: str, skill: str, user: str, run_id: str | None, calls: list[str]) -> tuple[Any, float]:
-        spec = self._catalog.skill(skill)
-        result = await self._caller.call(agent, self._catalog.system_prompt(agent, skill), user, spec.schema(), run_id)
-        check = check_contract(spec.output_contract, result.data)
-        if not check.ok:
-            raise ValueError(f"{skill} output breaks {spec.output_contract}: {'; '.join(check.errors[:3])}")
-        calls.append(f"{agent}/{skill}@{spec.version} via {result.provider}/{result.model}")
-        return result.data, result.cost_usd
 
     async def author(self, inp: URSInput, feedback: str | None, run_id: str | None, calls: list[str]) -> tuple[dict, float]:
         base = f"<need>\n{inp.need}\n</need>"
@@ -94,17 +80,17 @@ class URSStage:
             base += f"\n\n<context>\n{inp.context}\n</context>"
         if feedback:
             base += f"\n\n<review_feedback>\n{feedback}\n</review_feedback>"
-        scope, c1 = await self._skill(AUTHOR, "urs-scope", base, run_id, calls)
+        scope, c1 = await self.run_skill(AUTHOR, "urs-scope", base, run_id, calls)
         with_scope = f"{base}\n\n<agreed_scope>\n{json.dumps(scope, ensure_ascii=False, indent=1)}\n</agreed_scope>"
         (functional, c2), (nonfunctional, c3) = await asyncio.gather(
-            self._skill(AUTHOR, "urs-writing", with_scope, run_id, calls),
-            self._skill(AUTHOR, "nfr-elicitation", with_scope, run_id, calls),
+            self.run_skill(AUTHOR, "urs-writing", with_scope, run_id, calls),
+            self.run_skill(AUTHOR, "nfr-elicitation", with_scope, run_id, calls),
         )
         return merge(inp.work_id, scope, functional, nonfunctional), c1 + c2 + c3
 
     async def validate(self, urs: dict[str, Any], run_id: str | None, calls: list[str]) -> tuple[dict, float]:
         user = f"<draft_urs>\n{json.dumps(urs, ensure_ascii=False, indent=1)}\n</draft_urs>"
-        return await self._skill(VALIDATOR, "urs-validation", user, run_id, calls)
+        return await self.run_skill(VALIDATOR, "urs-validation", user, run_id, calls)
 
     async def run(self, inp: URSInput, feedback: str | None = None, run_id: str | None = None) -> URSOutcome:
         calls: list[str] = []

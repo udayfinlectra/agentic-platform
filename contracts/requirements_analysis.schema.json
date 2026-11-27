@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "requirements_analysis",
+  "title": "Output of skill requirements-analysis (structured-output schema)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["functional", "non_functional", "data_entities", "api_needs", "notes"],
+  "properties": {
+    "functional": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "statement", "urs_refs", "priority", "actor_ids"],
+        "properties": {
+          "id": {"type": "string"},
+          "statement": {"type": "string"},
+          "urs_refs": {"type": "array", "items": {"type": "string"}},
+          "priority": {"enum": ["must", "should", "could"]},
+          "actor_ids": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "non_functional": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "category", "statement", "metric", "urs_refs", "priority"],
+        "properties": {
+          "id": {"type": "string"},
+          "category": {"enum": ["security", "performance", "data", "availability", "usability", "compliance", "operability"]},
+          "statement": {"type": "string"},
+          "metric": {"type": "string"},
+          "urs_refs": {"type": "array", "items": {"type": "string"}},
+          "priority": {"enum": ["must", "should", "could"]}
+        }
+      }
+    },
+    "data_entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "description", "attributes", "relations"],
+        "properties": {
+          "name": {"type": "string"},
+          "description": {"type": "string"},
+          "attributes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "type", "required", "description"],
+              "properties": {
+                "name": {"type": "string"},
+                "type": {"enum": ["string", "text", "integer", "decimal", "boolean", "date", "datetime", "enum", "reference"]},
+                "required": {"type": "boolean"},
+                "description": {"type": "string"}
+              }
+            }
+          },
+          "relations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["target", "kind", "description"],
+              "properties": {
+                "target": {"type": "string"},
+                "kind": {"enum": ["one_to_one", "one_to_many", "many_to_one", "many_to_many"]},
+                "description": {"type": "string"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "api_needs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "operation", "purpose", "inputs", "outputs", "fr_refs"],
+        "properties": {
+          "id": {"type": "string"},
+          "operation": {"type": "string"},
+          "purpose": {"type": "string"},
+          "inputs": {"type": "array", "items": {"type": "string"}},
+          "outputs": {"type": "array", "items": {"type": "string"}},
+          "fr_refs": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "notes": {"type": "array", "items": {"type": "string"}}
+  }
+}
