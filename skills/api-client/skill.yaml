@@ -1,0 +1,6 @@
+name: api-client
+version: 1.0.0
+output_contract: code_bundle
+tools: [git.commit]   # writes files on its own task branch only
+file_scope: frontend/**
+evals: evals/skills/api-client/

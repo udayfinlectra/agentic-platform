@@ -1,0 +1,182 @@
+"""Build stages S6–S10 (blueprint §8) on one generic engine.
+
+Per task (from the approved build plan):
+  1. context from approved artifacts: component, endpoints, data model, FRs + ACs, threats, UX spec
+  2. skill sub-agents: the first selected skill alone, the rest in parallel with its files as context
+     (S6: ux-spec -> structured spec, then wireframing; the spec is also rendered to docs/ux/<group>/spec.md)
+  3. checks K01–K06 for every bundle, plus K07 routes (S7), K08 UI calls (S9), K09 AC coverage (S10), U01 (S6)
+  4. failures go back to the agent (max_attempts, then E2)
+  5. the files are committed on the task's own branch/worktree (<topic>--<task>)
+On stage approval, integrate_on_approval() merges the stage's task branches into the topic branch (A16; E5 on conflict).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from typing import Any
+
+from governance.code_checks import check_ac_coverage, check_bundle, check_routes, check_ui_calls, check_ux
+from governance.urs_checks import failures
+
+from ..gates import GateDecision
+from ..runstore import RunStore
+from ..scheduler import RunPlan, TaskContext, TaskOutcome
+from ..skills import SkillCatalog
+from ..workspace import Workspace
+from .base import SkillRunner, StageFailed
+from .callers import AgentCaller
+
+COMMIT_TYPE = {"S6": "docs", "S7": "feat", "S8": "feat", "S9": "feat", "S10": "test"}
+
+
+def component_of(task_id: str) -> str:
+    return task_id.split("-", 1)[1].upper()
+
+
+def render_ux_spec(spec: dict[str, Any], component: dict[str, Any]) -> str:
+    out = [f"# UX: {component['name']}", ""]
+    for s in spec["screens"]:
+        out += [f"## {s['id']} {s['name']}", "", s["purpose"], "", f"Actors: {', '.join(s['actor_ids'])} · FRs: {', '.join(s['fr_refs'])}", "",
+                "**Elements**", "", *(f"- {e}" for e in s["elements"]), "", "**Actions**", "",
+                *(f"- {a['label']} → {a['endpoint_id']}: {a['result']}" for a in s["actions"]), ""]
+    return "\n".join(out)
+
+
+class BuildStage(SkillRunner):
+    def __init__(self, caller: AgentCaller, store: RunStore, workspace: Workspace, catalog: SkillCatalog | None = None,
+                 max_attempts: int = 2):
+        super().__init__(caller, catalog)
+        self._store = store
+        self._ws = workspace
+        self._max_attempts = max_attempts
+
+    # -- context ------------------------------------------------------------------------------
+
+    def context(self, task) -> dict[str, Any]:
+        arch = self._store.read_artifact("architecture_approved")
+        req = self._store.read_artifact("requirements_approved")
+        comp = next(c for c in arch["components"] if c["id"] == component_of(task.id))
+        frs = [f for f in req["functional"] if f["id"] in comp["fr_refs"]]
+        fr_ids = {f["id"] for f in frs}
+        ctx: dict[str, Any] = {
+            "component": comp,
+            "file_scope": list(task.payload.get("file_scope", [])),
+            "stack": arch["stack"],
+            "requirements": frs,
+            "acceptance_criteria": [a for a in req["acceptance_criteria"] if a["fr_id"] in fr_ids],
+            "endpoints": [e for e in arch["endpoints"] if e["component_id"] == comp["id"] or set(e["fr_refs"]) & fr_ids],
+            "all_endpoints": arch["endpoints"],
+            "threats": [t for t in arch["threats"] if comp["id"] in t["component_ids"]],
+            "middleware_paths": [c["module_path"] for c in arch["components"] if c["kind"] == "middleware"],
+        }
+        if comp["kind"] == "backend" or task.stage == "S10":
+            ctx["data_model"] = arch["data_model"]
+        if task.stage == "S9":
+            try:
+                ctx["ux_spec"] = self._store.read_artifact(f"ux-spec-{comp['id'].lower()}")
+            except FileNotFoundError:
+                ctx["ux_spec"] = None
+        return ctx
+
+    @staticmethod
+    def _user(ctx: dict[str, Any], feedback: str | None, extra: str = "") -> str:
+        text = f"<task_context>\n{json.dumps(ctx, ensure_ascii=False, indent=1)}\n</task_context>"
+        if extra:
+            text += f"\n\n{extra}"
+        if feedback:
+            text += f"\n\n<review_feedback>\n{feedback}\n</review_feedback>"
+        return text
+
+    # -- produce --------------------------------------------------------------------------------
+
+    async def produce(self, task, ctx, feedback, run_id, calls) -> tuple[dict[str, Any], dict[str, Any] | None, float]:
+        skills = list(task.payload.get("skills") or [])
+        if not skills:
+            raise StageFailed(f"task {task.id} has no skills in the approved plan")
+        if task.stage == "S6":
+            spec, cost = await self.run_skill(task.agent_id, "ux-spec", self._user(ctx, feedback), run_id, calls)
+            group = ctx["file_scope"][0].removesuffix("**")
+            bundle = {"files": [{"path": f"{group}spec.md", "content": render_ux_spec(spec, ctx["component"]),
+                                 "purpose": "UX specification"}], "notes": spec["notes"]}
+            if "wireframing" in skills:
+                wf, c = await self.run_skill(task.agent_id, "wireframing",
+                                             self._user(ctx, feedback, f"<ux_spec>\n{json.dumps(spec, indent=1)}\n</ux_spec>"), run_id, calls)
+                bundle = {"files": bundle["files"] + wf["files"], "notes": bundle["notes"] + wf["notes"]}
+                cost += c
+            return bundle, spec, cost
+        first, rest = skills[0], skills[1:]
+        lead, cost = await self.run_skill(task.agent_id, first, self._user(ctx, feedback), run_id, calls)
+        if not rest:
+            return lead, None, cost
+        shown = f"<files_from_{first}>\n{json.dumps(lead['files'], ensure_ascii=False, indent=1)}\n</files_from_{first}>"
+        others = await asyncio.gather(*(self.run_skill(task.agent_id, s, self._user(ctx, feedback, shown), run_id, calls) for s in rest))
+        files, notes = list(lead["files"]), list(lead["notes"])
+        for bundle, c in others:
+            files += bundle["files"]
+            notes += bundle["notes"]
+            cost += c
+        return {"files": files, "notes": notes}, None, cost
+
+    # -- check ----------------------------------------------------------------------------------
+
+    def check(self, task, ctx, bundle, spec) -> list[str]:
+        results = check_bundle(bundle, ctx["file_scope"])
+        if all(r.ok for r in results[:1]):
+            if task.stage == "S7":
+                results.append(check_routes(bundle, [e for e in ctx["all_endpoints"] if e["component_id"] == ctx["component"]["id"]]))
+            elif task.stage == "S9":
+                results.append(check_ui_calls(bundle, ctx["all_endpoints"]))
+            elif task.stage == "S10":
+                results.append(check_ac_coverage(bundle, [a["id"] for a in ctx["acceptance_criteria"]]))
+            elif task.stage == "S6" and spec is not None:
+                results.append(check_ux(spec, ctx["component"]["fr_refs"], {e["id"] for e in ctx["all_endpoints"]}))
+        return failures(results)
+
+    # -- run one task ------------------------------------------------------------------------------
+
+    async def run_task(self, tctx: TaskContext) -> TaskOutcome:
+        task = tctx.task
+        ctx = self.context(task)
+        calls: list[str] = []
+        cost, problems = 0.0, tctx.feedback
+        for attempt in range(1, self._max_attempts + 1):
+            bundle, spec, c = await self.produce(task, ctx, problems, tctx.run_id, calls)
+            cost += c
+            failed = self.check(task, ctx, bundle, spec)
+            if not failed:
+                wt = self._ws.task_worktree(task.id)
+                comp = ctx["component"]
+                message = f"{COMMIT_TYPE[task.stage]}({task.agent_id.split('-', 1)[1]}): {comp['name']} ({len(bundle['files'])} files)"
+                commit = self._ws.commit_files(wt, bundle["files"], message, tctx.run_id)
+                self._ws.remove_worktree(wt)
+                artifacts: dict[str, Any] = {f"build-{task.id}": {
+                    "task_id": task.id, "stage": task.stage, "component_id": comp["id"], "branch": wt.branch, "commit": commit,
+                    "files": [f["path"] for f in bundle["files"]], "notes": bundle["notes"], "calls": calls, "attempts": attempt}}
+                if spec is not None:
+                    artifacts[f"ux-spec-{comp['id'].lower()}"] = spec
+                return TaskOutcome(cost_usd=round(cost, 6), artifacts=artifacts,
+                                   summary=f"{len(bundle['files'])} files on {wt.branch} ({commit[:8]}); attempts: {attempt}")
+            problems = "The automated code checks failed:\n- " + "\n- ".join(failed)
+        raise StageFailed(f"task {task.id} not accepted after {self._max_attempts} attempts (E2). Last problems:\n{problems}")
+
+
+def build_executor(stage: BuildStage):
+    async def execute(ctx: TaskContext) -> TaskOutcome:
+        return await stage.run_task(ctx)
+    return execute
+
+
+def integrate_on_approval(store: RunStore, workspace: Workspace, plan: RunPlan):
+    """A16 Integrator: when a build stage is approved, merge its task branches into the topic branch."""
+    def integrate(stage: str, decision: GateDecision | None) -> None:
+        tasks = [t for t in plan.tasks if t.stage == stage]
+        if not tasks or not re.fullmatch(r"S(6|7|8|9|10)", stage):
+            return
+        branches = [store.read_artifact(f"build-{t.id}")["branch"] for t in tasks]
+        merged = workspace.integrate(branches)
+        store.write_artifact(f"integration-{stage.lower()}", {"stage": stage, "merged": merged, "topic": workspace.topic,
+                                                               "head": workspace.head(workspace.topic),
+                                                               "approved_by": decision.reviewer if decision else None})
+    return integrate

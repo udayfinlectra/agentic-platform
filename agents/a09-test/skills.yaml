@@ -1,0 +1,3 @@
+agent: a09-test
+skills:
+  - {name: test-authoring, version: 1.0.0}
