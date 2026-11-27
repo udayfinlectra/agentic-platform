@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "plan_refinement",
+  "title": "Output of skill task-dag-planning: refinements of the derived task skeleton",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tasks", "risks", "assumptions"],
+  "properties": {
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["task_id", "description", "budget_usd", "skills"],
+        "properties": {
+          "task_id": {"type": "string"},
+          "description": {"type": "string"},
+          "budget_usd": {"type": "number"},
+          "skills": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "risks": {"type": "array", "items": {"type": "string"}},
+    "assumptions": {"type": "array", "items": {"type": "string"}}
+  }
+}

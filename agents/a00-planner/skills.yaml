@@ -1,0 +1,5 @@
+agent: a00-planner
+skills:
+  - {name: task-dag-planning, version: 1.0.0}
+# File scopes and the task skeleton are derived deterministically from the architecture
+# (platform_core/stages/plan.py); cost limits are enforced by checks P01-P08.
