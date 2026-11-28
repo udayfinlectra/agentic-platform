@@ -10,7 +10,7 @@ corrections at G-INTAKE, waivers at G-REVIEW, a required reason for E6 accept). 
 .\.venv\Scripts\python.exe -m platform_core.inbox
 ```
 
-Then run any phase with `--gates inbox`. Requests and decisions are files under `runs/<id>/inbox/`; the run's own append-only
+Then run any phase with `--gates inbox`. The right-hand side bar lists the latest runs: overall progress, each stage's status, and tokens (input / output) and cost per stage with the total, read from the gateway's ledger (`runs/ledger.jsonl`). Requests and decisions are files under `runs/<id>/inbox/`; the run's own append-only
 approval records and artifact-hash check are unchanged. The server only listens on 127.0.0.1 and refuses cross-origin posts.
 
 ## Project memory, A15 Memory Keeper (blueprint §13)
@@ -67,3 +67,16 @@ What each adds:
 
 Tests never depend on what is installed: `tests/conftest.py` makes every external tool look missing unless a test marks it
 with `@pytest.mark.tools(...)`.
+
+## Local deployment prerequisites (preflight)
+
+The local profile deploys with **Terraform's Docker provider** (`kreuzwerker/docker`). `python -m platform_core.preflight --release`
+makes these checks required (without `--release` they are reported, not required):
+
+| Check | Why |
+|---|---|
+| Terraform 1.9 or later | the generated code sets `required_version` |
+| Docker in Linux containers mode | the app and database images are Linux images |
+| Docker engine endpoint (`\\.\pipe\docker_engine` on Windows, or `DOCKER_HOST`) | the provider talks to the engine itself, not through the Docker CLI |
+| Docker provider available | the first `terraform init` downloads it from registry.terraform.io unless `terraform.plugin_cache_dir` has it (warning only) |
+| Terraform state folder writable | state lives outside the repository (`terraform.state_dir`) |

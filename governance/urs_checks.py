@@ -30,6 +30,13 @@ NUMBER = re.compile(r"\d")
 CONDITION = re.compile(r"\b(only|never|always|must not|shall not|every|all|each|no )\b", re.IGNORECASE)
 
 
+def _ref(r: dict[str, Any]) -> str:
+    """How a check names a requirement: its id AND its words. The ids are assigned by the platform after the agents answer,
+    so feedback that gave only the id ("URS-018") left the agent unable to find the statement it had to fix."""
+    text = " ".join(r.get("statement", "").split())
+    return f'{r["id"]} "{text[:110]}{"…" if len(text) > 110 else ""}"'
+
+
 @dataclass(frozen=True)
 class CheckResult:
     id: str
@@ -59,7 +66,7 @@ def check_urs(urs: dict[str, Any]) -> list[CheckResult]:
     actor_ids = [a["id"] for a in urs["actors"]]
     problems = [] if actor_ids else ["no actors"]
     problems += [f"duplicate actor id {a}" for a in sorted({a for a in actor_ids if actor_ids.count(a) > 1})]
-    problems += [f"{r['id']} references unknown actor {a}" for r in reqs for a in r["actor_ids"] if a not in actor_ids]
+    problems += [f"{_ref(r)} references unknown actor {a}" for r in reqs for a in r["actor_ids"] if a not in actor_ids]
     add("C03", "actors", problems)
 
     add("C04", "scope", [] if urs["scope"]["in"] else ["scope.in is empty"])
@@ -69,23 +76,24 @@ def check_urs(urs: dict[str, Any]) -> list[CheckResult]:
     ids = [r["id"] for r in reqs]
     add("C06", "ids", [] if ids == expected else [f"ids must be {expected[:3]}…, got {ids[:5]}…"])
 
-    add("C07", "shall", [f"{r['id']} has no 'shall'" for r in reqs if "shall" not in r["statement"].lower()])
+    add("C07", "shall", [f"{_ref(r)} has no 'shall'" for r in reqs if "shall" not in r["statement"].lower()])
 
     vague = []
     for r in reqs:
         text = _words(r["statement"])
         hits = sorted({w for w in VAGUE if f" {w} " in text})
         if hits:
-            vague.append(f"{r['id']} uses vague words: {', '.join(hits)}")
+            vague.append(f"{_ref(r)} uses vague words: {', '.join(hits)}")
     add("C08", "vague words", vague)
 
     add("C09", "measurable", [
-        f"{r['id']} (non-functional) has no number, standard or clear condition"
+        f"{_ref(r)} (non-functional) has no number, standard or clear condition; add a number with a unit, a named "
+        "standard (e.g. OWASP ASVS, WCAG 2.2 AA) or a yes/no condition (only / never / every / all / no ...)"
         for r in reqs if r["type"] == "non_functional"
         and not (NUMBER.search(r["statement"]) or STANDARDS.search(r["statement"]) or CONDITION.search(r["statement"]))
     ])
 
-    add("C10", "completeness", [f"{r['id']} is missing {f}" for r in reqs for f in ("rationale", "acceptance_hint")
+    add("C10", "completeness", [f"{_ref(r)} is missing {f}" for r in reqs for f in ("rationale", "acceptance_hint")
                                 if not r[f].strip()])
 
     oq_ids = [q["id"] for q in urs["open_questions"]]
@@ -98,7 +106,7 @@ def check_urs(urs: dict[str, Any]) -> list[CheckResult]:
     for r in reqs:
         key = re.sub(r"\W+", " ", r["statement"].lower()).strip()
         if key in seen:
-            dupes.append(f"{r['id']} duplicates {seen[key]}")
+            dupes.append(f"{_ref(r)} duplicates {seen[key]}")
         seen.setdefault(key, r["id"])
     add("C12", "duplicates", dupes)
     return results

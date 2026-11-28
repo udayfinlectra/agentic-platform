@@ -123,6 +123,9 @@ async def _main(args: argparse.Namespace) -> RunResult:
 
 
 def main() -> None:
+    from .envfile import load_env
+
+    load_env()
     parser = argparse.ArgumentParser(description="Run the build, delivery, release or fix phase")
     parser.add_argument("phase", choices=["build", "deliver", "release", "fix"])
     parser.add_argument("--run-id", required=True)

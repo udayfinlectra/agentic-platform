@@ -13,6 +13,10 @@ Consider each category and include only those that matter for this need:
 
 Rules:
 - `type`: `non_functional`; `category`: one of the above.
+- Write qualities only: how secure, how fast, how available, how accessible, how it is run. Do NOT restate functional behaviour (what the system stores, which fields exist, input validation rules, what a user can do), and do not write requirements about automated tests or setup documentation: the functional requirements are written separately, in parallel, and a restated rule becomes a duplicate.
+- Keep it proportionate to the need: a small need usually needs 3 to 8 non-functional requirements, one per real quality.
 - Every statement must be measurable: a number with a unit, a named standard, or a clear yes/no condition. "Shall be secure" or "shall be fast" is not acceptable.
 - If the need gives no numbers, propose sensible ones, mark them in `assumptions` so the product owner can confirm, and add an open question when the choice is significant.
 - Fill `rationale`, `priority`, `actor_ids` (may be empty for system-wide qualities) and `acceptance_hint` as for functional requirements.
+
+Open questions: ask only what changes what will be built or how it is accepted, and that you cannot settle with a sensible, stated assumption. Keep them few (for a small need, at most about 5 across the whole URS); prefer an assumption the product owner can confirm over a question.

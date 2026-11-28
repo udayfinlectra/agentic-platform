@@ -165,3 +165,16 @@ async def test_g_arch_finalizes_docs(tmp_path):
     assert yaml.safe_load((docs / "openapi.yaml").read_text(encoding="utf-8"))["openapi"] == "3.1.0"
     assert "## Threat model" in (docs / "overview.md").read_text(encoding="utf-8")
     assert store.read_artifact("architecture_approved")["requirements_sha256"] == store.artifact_hash("requirements_approved")
+
+
+async def test_components_live_under_their_own_root_and_never_in_tests():
+    arch, _ = await designed()
+    backend = next(c for c in arch["components"] if c["kind"] == "backend")
+    backend["module_path"] = "tests/"
+    problems = [p for p in failures(check_architecture(REQ, arch, ROOTS)) if p.startswith("A05")]
+    assert problems and "reserved" in problems[0] and "Do not model tests" in problems[0]
+    arch, _ = await designed()
+    frontend = next(c for c in arch["components"] if c["kind"] == "frontend")
+    frontend["module_path"] = "backend/app/screens/"
+    problems = [p for p in failures(check_architecture(REQ, arch, ROOTS)) if p.startswith("A05")]
+    assert problems and "must be under the frontend root" in problems[0]

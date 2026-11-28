@@ -146,6 +146,9 @@ async def _main(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    from .envfile import load_env
+
+    load_env()
     parser = argparse.ArgumentParser(description="Run the design phase (S1 Intake, S2-S5) with gates in the terminal or the Approval Inbox")
     parser.add_argument("--need", required=True)
     parser.add_argument("--run-id", required=True)

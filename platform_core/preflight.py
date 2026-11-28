@@ -63,6 +63,8 @@ class Preflight:
     env: Mapping[str, str] | None = None
     langflow_url: str = "http://127.0.0.1:7860/health"
     offline: bool = False
+    release: bool = False  # --release: the local-deployment checks (Terraform + Docker provider) become required
+    path_exists: Callable[[str], bool] = os.path.exists
 
     def _env(self) -> Mapping[str, str]:
         return os.environ if self.env is None else self.env
@@ -141,9 +143,79 @@ class Preflight:
         return CheckResult("compose", "docker", code == 0, True, out[:60], "Install Docker Desktop")
 
     def terraform(self) -> CheckResult:
+        """Release (S17/S19, local profile): Terraform >= 1.9, the version the generated code requires."""
         code, out = self.runner(["terraform", "-version"])
         first = out.splitlines()[0] if out else ""
-        return CheckResult("terraform", "docker", code == 0, False, first or out[:80], "winget install Hashicorp.Terraform")
+        if code != 0:
+            return CheckResult("terraform", "deploy", False, self.release, out[:80] or "not installed", "winget install Hashicorp.Terraform")
+        import re
+
+        m = re.search(r"v(\d+)\.(\d+)", first)
+        ok = bool(m) and (int(m.group(1)), int(m.group(2))) >= (1, 9)
+        return CheckResult("terraform", "deploy", ok, self.release, first, "Terraform 1.9 or later: winget upgrade Hashicorp.Terraform")
+
+    # -- local deployment: Terraform's Docker provider on this machine ------------------------
+
+    def docker_linux(self) -> CheckResult:
+        """The app and database images are Linux images: Docker Desktop must be in Linux containers mode."""
+        code, out = self.runner(["docker", "info", "--format", "{{.OSType}}"])
+        if code != 0:
+            return CheckResult("docker linux mode", "deploy", False, self.release, "engine not reachable", "Start Docker Desktop")
+        ok = out.strip().lower() == "linux"
+        return CheckResult("docker linux mode", "deploy", ok, self.release, out.strip()[:60],
+                           "Docker Desktop: right-click the tray icon -> Switch to Linux containers")
+
+    def docker_provider_endpoint(self) -> CheckResult:
+        """kreuzwerker/docker talks to the engine itself (not through the CLI): on Windows npipe:////./pipe/docker_engine,
+        or DOCKER_HOST when it is set."""
+        host = self._env().get("DOCKER_HOST", "")
+        if host:
+            return CheckResult("docker endpoint", "deploy", True, self.release, f"DOCKER_HOST={host}", "")
+        if sys.platform != "win32":
+            ok = Path("/var/run/docker.sock").exists()
+            return CheckResult("docker endpoint", "deploy", ok, self.release, "/var/run/docker.sock" + ("" if ok else " missing"),
+                               "Start Docker, or set DOCKER_HOST")
+        pipe = r"\\.\pipe\docker_engine"
+        ok = self.path_exists(pipe)
+        return CheckResult("docker endpoint", "deploy", ok, self.release, pipe + ("" if ok else " not found"),
+                           "Start Docker Desktop (it creates the docker_engine pipe the Terraform Docker provider uses), or set DOCKER_HOST")
+
+    def terraform_provider(self) -> CheckResult:
+        """The first `terraform init` downloads kreuzwerker/docker from registry.terraform.io unless the plugin cache has it."""
+        cfg = self._delivery_config()
+        cache = (cfg.get("terraform") or {}).get("plugin_cache_dir") or self._env().get("TF_PLUGIN_CACHE_DIR", "")
+        if cache and any(Path(cache).glob("registry.terraform.io/kreuzwerker/docker/*")):
+            return CheckResult("docker provider", "deploy", True, False, f"cached in {cache}", "")
+        status = self.get("https://registry.terraform.io/.well-known/terraform.json")
+        return CheckResult("docker provider", "deploy", status == 200, False,
+                           "registry.terraform.io reachable; the first init downloads kreuzwerker/docker" if status == 200
+                           else "registry.terraform.io not reachable and no cached provider",
+                           "Allow access to registry.terraform.io once, or set terraform.plugin_cache_dir in config/delivery.yaml "
+                           "to a folder that holds the provider")
+
+    def terraform_state_dir(self) -> CheckResult:
+        """Local state lives outside the repository (config/delivery.yaml -> terraform.state_dir)."""
+        state_dir = (self._delivery_config().get("terraform") or {}).get("state_dir") or ""
+        if not state_dir:
+            return CheckResult("terraform state dir", "deploy", False, self.release, "terraform.state_dir not set", "Set it in config/delivery.yaml")
+        path = Path(state_dir)
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            probe = path / ".write-test"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink()
+            return CheckResult("terraform state dir", "deploy", True, self.release, str(path), "")
+        except OSError as exc:
+            return CheckResult("terraform state dir", "deploy", False, self.release, f"{path}: {exc}", "Pick a writable folder outside the repo")
+
+    def _delivery_config(self) -> dict:
+        import yaml
+
+        path = ROOT / "config" / "delivery.yaml"
+        try:
+            return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, ValueError):
+            return {}
 
     def delivery_tools(self) -> list[CheckResult]:
         """Scanners and checkers (blueprint §5): optional; a missing one is reported `not_run` by its stage."""
@@ -161,7 +233,8 @@ class Preflight:
 
     def checks(self) -> list[Callable[[], CheckResult]]:
         return [self.python_version, self.packages, self.llm_config, self.llm_credentials, self.langflow,
-                self.git_identity, self.github_cli, self.docker, self.compose, self.terraform]
+                self.git_identity, self.github_cli, self.docker, self.compose, self.terraform, self.docker_linux,
+                self.docker_provider_endpoint, self.terraform_provider, self.terraform_state_dir]
 
     def run(self) -> list[CheckResult]:
         with ThreadPoolExecutor(max_workers=8) as pool:  # checks run in parallel (blueprint §5)
@@ -174,11 +247,16 @@ def passed(results: list[CheckResult]) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .envfile import load_env
+
+    load_env()
     parser = argparse.ArgumentParser(description="agentic-platform preflight")
     parser.add_argument("--offline", action="store_true", help="do not require LLM keys or a running Langflow")
     parser.add_argument("--json", metavar="PATH", help="also write the report as JSON")
+    parser.add_argument("--release", action="store_true",
+                        help="also require the local deployment prerequisites (Terraform 1.9+, Docker provider endpoint, state folder)")
     args = parser.parse_args(argv)
-    results = Preflight(offline=args.offline).run()
+    results = Preflight(offline=args.offline, release=args.release).run()
     width = max(len(r.name) for r in results)
     for r in results:
         mark = "PASS" if r.ok else ("FAIL" if r.required else "warn")

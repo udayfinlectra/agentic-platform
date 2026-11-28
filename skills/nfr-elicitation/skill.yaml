@@ -1,5 +1,5 @@
 name: nfr-elicitation
-version: 1.0.0
+version: 1.1.0
 output_contract: urs_requirements
 tools: []            # LLM-only skill: no git, executor or network access
 file_scope: docs/agentic/**

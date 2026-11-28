@@ -45,4 +45,7 @@ async def _main() -> None:
 
 
 if __name__ == "__main__":
+    from ..envfile import load_env
+
+    load_env()
     asyncio.run(_main())

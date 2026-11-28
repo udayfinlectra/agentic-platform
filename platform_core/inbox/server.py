@@ -46,6 +46,10 @@ def make_handler(runs_root: Path):
                 return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
             if url.path == "/api/pending":
                 return self._json(200, pending(runs_root))
+            if url.path == "/api/runs":  # side bar: progress, tokens and cost per stage
+                from ..gui_pipeline import runs_overview
+
+                return self._json(200, runs_overview(runs_root))
             if url.path == "/api/artifact":
                 q = parse_qs(url.query)
                 run, name = q.get("run", [""])[0], q.get("name", [""])[0]
@@ -84,6 +88,9 @@ def serve(runs_root: str | Path = "runs", host: str = "127.0.0.1", port: int = 7
 
 
 def main() -> None:
+    from ..envfile import load_env
+
+    load_env()
     parser = argparse.ArgumentParser(description="Approval Inbox on http://127.0.0.1:7870")
     parser.add_argument("--runs", default="runs")
     parser.add_argument("--port", type=int, default=7870)
@@ -103,8 +110,18 @@ PAGE = r"""<!doctype html>
 :root{--bg:#f7f7f5;--card:#fff;--ink:#1d1d1b;--mute:#6b6b66;--line:#e2e1dc;--accent:#2f5bd3;--ok:#1f7a4d;--warn:#a15c00;--bad:#b3261e}
 @media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#20201f;--ink:#ecebe7;--mute:#a3a29c;--line:#34332f;--accent:#86a6ff;--ok:#5fc48f;--warn:#e0a24a;--bad:#ff8a80}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
-header{padding:20px 16px 8px;max-width:980px;margin:auto}h1{font-size:20px;margin:0}header p{color:var(--mute);margin:4px 0 0}
-main{max-width:980px;margin:auto;padding:8px 16px 40px}.run{margin:18px 0 6px;color:var(--mute);font-size:13px;text-transform:uppercase;letter-spacing:.04em}
+header{padding:20px 16px 8px;max-width:1320px;margin:auto}h1{font-size:20px;margin:0}header p{color:var(--mute);margin:4px 0 0}
+.layout{max-width:1320px;margin:auto;padding:8px 16px 40px;display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:20px;align-items:start}
+@media (max-width:960px){.layout{grid-template-columns:minmax(0,1fr)}}
+main{min-width:0}.run{margin:18px 0 6px;color:var(--mute);font-size:13px;text-transform:uppercase;letter-spacing:.04em}
+aside{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}aside h2{font-size:15px;margin:8px 0}
+.rc{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin:0 0 10px;font-size:13px}
+.rc .id{font-weight:650;font-size:14px}.rc .need{color:var(--mute);margin:2px 0 8px}
+.pbar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:4px 0 8px}.pbar>i{display:block;height:100%;background:var(--accent)}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}.chip{border:1px solid var(--line);border-radius:999px;padding:1px 7px;font-size:11px;color:var(--mute)}
+.chip.done{border-color:var(--ok);color:var(--ok)}.chip.waiting{border-color:var(--warn);color:var(--warn)}
+.rc table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.rc td,.rc th{padding:2px 4px;text-align:right;border-top:1px solid var(--line)}
+.rc td:first-child,.rc th:first-child{text-align:left}.rc th{color:var(--mute);font-weight:500}.rc tr.total td{font-weight:650}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin:10px 0}
 .top{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.gate{font-weight:650;font-size:17px}.meta{color:var(--mute);font-size:13px}
 pre{white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px;overflow:auto;max-height:340px}
@@ -114,8 +131,8 @@ textarea{min-height:60px}.row{display:grid;grid-template-columns:repeat(auto-fit
 button.approve,button.accept,button.raise_budget{background:var(--accent);border-color:var(--accent);color:#fff}button.reject,button.stop{color:var(--bad)}
 a{color:var(--accent)}.arts a{margin-right:10px;font-size:13px}.err{color:var(--bad);font-size:13px;margin-top:6px}.empty{color:var(--mute);padding:30px 0;text-align:center}
 </style></head><body>
-<header><h1>Approval Inbox</h1><p>Gates waiting for a decision, grouped by run. The page refreshes every few seconds.</p></header>
-<main id="list"><p class="empty">Loading…</p></main>
+<header><h1>Approval Inbox</h1><p>Gates waiting for a decision, grouped by run. Runs, progress, tokens and cost on the right. The page refreshes every few seconds.</p></header>
+<div class="layout"><main id="list"><p class="empty">Loading…</p></main><aside id="side" aria-label="Runs: progress, tokens and cost"><h2>Runs</h2><p class="empty">Loading…</p></aside></div>
 <script>
 const $ = (t, a = {}, ...kids) => { const e = document.createElement(t); Object.entries(a).forEach(([k, v]) => k === "text" ? e.textContent = v : e.setAttribute(k, v)); kids.forEach(k => e.append(k)); return e; };
 let reviewer = ""; try { reviewer = localStorage.getItem("inbox-reviewer") || ""; } catch (e) {}
@@ -171,7 +188,29 @@ async function send(it, decision, card, err) {
   const out = await res.json(); if (!res.ok) { err.textContent = out.error; return; }
   card.remove(); load();
 }
-async function load() { try { render(await (await fetch("/api/pending")).json()); } catch (e) {} }
+const fmt = n => Number(n || 0).toLocaleString();
+function renderRuns(runs) {
+  const side = document.getElementById("side");
+  side.innerHTML = ""; side.append($("h2", {text: "Runs"}));
+  if (!runs.length) { side.append($("p", {class: "empty", text: "No runs yet."})); return; }
+  for (const r of runs) {
+    const c = $("div", {class: "rc"});
+    const pct = r.total ? Math.round(100 * r.done / r.total) : 0;
+    c.append($("div", {class: "id", text: `${r.run_id} · ${r.work_type || ""}`}), $("div", {class: "need", text: r.need}));
+    c.append($("div", {class: "meta", text: `${r.done} of ${r.total} stages done (${pct}%) · ${r.status || ""}`}));
+    const bar = $("div", {class: "pbar", role: "progressbar", "aria-valuenow": String(pct), "aria-valuemin": "0", "aria-valuemax": "100"});
+    const fill = $("i"); fill.style.width = pct + "%"; bar.append(fill); c.append(bar);
+    c.append($("div", {class: "chips"}, ...r.stages.map(s => $("span", {class: "chip " + s.status, title: `${s.title}: ${s.status}`, text: s.stage}))));
+    const t = $("table"); t.append($("tr", {}, ...["Stage", "Calls", "In", "Out", "Cost"].map(h => $("th", {text: h}))));
+    for (const u of r.usage) t.append($("tr", {}, $("td", {text: `${u.stage} ${u.title}`}), $("td", {text: fmt(u.calls)}), $("td", {text: fmt(u.input)}), $("td", {text: fmt(u.output)}), $("td", {text: "$" + u.cost.toFixed(2)})));
+    const T = r.total_usage; const tr = $("tr", {class: "total"}, $("td", {text: "Total"}), $("td", {text: fmt(T.calls)}), $("td", {text: fmt(T.input)}), $("td", {text: fmt(T.output)}), $("td", {text: "$" + T.cost.toFixed(2)}));
+    t.append(tr); c.append(t); side.append(c);
+  }
+}
+async function load() {
+  try { render(await (await fetch("/api/pending")).json()); } catch (e) {}
+  try { renderRuns(await (await fetch("/api/runs")).json()); } catch (e) {}
+}
 load(); setInterval(load, 3000);
 </script></body></html>
 """

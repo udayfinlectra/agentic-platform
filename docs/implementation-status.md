@@ -7,8 +7,8 @@ Branch `feature/llm-gateway-foundation`. What runs today, how to run it, and wha
 | Phase | Stages | Agents | Gates | Doc |
 |---|---|---|---|---|
 | Foundation | LLM gateway (any vendor by config), scheduler (DAG, parallel, budgets, retries), run store, gate service, preflight, gates / orchestration / sub-agent config | — | E1 budget, E2 retries | `llm-gateway.md`, `orchestration-core.md`, `platform-services.md` |
-| Langflow | Human Input gates via v2 workflows API, flows built in code, live test | — | every G-* gate | `orchestration-core.md` |
-| Approval Inbox | local page on 127.0.0.1:7870 for every waiting gate (`--gates inbox`) | — | all | `platform-services.md` |
+| Langflow | GUI pipeline flows `agentic-delivery-pipeline` and `agentic-bug-fix` (a node per stage/phase, Human Input per gate with Approve / Request Changes / Rerun / Restart / Stop / Reject; steps, progress, outputs, plan, lineage, tokens and cost in the Playground); Human Input gates via v2 workflows API; flows built in code | — | every G-* gate | `gui-pipeline.md`, `orchestration-core.md` |
+| Approval Inbox | local page on 127.0.0.1:7870 for every waiting gate (`--gates inbox`), with a side bar of runs: progress, tokens and cost per stage | — | all | `platform-services.md` |
 | Memory | A15 Memory Keeper: `.agentic/memory/` committed after every phase; decisions, architecture, security, perf baseline, hot-fix back-merges | A15 | — | `platform-services.md` |
 | Design | S1 Intake, S2 URS, S3 Requirements, S4 Architecture (+ G-INT providers, W2 delta), S5 Plan (W2: affected components only) | A11, A13, A1, A2, A3, A18, A0 | G-INTAKE, G-URS, G-REQ, G-ARCH, G-PLAN | `stages/intake.md`, `stages/urs.md`, `stages/requirements.md` |
 | Build | S6 UX, S7 Backend, S7c Integration (payments), S8 Middleware, S9 UI, S10 Tests; task worktrees, skill sub-agents on their own branches, Integrator | A4, A5, A19, A6, A7, A9, A16 | G-UX, G-BE, G-INTB, G-MW, G-UI, G-TESTS, E5 | `stages/build.md`, `stages/integration.md` |
@@ -16,7 +16,7 @@ Branch `feature/llm-gateway-foundation`. What runs today, how to run it, and wha
 | Delivery | S11 Review (+ bandit, semgrep, gitleaks), S12 Test run, S13 Package (+ trivy fs), S14 Local run, S14a Security (+ trivy image, ZAP), S14b Performance (k6 + baseline), S14c Local acceptance, S15 PR (rebase and re-test) | A8, A9, A10, A17, A20, A21 | G-REVIEW, G-TESTRUN, G-PACKAGE, G-SECURITY, G-PERF, G-LOCAL, G-PR, E3, E4, E5 | `stages/delivery.md` |
 | Release | S16 Delivery decision (scope + local/cloud target, default local), S17 Infra (Terraform, local Docker, tflint, checkov), S18 CI/CD (GitHub Actions, actionlint, act dry run), S19 Apply + rollback | W5, W6 | G-DELIVERY, G-INFRA, G-CICD, G-APPLY, E6 | `stages/release.md` |
 
-270 tests (+1 live Langflow test, opt-in). Every check that decides pass/fail is code, not an LLM.
+297 tests (+1 live Langflow test, opt-in). Every check that decides pass/fail is code, not an LLM.
 
 ## Tools installed on this machine
 
@@ -67,7 +67,7 @@ Add `--push` to `deliver` / `release` only when you want branches pushed and PRs
 
 | Item | Why | What it takes |
 |---|---|---|
-| A real LLM run | no API key configured on this machine | key in `.env`, then the design command above (estimate $1–3 for design on the default model) |
+| Build, delivery and release with the real model | the PoC (run poc-0001, a to-do app) ran the design phase S1–S5 for real in the GUI pipeline ($3.74, 52 calls) and stopped at G-PLAN | approve G-PLAN with a Repository set, Docker Desktop running |
 | Real `terraform init/plan/apply` from S17/S19 | the first `init` downloads the Docker provider; not done unattended | run the release phase once with Docker Desktop running |
 | OWASP ZAP, trivy image scan, k6 against a running app, act dry run | need Docker Desktop running and a built app | start Docker Desktop, pull ZAP (`-Only zap`), run the delivery phase |
 | checkov on the local profile | it parses the Terraform but has no Docker-provider rules (0 checks) | useful once a cloud profile exists |
@@ -79,7 +79,7 @@ tflint and checkov were run for real through the platform on a sample Terraform 
 | Gap | Blueprint | Notes |
 |---|---|---|
 | Cloud profile (remote state, OIDC, cost estimates) | §10 | G-DELIVERY already offers `cloud` (default `local`); it stays unavailable until this profile is built, which needs a cloud account and your choice of provider |
-| Build / delivery / release / fix as Langflow flows | §4.3, §16 | the scheduler drives them in-process; Langflow is used for gates and agent calls. Moving them is a packaging change, not new behaviour |
+| Phase-internal gates on the canvas | §4.3, §16 | the GUI pipeline runs build / deliver / release as one node each; their own stage gates are answered in the Approval Inbox, not as canvas nodes |
 | `max_parallel_runs` / `max_parallel_llm_calls` | §4.2 | configured in `orchestration.yaml` but not enforced yet (one run per command; LLM calls limited by `max_parallel_tasks`) |
 | pip-audit, pip-licenses, authz test generation (A20), resource profiling (A21) | §9.1 | trivy covers dependency vulnerabilities; licences and generated authz tests are not built |
 | Agent and skill evals (`evals/`) | §19 | skills name their eval folder; no golden projects yet |

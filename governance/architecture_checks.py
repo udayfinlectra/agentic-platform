@@ -75,9 +75,17 @@ def check_architecture(requirements: dict[str, Any], arch: dict[str, Any], modul
 
     paths = {c["id"]: c["module_path"].replace("\\", "/").rstrip("/") + "/" for c in arch["components"]}
     problems = []
+    kind_roots = (arch.get("stack") or {}).get("module_roots") or {}
+    tests_root = kind_roots.get("tests")
+    kinds = {c["id"]: c["kind"] for c in arch["components"]}
     for cid, p in paths.items():
         if not any(p.startswith(root) for root in module_roots):
             problems.append(f"{cid} module_path {p} is outside the module roots {module_roots}")
+        elif tests_root and p.startswith(tests_root):
+            problems.append(f"{cid} module_path {p} is under {tests_root}, which is reserved: the planner gives every component its "
+                            "own test task there. Do not model tests (or CI, docs) as a component; remove it or move it to runtime code")
+        elif kinds[cid] in kind_roots and not p.startswith(kind_roots[kinds[cid]]):
+            problems.append(f"{cid} ({kinds[cid]}) module_path {p} must be under the {kinds[cid]} root {kind_roots[kinds[cid]]}")
         if p.startswith("/") or ".." in p:
             problems.append(f"{cid} module_path {p} must be relative without '..'")
     items = sorted(paths.items(), key=lambda kv: kv[1])
@@ -101,9 +109,9 @@ def check_architecture(requirements: dict[str, Any], arch: dict[str, Any], modul
     need_ids = {a["id"] for a in requirements["api_needs"]}
     served = {n for ep in arch["endpoints"] for n in ep["need_refs"]}
     problems = [f"{n} is not served by any endpoint" for n in sorted(need_ids - served)]
-    problems += [f"{ep['id']} uses unknown component {ep['component_id']}" for ep in arch["endpoints"] if ep["component_id"] not in comps]
-    problems += [f"{ep['id']} references unknown {r}" for ep in arch["endpoints"] for r in ep["fr_refs"] if r not in fr_ids]
-    problems += [f"{ep['id']} references unknown {r}" for ep in arch["endpoints"] for r in ep["need_refs"] if r not in need_ids]
+    problems += [f"{ep['id']} ({ep['method']} {ep['path']}) uses unknown component {ep['component_id']}" for ep in arch["endpoints"] if ep["component_id"] not in comps]
+    problems += [f"{ep['id']} ({ep['method']} {ep['path']}) references unknown {r}" for ep in arch["endpoints"] for r in ep["fr_refs"] if r not in fr_ids]
+    problems += [f"{ep['id']} ({ep['method']} {ep['path']}) references unknown {r}" for ep in arch["endpoints"] for r in ep["need_refs"] if r not in need_ids]
     add("A07", "API coverage", problems)
 
     keys = [(ep["method"], ep["path"]) for ep in arch["endpoints"]]
@@ -113,8 +121,8 @@ def check_architecture(requirements: dict[str, Any], arch: dict[str, Any], modul
 
     test_ids = [t["test_id"] for t in arch["threats"]]
     problems = [] if arch["threats"] else ["no threats modelled"]
-    problems += [f"{t['id']} has no mitigation" for t in arch["threats"] if not t["mitigation"].strip()]
-    problems += [f"{t['id']} uses unknown component {c}" for t in arch["threats"] for c in t["component_ids"] if c not in comps]
+    problems += [f"{t['id']} ({t.get('title', t.get('threat', ''))[:80]}) has no mitigation" for t in arch["threats"] if not t["mitigation"].strip()]
+    problems += [f"{t['id']} ({t.get('title', t.get('threat', ''))[:80]}) uses unknown component {c}" for t in arch["threats"] for c in t["component_ids"] if c not in comps]
     problems += [f"duplicate test id {i}" for i in sorted({i for i in test_ids if test_ids.count(i) > 1})]
     add("A09", "threats", problems)
 
