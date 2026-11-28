@@ -1,6 +1,10 @@
-"""Upload (create or update) the platform's flows into Langflow and wire executor + gates.
+"""Write the platform's flows to workflows/langflow/*.json, upload (create or update) them into Langflow, wire executor + gates.
 
-    python -m platform_core.langflow.setup     # upload flows, print their ids
+    python -m platform_core.langflow.setup                 # write the flow files, upload the flows, print their ids
+    python -m platform_core.langflow.setup --export-only   # only write the flow files (Langflow need not be running)
+
+Langflow also loads the flow files by itself when it starts (LANGFLOW_LOAD_FLOWS_PATH, and
+LANGFLOW_LOAD_FLOWS_OVERWRITE_ON_NAME_MATCH=True to replace flows of the same name); uploading updates a running Langflow.
 """
 
 from __future__ import annotations
@@ -12,7 +16,7 @@ from pathlib import Path
 
 from .client import LangflowClient
 from .executor import LangflowExecutor
-from .flows import BUDGET_GATE_FLOW, STAGE_GATE_FLOW, TASK_FLOW, all_flows
+from .flows import BUDGET_GATE_FLOW, FLOW_FILES, STAGE_GATE_FLOW, TASK_FLOW, all_flows, export_flows
 from .gates import LangflowGates, OnPending
 
 STAGE = ("approve", "request_changes", "reject")
@@ -37,7 +41,11 @@ async def wire(client: LangflowClient, on_pending: OnPending | None = None, gate
     return LangflowWiring(ids, LangflowExecutor(client, ids[TASK_FLOW]), gates)
 
 
-async def _main() -> None:
+async def _main(export_only: bool = False) -> None:
+    files = export_flows()
+    print(f"flow files: {FLOW_FILES} ({', '.join(p.name for p in files.values())})")
+    if export_only:
+        return
     client = LangflowClient()
     if not await client.health():
         raise SystemExit(f"Langflow is not reachable at {client.base_url}")
@@ -53,7 +61,12 @@ async def _main() -> None:
 
 
 if __name__ == "__main__":
+    import argparse
+
     from ..envfile import load_env
 
+    parser = argparse.ArgumentParser(description="Write the platform flow files and upload the flows into Langflow")
+    parser.add_argument("--export-only", action="store_true", help="only write workflows/langflow/*.json")
+    args = parser.parse_args()
     load_env()
-    asyncio.run(_main())
+    asyncio.run(_main(export_only=args.export_only))

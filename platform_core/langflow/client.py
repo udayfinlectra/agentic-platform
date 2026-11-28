@@ -74,6 +74,8 @@ class LangflowClient:
         flows = (await self._request("GET", "/api/v1/flows/", params={"get_all": "true"})).json()
         items = flows if isinstance(flows, list) else flows.get("items", [])
         body = {"name": dump["name"], "description": dump.get("description", ""), "data": dump["data"]}
+        if "locked" in dump:  # platform flows open read-only on the canvas
+            body["locked"] = dump["locked"]
         existing = next((f for f in items if f.get("name") == dump["name"]), None)
         if existing:
             await self._request("PATCH", f"/api/v1/flows/{existing['id']}", json=body)

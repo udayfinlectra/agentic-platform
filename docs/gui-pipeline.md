@@ -84,8 +84,8 @@ Every node posts to the run's Playground session (the session is named after the
 
 The Playground column is narrow and does not draw diagrams, so there each diagram is shown as a short list (groups, boxes,
 arrows; tables and fields) and a wide table as one block per row. The full documents, with the diagrams drawn, are on the Approval
-Inbox outputs page (`http://127.0.0.1:7870/outputs?run=<run-id>`, linked from Run Settings and every stage result), which can also
-show Langflow and the outputs side by side (**Split with Langflow**).
+Inbox run page (`http://127.0.0.1:7870/outputs?run=<run-id>`, linked from Run Settings and every stage result): Langflow with a
+side bar that can be hidden or shown, holding the run's outputs (diagrams drawn) and its gates waiting for a decision.
 
 Developers see this in the editor's Playground; people without editor access can use Langflow's **Share → Shareable Playground**.
 Tokens, cost and progress for every run are also in the right-hand side bar of the Approval Inbox (http://127.0.0.1:7870).
@@ -108,7 +108,10 @@ The card only picks the branch. Extra decision data can be sent in the resume re
 - A pause suspends the whole run (Langflow behaviour), so the canvas runs stages one after another; the build phase still runs its
   tasks in parallel inside the Build node.
 - Build, Deliver and Release are one node each; their own stage gates are answered in the Approval Inbox.
-- Langflow's editor marks this flow as changed right after opening it (it normalises nodes built in code); saving it is harmless.
+- The flows are files in `workflows/langflow`, generated from code and loaded by Langflow on every start; they open locked
+  (**Unlock flow** in the canvas toolbar to change Run Settings). They are built in the shape the editor keeps, so opening one
+  does not mark it as changed (the Human Input gates' `decisions` field does not refresh on load; see `_stable_in_editor`).
+- Repository empty: new development builds in `runs/<run-id>/app`; enhancements and fixes stop at Run Settings until it is set.
 - The GUI never pushes: Deliver prepares the pull request locally; push the topic branch and open the PR yourself (or use
   `python -m platform_core.phases deliver --push`).
 - There is no automatic approval. For a test run, decide each card, or approve through the v2 workflows API (above).

@@ -117,17 +117,27 @@ powershell -ExecutionPolicy Bypass -File scripts\start-langflow.ps1
 
 Open http://127.0.0.1:7860 and sign in with `LANGFLOW_SUPERUSER` and its password.
 
-### 2.2 Upload the flows
+### 2.2 The flows (loaded automatically)
 
-In a second terminal:
+The five platform flows are files in `workflows\langflow` (**agentic-delivery-pipeline** and **agentic-bug-fix**, the GUI
+pipelines, plus agentic-task, agentic-stage-gate and agentic-budget-gate, used by the command-line phases). `.env` points
+Langflow at that folder (`LANGFLOW_LOAD_FLOWS_PATH`), so it loads them **every time it starts**; with
+`LANGFLOW_LOAD_FLOWS_OVERWRITE_ON_NAME_MATCH=True` a flow of the same name is replaced by its file (its id stays the same).
+
+To update a Langflow that is already running, without a restart, upload them in a second terminal:
 
 ```powershell
 .\.venv\Scripts\python.exe -m platform_core.langflow.setup
 ```
 
-This creates or updates five flows: **agentic-delivery-pipeline** and **agentic-bug-fix** (the GUI pipelines), plus
-agentic-task, agentic-stage-gate and agentic-budget-gate (used by the command-line phases). Run it again after updating the
-platform, or whenever a flow looks wrong on the canvas.
+The files are generated from the code, not edited by hand: after changing a flow or a node, write them again with
+`python -m platform_core.langflow.setup --export-only` (Langflow need not be running) and commit them. A test fails when they
+are out of date.
+
+**The flows open locked (read-only).** Looking at a flow changes nothing, so Langflow no longer asks to save when you leave
+or close it. To change something on the canvas, such as the Run Settings fields, click **Unlock flow** (the lock button in the
+canvas toolbar) or turn off **Lock Flow** in the flow's settings. Changes saved on the canvas last until the next Langflow
+start, which loads the files again; set `LANGFLOW_LOAD_FLOWS_OVERWRITE_ON_NAME_MATCH=False` in `.env` to keep them instead.
 
 ### 2.3 Approval Inbox
 
@@ -152,18 +162,19 @@ Each **G-…** node is a gate: the run pauses there until a person decides.
 
 ### 3.2 Run Settings
 
-Click the **Run Settings** node and fill in its fields before you start.
+Click the **Run Settings** node and fill in its fields before you start. The flow opens locked: click **Unlock flow** (the
+lock button in the canvas toolbar) first.
 
 | Field | What to enter |
 |---|---|
 | Need | Leave empty: the text you type in the Playground is used. |
 | Run ID | Leave empty for a new run (an ID like `run-20261128-101500` is made). To continue a run after Request Changes or Stop, enter the same Run ID. |
 | Work type | `new_development` (default), `enhancement`, `bug_fix` or `hot_fix` (use the bug-fix flow for the last two). |
-| Repository | The target project folder, for example `D:\GIT\leave-app`. Created for new development; needed from Build on. |
+| Repository | The target project folder, for example `D:\GIT\leave-app`, created for new development. Left empty for new development, the app is created in `runs\<run-id>\app` (Run Settings says so). An enhancement, bug fix or hot fix changes an existing product, so the run stops at once until it is set. When you continue a run with the field empty, the repository it already used is kept. |
 | Build budget (USD) | The spending limit for the build phase (default 10). |
 | Prerequisites setup | *Check only* (default), *Auto install* or *Manual steps*, as in [1.3](#13-prerequisites). The run stops at P only when a design item is missing; later-phase items are listed for later. |
 | Application type, domain, compliance and stack | See below. |
-| Runs folder (advanced) | Where run records go (default `runs\` in the repository). |
+| Runs folder (advanced) | Where run records go. Empty (the default): `runs\` in the platform repository. |
 
 **Application type** comes first and decides which groups below it are shown:
 
@@ -231,7 +242,7 @@ A new run applies these choices. A run you continue keeps what was chosen or edi
 
 The Playground column is narrow and cannot draw diagrams, so there each diagram is shown as a short list (groups, boxes and
 arrows; tables and their fields) and a wide table as one block per row. Each stage result ends with **Full output with
-diagrams**, which opens the outputs page ([6.1](#61-run-outputs-page)).
+diagrams**, which opens the run page: Langflow with the outputs and approvals in a side bar ([6.1](#61-run-page-langflow-with-outputs-and-approvals)).
 
 The same tokens, cost and progress per run are in the right-hand side bar of the Approval Inbox. People without editor access
 can follow a run through Langflow's **Share → Shareable Playground**.
@@ -270,9 +281,10 @@ Every change is logged in `runs/<run-id>/overrides/edits.jsonl`. When you approv
 
 ### 3.7 From Build on
 
-1. Make sure Run Settings has the **Repository** set and Docker Desktop is running (needed from Deliver on).
+1. Docker Desktop must be running from Deliver on. The code goes to the **Repository** from Run Settings, or for new
+   development without one to `runs\<run-id>\app` (the Build message says where).
 2. Approve G-PLAN. The Build node runs the build tasks in parallel; their own gates (G-UX, G-BE, G-MW, G-UI, G-TESTS …) are
-   answered in the Approval Inbox, not on the canvas.
+   answered in the run page's side bar (**Approvals**) or the Approval Inbox, not on the canvas.
 3. Deliver reviews, tests, packages and runs the product locally, then prepares the pull request. Its gates are in the Inbox too.
    The GUI never pushes: push the topic branch and open the pull request yourself, or merge the topic branch locally.
 4. Merge the pull request (or the topic branch) into `development`, then approve **G-MERGE** in the Playground.
@@ -308,22 +320,24 @@ stage with the total. `/skills?run=<run-id>` is the Stack & skills editor ([3.6]
 
 The Inbox only listens on 127.0.0.1.
 
-### 6.1 Run outputs page
+### 6.1 Run page: Langflow with outputs and approvals
 
-`http://127.0.0.1:7870/outputs?run=<run-id>` (**Outputs →** on each run in the side bar; also linked from Run Settings and every
-stage result in the Playground) shows all the outputs of a run on one screen:
+`http://127.0.0.1:7870/outputs?run=<run-id>` (**Outputs →** on each run in the Inbox side bar; also linked from Run Settings and
+every stage result in the Playground) puts everything about a run in one window:
 
-1. Pick the run at the top. The left column shows its progress, then **Overview** (run plan, lineage, tokens and cost),
-   **P Prerequisites** and each stage with its status and cost.
-2. Click a stage to read its full document on the right: the diagrams are drawn (components, data model, build plan) and tables
-   use the full width.
-3. Leave **Follow the run** ticked to jump to each new output as stages finish (the page refreshes every 5 seconds). Clicking a
-   stage unticks it.
-4. Click **Split with Langflow** to put the Langflow editor of the run's flow on the left and the outputs on the right; drag the
-   divider to resize. Sign in to Langflow inside the left pane if it asks. The choice is remembered in this browser.
+- **Langflow** (the run's flow: canvas and Playground) fills the page. Sign in to Langflow inside it if it asks.
+- A **side bar** on the right with two tabs:
+  - **Outputs**: the run's progress, then **Overview** (run plan, lineage, tokens and cost), **P Prerequisites** and each stage
+    with its status and cost. Click one to read its full document: the diagrams are drawn and tables use the full width. Leave
+    **Follow the run** ticked to jump to each new output as stages finish.
+  - **Approvals**: the run's progress, stages, tokens and cost, and every gate of this run waiting for a decision, with the same
+    inputs and buttons as the Approval Inbox. A number on the tab shows how many are waiting.
+- **Hide side bar** (top right, or ✕ in the side bar) gives Langflow the whole width; **Show side bar** or the
+  **Outputs · Approvals** tab on the right edge brings it back. Drag the divider to resize it. Both are remembered in this browser.
+- Open `…/outputs?run=<run-id>&tab=approvals` to start on the Approvals tab (the Build, Deliver and Release messages link there).
 
-The page needs internet for its Markdown and diagram libraries (cdn.jsdelivr.net); without it, the documents are shown as plain
-text.
+The page refreshes every 4 seconds. It needs internet for its Markdown and diagram libraries (cdn.jsdelivr.net); without it the
+documents are shown as plain text.
 
 ## 7. Command-line equivalents
 
@@ -349,7 +363,7 @@ Add `--push` to `deliver` or `release` only when you want branches pushed and pu
 | Langflow **Logs** (the pulse-line icon in the editor's left toolbar) | Each node's output or error for the runs of this flow. |
 | The canvas | Nodes light up one by one only for runs started from the editor or the Playground. Runs started through the API (scripts, agents) leave the canvas plain; follow them in the Playground session or the Logs. |
 | Approval Inbox side bar | Progress, tokens and cost for every run. |
-| Approval Inbox outputs page | Every output of a run with the diagrams drawn, optionally beside Langflow ([6.1](#61-run-outputs-page)). |
+| Approval Inbox run page | Langflow with a side bar: every output of the run with the diagrams drawn, and its gates waiting for a decision ([6.1](#61-run-page-langflow-with-outputs-and-approvals)). |
 | `runs/<run-id>/` | The records and documents of the run ([4](#4-what-the-run-writes)). |
 
 **MCP Server tab.** Each Langflow project has an MCP Server tab that can expose flows as tools to an MCP client such as Claude.
@@ -380,12 +394,16 @@ first gate and wait for a person.
 | `auto_login failed: 403 … Auto login is disabled` | A command reached Langflow without the superuser settings | Set `LANGFLOW_SUPERUSER` and `LANGFLOW_SUPERUSER_PASSWORD` in `.env` with `LANGFLOW_AUTO_LOGIN=False`, and run the platform commands from the repository folder (they read `.env`) |
 | `login as admin failed` | Wrong password in `.env` | Correct `LANGFLOW_SUPERUSER_PASSWORD` |
 | The canvas shows nodes without connections, or an old version of a node | The flows in Langflow are out of date | Run `python -m platform_core.langflow.setup` again and reload the page |
-| The flow shows as changed right after opening it | Langflow normalises nodes built in code | Saving it is harmless |
+| Langflow asks to save, or shows "Flow saved", although you only looked at a flow | The flows in Langflow are older than the files in `workflows\langflow` | Restart Langflow (it loads the files) or run `python -m platform_core.langflow.setup` |
+| The Run Settings fields cannot be changed | The flow is locked | Click **Unlock flow** in the canvas toolbar |
+| A change saved on the canvas is gone after a restart | Langflow loads the flow files on every start | Make the change in code and write the files again, or set `LANGFLOW_LOAD_FLOWS_OVERWRITE_ON_NAME_MATCH=False` |
+| `the build phase needs a target repository` (runs before this fix) | Repository was empty | Run the flow again with the same Run ID: approved stages pass through and the app is created in `runs\<run-id>\app` (or set Repository first) |
+| `… changes an existing product: set Repository …` | An enhancement or fix without its product's folder | Set Repository in Run Settings, then run the flow again with the same Run ID |
 | The Playground shows no messages for a run | You are looking at another session | Pick the session named after the Run ID in the Playground's left-hand list |
 | A gate card has only "✓ Approve" and clicking does nothing | The gate was already decided; the card is the record | Nothing to do; a waiting gate shows all its buttons |
 | The run stops at P Prerequisites | A design item is missing (Python, `.venv`, `.env`, an LLM key, Git) | Set Prerequisites setup to *Manual steps* (or run `platform_core.prereqs --mode manual`) and follow the steps |
 | A stage fails after its attempts | An automated check kept failing; the message quotes the statement and what would pass | Read the message in the Playground or Logs, fix the input or the skill, then Rerun the stage |
-| Build, Deliver or Release seems to wait forever | Its stage gates are waiting in the Approval Inbox | Open http://127.0.0.1:7870 and decide there |
+| Build, Deliver or Release seems to wait forever | Its stage gates are waiting in the Approval Inbox | Decide them in the run page's side bar (**Approvals** tab) or at http://127.0.0.1:7870 |
 | A choice is "not one of … offered for this application type" | The choice belongs to another application type | Pick an option shown for the current application type |
 | Langflow does not start because `LANGFLOW_LOAD_FLOWS_PATH` (in `.env`) points to a missing folder | The `workflows\langflow` folder is missing | Restore it from the repository (`git checkout -- workflows/langflow`) |
 

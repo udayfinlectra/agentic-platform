@@ -3,6 +3,8 @@
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from platform_core import gui_pipeline as N
 from platform_core.langflow.flows import BUGFIX_FLOW, PIPELINE_FLOW, pipeline_flow
 from platform_core.runstore import RunStore
@@ -278,12 +280,49 @@ async def test_outputs_page_shows_every_output_of_a_run(tmp_path, monkeypatch):
 
     try:
         status, page = await asyncio.to_thread(get, "/outputs?run=run-out")
-        assert status == 200 and "Split with Langflow" in page and "DOMPurify.sanitize(marked.parse(" in page
+        assert status == 200 and "DOMPurify.sanitize(marked.parse(" in page
+        assert 'id="side"' in page and "Hide side bar" in page and 'id="edge"' in page  # Langflow with a side bar to hide / show
+        assert "function gateCard(" in page and "/api/pending" in page and "/api/decide" in page  # the run's approvals in it
         assert 'securityLevel: "strict"' in page  # agent text never runs as code
         status, body = await asyncio.to_thread(get, "/api/outputs?run=run-out")
         assert status == 200 and json.loads(body)["sections"][2]["id"] == "S1"
         assert (await asyncio.to_thread(get, "/api/outputs?run=..%2Fx"))[0] == 404
         status, page = await asyncio.to_thread(get, "/")
-        assert "Outputs →" in page
+        assert "Outputs →" in page and page.count("function gateCard(") == 1  # the Inbox uses the same gate cards
     finally:
         server.shutdown()
+
+
+def test_target_repository_rules(tmp_path):
+    run = run_settings(tmp_path, "run-repo")
+    assert N.target_repo(run) == str(tmp_path / "runs" / "run-repo" / "app")  # new development: a folder of the run's own
+    assert N.target_repo(run, {"repo": "D:/GIT/kept"}) == "D:/GIT/kept"  # continuing with the field empty keeps it
+    assert N.target_repo({**run, "repo": " D:/GIT/typed "}, {"repo": "D:/GIT/kept"}) == "D:/GIT/typed"
+    for work in ("enhancement", "bug_fix", "hot_fix"):
+        with pytest.raises(ValueError, match="set Repository in Run Settings"):
+            N.target_repo({**run, "work_type": work})
+
+
+async def test_phase_without_a_repository_builds_in_the_runs_own_folder(tmp_path, monkeypatch):
+    from platform_core import memory, phases
+
+    seen = {}
+
+    def workspace_for(store, repo, *args, **kwargs):
+        seen["repo"] = str(repo)
+        return SimpleNamespace(topic="feature/initial-setup")
+
+    async def run_build_phase(store, ws, llm, reviewer, **kwargs):
+        return SimpleNamespace(status="completed", spent_usd=0.0, reason="")
+
+    monkeypatch.setattr(phases, "workspace_for", workspace_for)
+    monkeypatch.setattr(phases, "run_build_phase", run_build_phase)
+    monkeypatch.setattr(memory, "MemoryKeeper", lambda store: SimpleNamespace(flush=lambda ws: None))
+    run = run_settings(tmp_path, "run-norepo")  # Repository left empty, as in a PoC started from the Playground
+    N.store_for(run).update_state(run_settings=run)
+    out = await N._run_phase("build", run, llm=object())
+    app = str(tmp_path / "runs" / "run-norepo" / "app")
+    assert seen["repo"] == app and out["run"]["repo"] == app and app in out["summary"]
+    assert N.store_for(run).load_state()["run_settings"]["repo"] == app  # later phases and reruns use the same folder
+    with pytest.raises(ValueError, match="set Repository in Run Settings"):
+        await N._run_phase("deliver", {**run_settings(tmp_path, "fix-norepo"), "work_type": "bug_fix"}, llm=object())
