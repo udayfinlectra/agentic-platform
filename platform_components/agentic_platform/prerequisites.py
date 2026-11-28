@@ -16,7 +16,7 @@ from lfx.custom import Component
 from lfx.io import MessageTextInput, Output
 from lfx.schema.message import Message
 
-from platform_core.gui_pipeline import pack_text, post, read_pack
+from platform_core.gui_pipeline import pack_text, post, read_pack, store_for
 from platform_core.prereqs import Prereqs, Result, blocking, catalog, in_scope, markdown
 
 
@@ -61,7 +61,11 @@ class AgenticPrerequisitesComponent(Component):
                 if r.automatable:
                     await post(self, "Prerequisites", f"{r.label}: {status} ({detail})")
             results = done
-        await post(self, "Prerequisites report", markdown(results, mode))
+        report = markdown(results, mode)
+        await post(self, "Prerequisites report", report)
+        docs = store_for(run).path / "docs"
+        docs.mkdir(parents=True, exist_ok=True)
+        (docs / "prerequisites.md").write_text(report, encoding="utf-8")  # shown on the Inbox outputs page
         stop = blocking(results, "design")
         if stop:
             self.status = "missing: " + ", ".join(r.label for r in stop)

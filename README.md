@@ -6,7 +6,7 @@ You describe a need in plain English. Agents turn it into a validated URS, a spe
 
 | | |
 |---|---|
-| Status | Every stage from intake to release is built and tested offline (320 tests, plus 1 live Langflow test that is opt-in); the design phase S1–S5 also ran for real through the GUI (proof of concept `poc-0001`). See [docs/implementation-status.md](docs/implementation-status.md) for what is verified and what is still missing. |
+| Status | Every stage from intake to release is built and tested offline (324 tests, plus 1 live Langflow test that is opt-in); the design phase S1–S5 also ran for real through the GUI (proofs of concept `poc-0001` and `poc-0002`). See [docs/implementation-status.md](docs/implementation-status.md) for what is verified and what is still missing. |
 | Orchestrator | Langflow 1.13.2 (MIT), GUI-first |
 | LLM | Any vendor through the gateway; Claude (`claude-opus-5-5`) by default. Switch vendor or key in `config/llm.yaml` / `.env`, never in flows. |
 | Predecessor | [udayfinlectra/Agentic-dev](https://github.com/udayfinlectra/Agentic-dev) (Langflow shell + Python pipeline + Gemini) |
@@ -66,7 +66,7 @@ powershell -ExecutionPolicy Bypass -File scripts\start-langflow.ps1
 .\.venv\Scripts\python.exe -m platform_core.inbox
 ```
 
-**7. Run the work in the GUI.** In Langflow open **agentic-delivery-pipeline** (or **agentic-bug-fix**), set **Run Settings**, open the **Playground** and type the need; decide at each gate card. See [docs/user-manual.md](docs/user-manual.md#3-run-the-delivery-pipeline-in-langflow) and [docs/gui-pipeline.md](docs/gui-pipeline.md).
+**7. Run the work in the GUI.** In Langflow open **agentic-delivery-pipeline** (or **agentic-bug-fix**), set **Run Settings**, open the **Playground** and type the need; decide at each gate card. To read every output with its diagrams, or to have Langflow and the outputs side by side, open the run's outputs page in the Approval Inbox (http://127.0.0.1:7870/outputs, **Split with Langflow**). See [docs/user-manual.md](docs/user-manual.md#3-run-the-delivery-pipeline-in-langflow) and [docs/gui-pipeline.md](docs/gui-pipeline.md).
 
 **Or in the terminal.** Design a new product (add `--gates inbox` to use the Inbox):
 

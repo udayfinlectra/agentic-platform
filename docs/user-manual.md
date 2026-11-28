@@ -229,6 +229,10 @@ A new run applies these choices. A run you continue keeps what was chosen or edi
 | Gate card | The stage, a short summary, tokens and cost, what to review, where the documents are, and the decision buttons. |
 | Run Summary | Progress, run plan, lineage, tokens and cost per stage with the total, and the documents. |
 
+The Playground column is narrow and cannot draw diagrams, so there each diagram is shown as a short list (groups, boxes and
+arrows; tables and their fields) and a wide table as one block per row. Each stage result ends with **Full output with
+diagrams**, which opens the outputs page ([6.1](#61-run-outputs-page)).
+
 The same tokens, cost and progress per run are in the right-hand side bar of the Approval Inbox. People without editor access
 can follow a run through Langflow's **Share → Shareable Playground**.
 
@@ -304,6 +308,23 @@ stage with the total. `/skills?run=<run-id>` is the Stack & skills editor ([3.6]
 
 The Inbox only listens on 127.0.0.1.
 
+### 6.1 Run outputs page
+
+`http://127.0.0.1:7870/outputs?run=<run-id>` (**Outputs →** on each run in the side bar; also linked from Run Settings and every
+stage result in the Playground) shows all the outputs of a run on one screen:
+
+1. Pick the run at the top. The left column shows its progress, then **Overview** (run plan, lineage, tokens and cost),
+   **P Prerequisites** and each stage with its status and cost.
+2. Click a stage to read its full document on the right: the diagrams are drawn (components, data model, build plan) and tables
+   use the full width.
+3. Leave **Follow the run** ticked to jump to each new output as stages finish (the page refreshes every 5 seconds). Clicking a
+   stage unticks it.
+4. Click **Split with Langflow** to put the Langflow editor of the run's flow on the left and the outputs on the right; drag the
+   divider to resize. Sign in to Langflow inside the left pane if it asks. The choice is remembered in this browser.
+
+The page needs internet for its Markdown and diagram libraries (cdn.jsdelivr.net); without it, the documents are shown as plain
+text.
+
 ## 7. Command-line equivalents
 
 Every gate is asked in the terminal; add `--gates inbox` to answer in the Approval Inbox instead.
@@ -328,6 +349,7 @@ Add `--push` to `deliver` or `release` only when you want branches pushed and pu
 | Langflow **Logs** (the pulse-line icon in the editor's left toolbar) | Each node's output or error for the runs of this flow. |
 | The canvas | Nodes light up one by one only for runs started from the editor or the Playground. Runs started through the API (scripts, agents) leave the canvas plain; follow them in the Playground session or the Logs. |
 | Approval Inbox side bar | Progress, tokens and cost for every run. |
+| Approval Inbox outputs page | Every output of a run with the diagrams drawn, optionally beside Langflow ([6.1](#61-run-outputs-page)). |
 | `runs/<run-id>/` | The records and documents of the run ([4](#4-what-the-run-writes)). |
 
 **MCP Server tab.** Each Langflow project has an MCP Server tab that can expose flows as tools to an MCP client such as Claude.

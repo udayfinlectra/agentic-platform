@@ -226,11 +226,13 @@ def apply_choices(store, choices: dict[str, Any], reviewer: str) -> dict[str, An
         stack.pop(key, None)
     notes: dict[str, list[str]] = {}
     picked, experimental = [], []
+    resolved: dict[str, list[dict[str, Any]]] = {}
     for key, group in groups.items():
         picks = {clean[key]} if group["type"] == "radio" else set(clean[key])
         chosen = [o["key"] for o in group["options"] if o["key"] in picks]  # file order, whatever order they were clicked in
         lines = []
-        for opt in [_resolve(group, k, others.get(key, "")) for k in chosen]:
+        resolved[key] = [_resolve(group, k, others.get(key, "")) for k in chosen]
+        for opt in resolved[key]:
             lines.append(opt["stack"])
             picked.append(f"{group['label']}: {opt['label']}")
             if opt.get("support") == "experimental":
@@ -241,6 +243,11 @@ def apply_choices(store, choices: dict[str, Any], reviewer: str) -> dict[str, An
             stack[key] = lines[0]
         elif lines:
             stack[key] = lines
+    backend, database = (resolved.get("backend") or [{}])[0], (resolved.get("database") or [{}])[0]
+    if database.get("no_sql") and backend.get("sql_layer") and isinstance(stack.get("backend"), str):
+        # files or a document store: the backend line must not still ask for an ORM and SQL migrations
+        stack["backend"] = (stack["backend"].replace(backend["sql_layer"], "")
+                            + "; no SQL ORM or migrations: data access follows the database choice")
     stack["name"] = "custom-" + "-".join(str(clean[k]) for k in groups if groups[k]["type"] == "radio" and k != "domain")  # technology only
     base = overlay_dir(store)
     base.mkdir(parents=True, exist_ok=True)

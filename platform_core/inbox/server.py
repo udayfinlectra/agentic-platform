@@ -5,6 +5,8 @@
 GET  /                      the page: waiting gates grouped by run, with the inputs each gate needs
 GET  /api/pending           waiting gate requests (JSON)
 GET  /api/artifact?run=&name=   one artifact of a run (JSON), for reviewing before deciding
+GET  /outputs?run=          every output of a run beside its stage list (optionally split with Langflow)
+GET  /api/outputs?run=      the run's overview, prerequisites report and stage documents (Markdown, JSON)
 POST /api/decide            {id, decision, reviewer, comment, data}
 """
 
@@ -19,6 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .gates import decide, pending
+from .outputs_page import OUTPUTS_PAGE
 
 NAME = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")  # no leading dot: no "..", no hidden files
 
@@ -50,6 +53,16 @@ def make_handler(runs_root: Path):
                 from ..gui_pipeline import runs_overview
 
                 return self._json(200, runs_overview(runs_root))
+            if url.path == "/outputs":  # every output of a run, beside the stage list (or beside Langflow)
+                return self._send(200, OUTPUTS_PAGE.encode("utf-8"), "text/html; charset=utf-8")
+            if url.path == "/api/outputs":
+                from ..gui_pipeline import run_outputs
+
+                try:
+                    store = self._store(parse_qs(url.query).get("run", [""])[0])
+                except FileNotFoundError as exc:
+                    return self._json(404, {"error": str(exc)})
+                return self._json(200, run_outputs(runs_root, store.run_id))
             if url.path == "/skills":  # Stack & skills editor (G-STACK)
                 return self._send(200, SKILLS_PAGE.encode("utf-8"), "text/html; charset=utf-8")
             if url.path == "/api/skills":
@@ -148,7 +161,7 @@ header{padding:20px 16px 8px;max-width:1320px;margin:auto}h1{font-size:20px;marg
 main{min-width:0}.run{margin:18px 0 6px;color:var(--mute);font-size:13px;text-transform:uppercase;letter-spacing:.04em}
 aside{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}aside h2{font-size:15px;margin:8px 0}
 .rc{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin:0 0 10px;font-size:13px}
-.rc .id{font-weight:650;font-size:14px}.rc .need{color:var(--mute);margin:2px 0 8px}
+.rc .id{font-weight:650;font-size:14px}.rc .links{display:flex;gap:12px}.rc .need{color:var(--mute);margin:2px 0 8px}
 .pbar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:4px 0 8px}.pbar>i{display:block;height:100%;background:var(--accent)}
 .chips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}.chip{border:1px solid var(--line);border-radius:999px;padding:1px 7px;font-size:11px;color:var(--mute)}
 .chip.done{border-color:var(--ok);color:var(--ok)}.chip.waiting{border-color:var(--warn);color:var(--warn)}
@@ -230,7 +243,8 @@ function renderRuns(runs) {
     const c = $("div", {class: "rc"});
     const pct = r.total ? Math.round(100 * r.done / r.total) : 0;
     c.append($("div", {class: "id", text: `${r.run_id} · ${r.work_type || ""}`}), $("div", {class: "need", text: r.need}));
-    c.append($("a", {href: `/skills?run=${encodeURIComponent(r.run_id)}`, text: "Stack & skills →"}));
+    c.append($("div", {class: "links"}, $("a", {href: `/outputs?run=${encodeURIComponent(r.run_id)}`, text: "Outputs →"}),
+                                       $("a", {href: `/skills?run=${encodeURIComponent(r.run_id)}`, text: "Stack & skills →"})));
     c.append($("div", {class: "meta", text: `${r.done} of ${r.total} stages done (${pct}%) · ${r.status || ""}`}));
     const bar = $("div", {class: "pbar", role: "progressbar", "aria-valuenow": String(pct), "aria-valuemin": "0", "aria-valuemax": "100"});
     const fill = $("i"); fill.style.width = pct + "%"; bar.append(fill); c.append(bar);
