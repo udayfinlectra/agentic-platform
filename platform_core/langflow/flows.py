@@ -6,6 +6,8 @@ gate flow:  Chat Input (review pack) -> Human Input (decisions) -> one Chat Outp
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 TASK_FLOW = "agentic-task"
@@ -58,7 +60,40 @@ def editor_ready(dump: dict[str, Any]) -> dict[str, Any]:
         edge["sourceHandle"], edge["targetHandle"] = handle_string(source), handle_string(target)
         edge["id"] = f"reactflow__edge-{src['id']}{edge['sourceHandle']}-{tgt['id']}{edge['targetHandle']}"
         edge.update(animated=False, className="", selected=False)
+    _stable_in_editor(dump)
     return dump
+
+
+def _stable_in_editor(dump: dict[str, Any]) -> None:
+    """Store the flow exactly as the editor shows it, so opening it does not mark it as changed (no "unsaved changes" or
+    "Leave site?" prompts just for looking at it).
+
+    On opening a flow the editor refreshes every field that has real_time_refresh, a value and no options; for the Human
+    Input gates that is "decisions", and the refresh stamps the node with this database's flow id and the time, so the
+    canvas never equals the stored flow. The refresh only rebuilds the gate's outputs from its decisions, which are already
+    built here in the same order, so it is switched off for that field. The editor also adds a default viewport.
+
+    A node with several outputs that are not grouped shows one at a time (`selected_output`); without it the editor takes the
+    first and drops connections from the others (the LLM Agent's "message" output in agentic-task), so the output a
+    connection leaves from is selected.
+    """
+    used: dict[str, set[str]] = {}
+    for edge in dump["data"]["edges"]:
+        used.setdefault(edge["source"], set()).add(edge["data"]["sourceHandle"]["name"])
+    for node in dump["data"]["nodes"]:
+        outputs = node["data"].get("node", {}).get("outputs", [])
+        if len(outputs) > 1 and not any(o.get("group_outputs") for o in outputs) and len(used.get(node["id"], ())) == 1:
+            node["data"]["selected_output"] = next(iter(used[node["id"]]))
+    for node in dump["data"]["nodes"]:
+        inner = node["data"].get("node", {})
+        if node["data"].get("type") != "HumanInput" or "decisions" not in inner.get("template", {}):
+            continue
+        decisions = inner["template"]["decisions"]
+        decisions["real_time_refresh"] = False
+        by_name = {o.get("name"): o for o in inner.get("outputs", [])}
+        ordered = [by_name.pop(f"branch_{action_id(d)}") for d in decisions.get("value") or [] if f"branch_{action_id(d)}" in by_name]
+        inner["outputs"] = ordered + list(by_name.values())
+    dump["data"].setdefault("viewport", {"x": 0, "y": 0, "zoom": 1})
 
 
 def task_flow() -> dict[str, Any]:
@@ -204,10 +239,39 @@ def pipeline_flow(name: str = PIPELINE_FLOW) -> dict[str, Any]:
 
 
 def all_flows() -> dict[str, dict[str, Any]]:
-    return {
+    """Every platform flow, locked: the canvas opens read-only (unlock it in the flow's settings to change Run Settings).
+    Running from the Playground or the API is not affected by the lock."""
+    flows = {
         TASK_FLOW: task_flow(),
         STAGE_GATE_FLOW: gate_flow(STAGE_GATE_FLOW, STAGE_DECISIONS),
         BUDGET_GATE_FLOW: gate_flow(BUDGET_GATE_FLOW, BUDGET_DECISIONS),
         PIPELINE_FLOW: pipeline_flow(PIPELINE_FLOW),
         BUGFIX_FLOW: pipeline_flow(BUGFIX_FLOW),
     }
+    return {name: {**dump, "locked": True} for name, dump in flows.items()}
+
+
+# ---- flow files ----------------------------------------------------------------------------------
+# workflows/langflow/<flow name>.json, generated from the code above. LANGFLOW_LOAD_FLOWS_PATH points Langflow at this folder,
+# so it loads them when it starts; with LANGFLOW_LOAD_FLOWS_OVERWRITE_ON_NAME_MATCH=True a flow of the same name is replaced.
+
+FLOW_FILES = Path(__file__).resolve().parents[2] / "workflows" / "langflow"
+
+
+def flow_file_text(dump: dict[str, Any]) -> str:
+    return json.dumps(dump, indent=2, ensure_ascii=False) + "\n"
+
+
+def export_flows(folder: Path | None = None) -> dict[str, Path]:
+    """Write every platform flow to <folder>/<flow name>.json; a file whose content is already current is left alone."""
+    folder = folder or FLOW_FILES
+    folder.mkdir(parents=True, exist_ok=True)
+    written: dict[str, Path] = {}
+    for name, dump in all_flows().items():
+        path = folder / f"{name}.json"
+        text = flow_file_text(dump)
+        current = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        if current != json.loads(text):
+            path.write_bytes(text.encode("utf-8"))
+        written[name] = path
+    return written

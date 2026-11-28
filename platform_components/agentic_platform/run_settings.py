@@ -88,7 +88,8 @@ class AgenticRunSettingsComponent(Component):
                       info="Check only: report. Auto install: install what is missing (winget, PyPI, Docker images; secrets, "
                            "accounts and administrator steps stay manual). Manual steps: the PowerShell commands to run."),
         *_choice_inputs(),
-        MessageTextInput(name="runs_dir", display_name="Runs folder", value=DEFAULT_RUNS, advanced=True),
+        MessageTextInput(name="runs_dir", display_name="Runs folder", value="", advanced=True,
+                         info="Empty: the runs folder in the platform repository"),
     ]
     outputs = [Output(display_name="Run", name="run", method="start")]
 
