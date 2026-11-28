@@ -1,14 +1,15 @@
 # Implementation status
 
-Branch `feature/llm-gateway-foundation`. What runs today, how to run it, and what is still missing compared with the blueprint (`docs/blueprint-v2-approval-gates.md`).
+Branch `development`. What runs today, how to run it, and what is still missing compared with the blueprint (`docs/blueprint-v2-approval-gates.md`). For a step-by-step guide see the [user manual](user-manual.md).
 
 ## Built and tested
 
 | Phase | Stages | Agents | Gates | Doc |
 |---|---|---|---|---|
 | Foundation | LLM gateway (any vendor by config), scheduler (DAG, parallel, budgets, retries), run store, gate service, preflight, gates / orchestration / sub-agent config | — | E1 budget, E2 retries | `llm-gateway.md`, `orchestration-core.md`, `platform-services.md` |
-| Langflow | GUI pipeline flows `agentic-delivery-pipeline` and `agentic-bug-fix` (a node per stage/phase, Human Input per gate with Approve / Request Changes / Rerun / Restart / Stop / Reject; steps, progress, outputs, plan, lineage, tokens and cost in the Playground); Human Input gates via v2 workflows API; flows built in code | — | every G-* gate | `gui-pipeline.md`, `orchestration-core.md` |
-| Approval Inbox | local page on 127.0.0.1:7870 for every waiting gate (`--gates inbox`), with a side bar of runs: progress, tokens and cost per stage | — | all | `platform-services.md` |
+| Langflow | GUI pipeline flows `agentic-delivery-pipeline` and `agentic-bug-fix` (a node per stage/phase, Human Input per gate with Approve / Request Changes / Rerun / Restart / Stop / Reject; steps, progress, outputs, plan, lineage, tokens and cost in the Playground); Run Settings with the application type (its groups shown or hidden), business domain, compliance and stack choices, each with Auto and Other; Human Input gates via v2 workflows API; flows built in code | — | every G-* gate | `gui-pipeline.md`, `orchestration-core.md`, `user-manual.md` |
+| Prerequisites setup | Stage P before S1 (Langflow node and `python -m platform_core.prereqs`): check only, auto install (winget, PyPI tools, Docker images, folders; never keys, accounts or administrator steps) or manual PowerShell steps, per phase, from `config/prerequisites.yaml` | — | stops the run only when a design item is missing | `platform-services.md` |
+| Approval Inbox | local page on 127.0.0.1:7870 for every waiting gate (`--gates inbox`), with a side bar of runs: progress, tokens and cost per stage, and the Stack & skills editor (`/skills?run=`) for G-STACK | — | all | `platform-services.md` |
 | Memory | A15 Memory Keeper: `.agentic/memory/` committed after every phase; decisions, architecture, security, perf baseline, hot-fix back-merges | A15 | — | `platform-services.md` |
 | Design | S1 Intake, S2 URS, S3 Requirements, S3b Stack & skills (G-STACK: application type, domain, compliance and radio/checkbox stack choices with Auto and Other, SKILL.md edits per run or catalog), S4 Architecture (+ G-INT providers, W2 delta), S5 Plan (W2: affected components only) | A11, A13, A1, A2, A3, A18, A0 | G-INTAKE, G-URS, G-REQ, G-STACK, G-ARCH, G-PLAN | `stages/intake.md`, `stages/urs.md`, `stages/requirements.md` |
 | Build | S6 UX, S7 Backend, S7c Integration (payments), S8 Middleware, S9 UI, S10 Tests; task worktrees, skill sub-agents on their own branches, Integrator | A4, A5, A19, A6, A7, A9, A16 | G-UX, G-BE, G-INTB, G-MW, G-UI, G-TESTS, E5 | `stages/build.md`, `stages/integration.md` |
@@ -16,7 +17,7 @@ Branch `feature/llm-gateway-foundation`. What runs today, how to run it, and wha
 | Delivery | S11 Review (+ bandit, semgrep, gitleaks), S12 Test run, S13 Package (+ trivy fs), S14 Local run, S14a Security (+ trivy image, ZAP), S14b Performance (k6 + baseline), S14c Local acceptance, S15 PR (rebase and re-test) | A8, A9, A10, A17, A20, A21 | G-REVIEW, G-TESTRUN, G-PACKAGE, G-SECURITY, G-PERF, G-LOCAL, G-PR, E3, E4, E5 | `stages/delivery.md` |
 | Release | S16 Delivery decision (scope + local/cloud target, default local), S17 Infra (Terraform, local Docker, tflint, checkov), S18 CI/CD (GitHub Actions, actionlint, act dry run), S19 Apply + rollback | W5, W6 | G-DELIVERY, G-INFRA, G-CICD, G-APPLY, E6 | `stages/release.md` |
 
-304 tests (+1 live Langflow test, opt-in). Every check that decides pass/fail is code, not an LLM.
+320 tests (+1 live Langflow test, opt-in). Every check that decides pass/fail is code, not an LLM.
 
 ## Tools installed on this machine
 
@@ -71,6 +72,9 @@ Add `--push` to `deliver` / `release` only when you want branches pushed and PRs
 | Real `terraform init/plan/apply` from S17/S19 | the first `init` downloads the Docker provider; not done unattended | run the release phase once with Docker Desktop running |
 | OWASP ZAP, trivy image scan, k6 against a running app, act dry run | need Docker Desktop running and a built app | start Docker Desktop, pull ZAP (`-Only zap`), run the delivery phase |
 | checkov on the local profile | it parses the Terraform but has no Docker-provider rules (0 checks) | useful once a cloud profile exists |
+| Prerequisites auto install on a clean machine | tested with a fake command runner; not yet run for real on a machine with missing items | run `python -m platform_core.prereqs --mode auto` on a new machine |
+| Desktop, mobile and enterprise application types end to end | the choices, stack lines and skill notes are tested; no run has built such an app yet | a design-to-delivery run with that application type |
+| Run Settings show/hide on the canvas | checked through Langflow's refresh API and tests, not clicked through in the editor | change the application type in the Run Settings node and look at the fields |
 
 tflint and checkov were run for real through the platform on a sample Terraform file (both exit 0).
 
@@ -83,5 +87,4 @@ tflint and checkov were run for real through the platform on a sample Terraform 
 | `max_parallel_runs` / `max_parallel_llm_calls` | §4.2 | configured in `orchestration.yaml` but not enforced yet (one run per command; LLM calls limited by `max_parallel_tasks`) |
 | pip-audit, pip-licenses, authz test generation (A20), resource profiling (A21) | §9.1 | trivy covers dependency vulnerabilities; licences and generated authz tests are not built |
 | Agent and skill evals (`evals/`) | §19 | skills name their eval folder; no golden projects yet |
-
 | Experimental stack choices | `patterns/stack_options.yaml` | desktop and mobile applications (toolkits, packaging, no-server backend), non-Python backends, GraphQL / gRPC, SQL Server, MongoDB, Next.js, Cypress, Pact, Kubernetes, running without Docker, and most "Other (describe)" choices are offered with instructions, but the test run (S12) runs pytest, the local run uses Docker and some checks assume REST; each is marked experimental |
