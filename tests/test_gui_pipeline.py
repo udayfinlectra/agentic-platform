@@ -209,4 +209,81 @@ async def test_runs_overview_for_the_inbox_side_bar(tmp_path):
     assert ov["run_id"] == "run-side" and ov["done"] == 1 and ov["total"] == 9
     assert ov["stages"][0] == {"stage": "S1", "title": "Intake", "status": "done"} and ov["stages"][1]["status"] == "todo"
     assert ov["usage"][0]["stage"] == "S1" and ov["total_usage"]["input"] == 900 and ov["total_usage"]["cost"] == 0.02
+    assert ov["status"] == "in progress"  # not the run store's "created"
+    await N.run_stage("S2", run, caller)
+    [ov] = N.runs_overview(tmp_path / "runs")
+    assert ov["status"] == "waiting at G-URS" and ov["stages"][1]["status"] == "waiting"
     assert store.run_id == "run-side"
+
+
+def test_playground_reports_show_diagrams_as_lists_and_wide_tables_as_blocks():
+    from platform_core.chat_format import for_chat
+
+    doc = "\n".join([
+        "# Plan", "", "```mermaid", "flowchart LR", '    subgraph S7["S7 Backend · G-BE"]', '        be_1["be-1"]', "    end",
+        '    subgraph S8["S8 Middleware · G-MW"]', '        mw_2["mw-2"]', "    end", "    be_1 --> mw_2", "```", "",
+        "```mermaid", "erDiagram", "    users {", "        uuid id PK", "        string name", "    }",
+        '    users ||--o{ orders : "user_id"', "```", "",
+        "| Task | Stage | Agent | Skills | Scope | Budget | What |", "|---|---|---|---|---|---|---|",
+        "| be-1 | S7 | a05 | fastapi-backend | `backend/**` | $1.00 | " + "Implement the endpoints with validation " * 3 + "|",
+        "", "| NFR | Approach |", "|---|---|", "| NFR-1 | " + "short enough " * 10 + "|"])
+    out = for_chat(doc)
+    assert "```mermaid" not in out and "flowchart" not in out
+    assert "- **S7 Backend · G-BE**: be-1" in out and "- Arrows: be-1 → mw-2" in out
+    assert "- **users**: id (uuid, PK), name (string)" in out and "- users has many orders (user_id)" in out
+    assert "- **be-1** · Stage: S7 · Agent: a05" in out and "  - What: Implement the endpoints" in out
+    assert "| NFR | Approach |" in out  # a narrow table stays a table
+    assert for_chat("```mermaid\nsequenceDiagram\n  A->>B: hi\n```") == "```mermaid\nsequenceDiagram\n  A->>B: hi\n```"
+
+
+async def test_outputs_page_shows_every_output_of_a_run(tmp_path, monkeypatch):
+    import asyncio
+    import threading
+    import urllib.error
+    import urllib.request
+
+    from platform_core.inbox.server import serve
+
+    caller, run = llm(), run_settings(tmp_path, "run-out")
+    store = N.store_for(run)
+    store.update_state(run_settings={**run, "flow_id": ""})
+    s1 = await N.run_stage("S1", run, caller)
+    N.record_previous(s1, graph({"gate_s1:lf-1": {"action_id": "approve"}}), caller)
+    await N.run_stage("S2", run, caller)
+    (store.path / "docs").mkdir(exist_ok=True)
+    (store.path / "docs" / "prerequisites.md").write_text("# Prerequisites (check, phase: all)\n", encoding="utf-8")
+    (tmp_path / "runs" / N.FLOW_IDS_FILE).write_text(json.dumps({"agentic-delivery-pipeline": "flow-123"}), encoding="utf-8")
+    monkeypatch.setenv("LANGFLOW_URL", "http://127.0.0.1:7860")
+
+    out = N.run_outputs(tmp_path / "runs", "run-out")
+    ids = [s["id"] for s in out["sections"]]
+    assert ids[:4] == ["overview", "P", "S1", "S2"] and ids[-1] == "release"
+    by_id = {s["id"]: s for s in out["sections"]}
+    assert by_id["S1"]["status"] == "done" and by_id["S2"]["status"] == "waiting" and by_id["S3"]["markdown"] == "No output yet."
+    assert by_id["S2"]["markdown"].startswith("# ") and by_id["P"]["status"] == "done" and "Lineage" in by_id["overview"]["markdown"]
+    assert out["status"] == "waiting at G-URS" and out["langflow_url"] == "http://127.0.0.1:7860/flow/flow-123"
+    store.update_state(run_settings={**run, "flow_id": "flow-own"})  # the flow recorded by Run Settings wins
+    assert N.run_outputs(tmp_path / "runs", "run-out")["langflow_url"].endswith("/flow/flow-own")
+
+    server = serve(tmp_path / "runs", port=0)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def get(path):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as resp:
+                return resp.status, resp.read().decode()
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read().decode()
+
+    try:
+        status, page = await asyncio.to_thread(get, "/outputs?run=run-out")
+        assert status == 200 and "Split with Langflow" in page and "DOMPurify.sanitize(marked.parse(" in page
+        assert 'securityLevel: "strict"' in page  # agent text never runs as code
+        status, body = await asyncio.to_thread(get, "/api/outputs?run=run-out")
+        assert status == 200 and json.loads(body)["sections"][2]["id"] == "S1"
+        assert (await asyncio.to_thread(get, "/api/outputs?run=..%2Fx"))[0] == 404
+        status, page = await asyncio.to_thread(get, "/")
+        assert "Outputs →" in page
+    finally:
+        server.shutdown()

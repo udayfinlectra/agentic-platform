@@ -36,13 +36,18 @@ def run(cmd: list[str], timeout: int = 60) -> tuple[int, str]:
     exe = shutil.which(cmd[0]) or (cmd[0] if Path(cmd[0]).exists() else None)
     if exe is None:
         return 127, f"{cmd[0]} not found"
+    env = {**os.environ, "WSL_UTF8": "1"}  # wsl.exe writes UTF-16 unless asked for UTF-8
     try:
-        proc = subprocess.run([exe, *cmd[1:]], capture_output=True, text=True, timeout=timeout, check=False)
+        proc = subprocess.run([exe, *cmd[1:]], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=timeout, check=False, env=env)
     except subprocess.TimeoutExpired:
         return 124, "timed out"
     except OSError as exc:
         return 126, str(exc)
-    out = (proc.stdout or "").strip() or (proc.stderr or "").strip()
+    stdout = (proc.stdout or "").replace("\x00", "").strip()  # UTF-16 read as UTF-8 leaves a NUL after every letter
+    stderr = (proc.stderr or "").replace("\x00", "").strip()
+    # a failed command explains itself on stderr (docker image inspect prints "[]" on stdout and the reason on stderr)
+    out = (stderr or stdout) if proc.returncode != 0 else (stdout or stderr)
     return proc.returncode, out
 
 

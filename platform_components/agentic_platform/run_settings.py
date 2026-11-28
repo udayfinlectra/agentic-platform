@@ -13,6 +13,7 @@ from lfx.schema.message import Message
 
 from platform_core.gui_pipeline import (
     DEFAULT_RUNS,
+    inbox_url,
     lineage_table,
     overall_progress,
     pack_text,
@@ -158,6 +159,10 @@ class AgenticRunSettingsComponent(Component):
         run = {"run_id": run_id, "need": need, "work_type": self.work_type, "repo": str(self.repo or "").strip(),
                "build_budget": float(self.build_budget or 10.0), "runs_dir": str(self.runs_dir or DEFAULT_RUNS), "topic": topic,
                "prereq_mode": PREREQ_MODES.get(getattr(self, "prereq_mode", "Check only"), "check")}
+        try:
+            run["flow_id"] = str(self.flow_id or "")  # the outputs page opens this flow beside the outputs
+        except AttributeError:  # not running inside a Langflow graph (tests)
+            run["flow_id"] = ""
         store = store_for(run)
         continuing = bool(store.load_state().get("run_settings"))
         store.update_state(run_settings=run)  # later nodes read the settings from here
@@ -172,6 +177,8 @@ class AgenticRunSettingsComponent(Component):
                                + ". The agents are instructed for them, but some automated checks or the test run may not cover them yet.")
         text = (f"{'Continuing' if continuing else 'Starting'} run **{run_id}** ({self.work_type}). Run folder: {store.path}"
                 + (f" · repository {run['repo']}" if run["repo"] else "")
+                + f"\n\n**All outputs side by side** (diagrams drawn, split with Langflow): "
+                  f"{inbox_url()}/outputs?run={run_id}"
                 + f"\n\n{stack_note}\n\n{overall_progress(store, kind)}\n\n{run_plan_table(store, kind)}")
         if continuing:
             text += f"\n\n{lineage_table(store)}\n\n{usage_table(store, kind)}"

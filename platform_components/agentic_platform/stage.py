@@ -12,6 +12,7 @@ from platform_core.gui_pipeline import (
     auto_approve,
     bar,
     has,
+    inbox_url,
     lineage_table,
     overall_progress,
     pack_text,
@@ -65,7 +66,8 @@ class AgenticStageComponent(Component):
             await post(self, f"{title} progress", line)
 
         out = await run_stage(self.stage, run, on_progress=progress)
-        await post(self, f"{title} result", f"{title} {bar(1, 1)} · done, waiting at {gate}\n\n" + out.pop("report", out["summary"]),
+        link = f"\n\n[Full output with diagrams]({inbox_url()}/outputs?run={run['run_id']}#{self.stage})"
+        await post(self, f"{title} result", f"{title} {bar(1, 1)} · done, waiting at {gate}\n\n" + out.pop("report", out["summary"]) + link,
                    usage=out.get("usage"))
         self.status = out["summary"][:300]
         return Message(text=pack_text(out))

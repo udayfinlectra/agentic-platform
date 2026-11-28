@@ -82,6 +82,11 @@ Every node posts to the run's Playground session (the session is named after the
   tag line the next node reads.
 - **Run Summary**: progress, run plan, lineage, tokens and cost per stage with the total, documents.
 
+The Playground column is narrow and does not draw diagrams, so there each diagram is shown as a short list (groups, boxes,
+arrows; tables and fields) and a wide table as one block per row. The full documents, with the diagrams drawn, are on the Approval
+Inbox outputs page (`http://127.0.0.1:7870/outputs?run=<run-id>`, linked from Run Settings and every stage result), which can also
+show Langflow and the outputs side by side (**Split with Langflow**).
+
 Developers see this in the editor's Playground; people without editor access can use Langflow's **Share → Shareable Playground**.
 Tokens, cost and progress for every run are also in the right-hand side bar of the Approval Inbox (http://127.0.0.1:7870).
 

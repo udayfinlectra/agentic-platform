@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass
+from pathlib import Path
 
 from .client import LangflowClient
 from .executor import LangflowExecutor
@@ -39,9 +41,15 @@ async def _main() -> None:
     client = LangflowClient()
     if not await client.health():
         raise SystemExit(f"Langflow is not reachable at {client.base_url}")
-    for name, flow_id in (await install_flows(client)).items():
+    ids = await install_flows(client)
+    for name, flow_id in ids.items():
         print(f"{name}: {flow_id}")
     await client.aclose()
+    from ..gui_pipeline import DEFAULT_RUNS, FLOW_IDS_FILE
+
+    runs = Path(DEFAULT_RUNS)
+    runs.mkdir(parents=True, exist_ok=True)
+    (runs / FLOW_IDS_FILE).write_text(json.dumps(ids, indent=2), encoding="utf-8")  # read by the Inbox outputs page
 
 
 if __name__ == "__main__":

@@ -118,3 +118,15 @@ def test_flows_run_prerequisites_before_s1(name):
     assert ("settings", "prereqs") in edges and ("prereqs", "s1") in edges and ("settings", "s1") not in edges
     settings = next(n for n in flow["data"]["nodes"] if n["id"] == "settings")["data"]["node"]["template"]
     assert settings["prereq_mode"]["options"] == ["Check only", "Auto install", "Manual steps"]
+
+
+def test_command_output_is_readable(tmp_path):
+    """wsl.exe writes UTF-16 (a NUL after every letter when read as UTF-8); a failed command's reason is on stderr."""
+    import sys
+
+    code, out = P.run([sys.executable, "-c", "import sys; sys.stdout.write(''.join(c + chr(0) for c in 'Default'))"])
+    assert code == 0 and out == "Default"
+    code, out = P.run([sys.executable, "-c", "import sys; print('[]'); sys.stderr.write('Error: No such image: zap'); sys.exit(1)"])
+    assert code == 1 and out == "Error: No such image: zap"
+    code, out = P.run([sys.executable, "-c", "import os; print(os.environ.get('WSL_UTF8'))"])
+    assert out == "1"

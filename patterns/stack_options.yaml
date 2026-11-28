@@ -6,6 +6,8 @@
 #          experimental  the agents get the right instructions and the design is made for it, but some automated checks or
 #                        the test run (S12 runs pytest) may not cover it yet; G-STACK warns about it
 # when: {app_type: [...]} shows a group or an option only for those application types.
+# sql_layer (backend) is the phrase naming its ORM and migrations; it is dropped from the stack when the database option says
+# no_sql (files, document store), so the stack never asks for SQLAlchemy next to JSON files.
 # Every group also offers "Auto: let the agents decide" and "Other (describe)" (a text box); their notes go to the group's
 # other_skills, and other_support says whether a free-text choice is checked by the platform (full) or experimental.
 # Adding or changing an option is a reviewed change to this file.
@@ -543,11 +545,12 @@ groups:
           fastapi-backend: "Desktop (no server): write the application logic as plain modules called by the UI, not HTTP endpoints; keep the same use cases the API would have had."
           api-design: "Desktop (no server): describe the use cases as internal service functions instead of HTTP endpoints."
       - {key: fastapi, label: "FastAPI (Python 3.13) + SQLAlchemy 2", support: full,
-         stack: "FastAPI 0.1xx on Python 3.13, SQLAlchemy 2, Alembic migrations, pytest"}
+         stack: "FastAPI 0.1xx on Python 3.13, SQLAlchemy 2, Alembic migrations, pytest", sql_layer: ", SQLAlchemy 2, Alembic migrations"}
       - key: django
         label: Django 5 + Django REST Framework (Python)
         support: experimental
         stack: Django 5 with Django REST Framework on Python 3.13, Django ORM and migrations, pytest-django
+        sql_layer: ", Django ORM and migrations"
         skill_notes:
           fastapi-backend: Use Django REST Framework instead of FastAPI (viewsets, serializers, routers) with the same endpoint paths and methods.
           sqlalchemy-models: Use Django ORM models instead of SQLAlchemy.
@@ -556,12 +559,14 @@ groups:
         label: Flask 3 (Python)
         support: experimental
         stack: Flask 3 on Python 3.13 with SQLAlchemy 2 and Alembic, pytest
+        sql_layer: " with SQLAlchemy 2 and Alembic"
         skill_notes:
           fastapi-backend: Use Flask 3 blueprints instead of FastAPI with the same endpoint paths and methods; validate input with pydantic.
       - key: express
         label: Node.js 20 + Express (TypeScript)
         support: experimental
         stack: Node.js 20 with Express and TypeScript, Prisma ORM, Jest tests
+        sql_layer: ", Prisma ORM"
         skill_notes:
           fastapi-backend: Use Express with TypeScript instead of FastAPI (one router per component) with the same endpoint paths and methods.
           sqlalchemy-models: Use Prisma schema models instead of SQLAlchemy.
@@ -571,6 +576,7 @@ groups:
         label: NestJS 10 (TypeScript)
         support: experimental
         stack: NestJS 10 (TypeScript) with TypeORM, Jest tests
+        sql_layer: " with TypeORM"
         skill_notes:
           fastapi-backend: Use NestJS controllers and services instead of FastAPI with the same endpoint paths and methods.
           sqlalchemy-models: Use TypeORM entities instead of SQLAlchemy.
@@ -579,6 +585,7 @@ groups:
         label: Java 21 + Spring Boot 3
         support: experimental
         stack: Java 21 with Spring Boot 3, Spring Data JPA, Flyway migrations, JUnit 5
+        sql_layer: ", Spring Data JPA, Flyway migrations"
         skill_notes:
           fastapi-backend: Use Spring Boot REST controllers instead of FastAPI with the same endpoint paths and methods.
           sqlalchemy-models: Use JPA entities instead of SQLAlchemy.
@@ -588,6 +595,7 @@ groups:
         label: .NET 8 ASP.NET Core
         support: experimental
         stack: .NET 8 ASP.NET Core minimal APIs with Entity Framework Core, xUnit tests
+        sql_layer: " with Entity Framework Core"
         skill_notes:
           fastapi-backend: Use ASP.NET Core minimal APIs instead of FastAPI with the same endpoint paths and methods.
           sqlalchemy-models: Use Entity Framework Core entities instead of SQLAlchemy.
@@ -597,6 +605,7 @@ groups:
         label: Go 1.22 + Gin
         support: experimental
         stack: Go 1.22 with Gin, GORM and go test
+        sql_layer: ", GORM"
         skill_notes:
           fastapi-backend: Use Gin handlers instead of FastAPI with the same endpoint paths and methods.
           sqlalchemy-models: Use GORM models instead of SQLAlchemy.
@@ -666,6 +675,7 @@ groups:
         label: "Local storage: CSV files"
         support: full
         stack: local CSV files, one per entity, in a mounted data folder (no database server)
+        no_sql: true
         skill_notes:
           data-modeling: Each entity is one CSV file with a header row; ids are strings or integers kept unique by the repository; dates in ISO 8601; no nested fields (store references by id).
           sqlalchemy-models: Instead of SQLAlchemy models, write a repository module per entity that reads and writes its CSV file with Python's csv module (DictReader / DictWriter); write to a temporary file and rename it so a crash never leaves a half-written file; guard writes with a file lock.
@@ -677,6 +687,7 @@ groups:
         label: "Local storage: JSON files"
         support: full
         stack: local JSON files, one document file per entity collection, in a mounted data folder (no database server)
+        no_sql: true
         skill_notes:
           data-modeling: Each entity collection is one JSON file holding a list of objects (or one file per record for large collections); nested objects are allowed where they belong to the parent.
           sqlalchemy-models: Instead of SQLAlchemy models, write pydantic models and a repository module per collection that loads and saves its JSON file (json module, UTF-8, indent 2); write to a temporary file and rename it; guard writes with a file lock.
@@ -688,6 +699,7 @@ groups:
         label: "Local storage: binary files (MessagePack)"
         support: full
         stack: local binary files in MessagePack format, one per entity collection, in a mounted data folder (no database server)
+        no_sql: true
         skill_notes:
           data-modeling: Each entity collection is one MessagePack file; keep a schema version in a small header record.
           sqlalchemy-models: Instead of SQLAlchemy models, write a repository module per collection that encodes and decodes its file with the msgpack package (never pickle, which can run code when loading); write to a temporary file and rename it; guard writes with a file lock.
@@ -699,6 +711,7 @@ groups:
         label: MongoDB 7
         support: experimental
         stack: MongoDB 7 in Docker (document store)
+        no_sql: true
         skill_notes:
           data-modeling: Model collections and documents instead of tables; still list each collection as an entity with its fields.
           sqlalchemy-models: Use Beanie (async ODM for MongoDB) document models instead of SQLAlchemy.

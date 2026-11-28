@@ -60,6 +60,7 @@ def test_every_option_is_complete_and_names_real_skills():
             assert o["label"] and o["stack"] and o.get("support") in ("full", "experimental"), (g["key"], o["key"])
             assert set(o.get("skill_notes") or {}) <= skills, (g["key"], o["key"])
             assert set((o.get("when") or {}).get("app_type") or []) <= apps, (g["key"], o["key"])
+            assert not o.get("sql_layer") or o["sql_layer"] in o["stack"], (g["key"], o["key"])  # the phrase dropped for non-SQL storage
     labels = {o["key"] for g in groups if g["key"] == "frontend" for o in g["options"]}
     assert {"vanilla", "react", "angular", "vue", "svelte", "nextjs", "htmx"} <= labels
 
@@ -319,3 +320,21 @@ def test_langflow_run_settings_follow_the_application_type():
     web = next(o for o in cfg["stack_app_type"]["options"] if o.startswith("Web"))
     out = comp.update_build_config(out, web, "stack_app_type")  # back to web: the desktop-only backend goes back to the default
     assert out["stack_backend"]["value"].startswith("FastAPI") and out["stack_frontend"]["show"] and not out["stack_desktop_ui"]["show"]
+
+
+def test_non_sql_storage_drops_the_orm_from_the_backend_line(tmp_path, catalog):
+    store = store_at(tmp_path)
+    O.apply_choices(store, {"database": "files_json"}, "lead")
+    backend = O.current_stack(store)["backend"]
+    assert "SQLAlchemy" not in backend and "Alembic" not in backend and backend.startswith("FastAPI 0.1xx on Python 3.13, pytest")
+    assert "no SQL ORM or migrations" in backend
+    O.apply_choices(store, {"database": "postgresql"}, "lead")
+    assert "SQLAlchemy 2, Alembic migrations" in O.current_stack(store)["backend"]  # SQL storage keeps it
+    O.apply_choices(store, {"backend": "spring", "database": "mongodb"}, "lead")
+    assert O.current_stack(store)["backend"].startswith("Java 21 with Spring Boot 3, JUnit 5; no SQL ORM")
+    O.apply_choices(store, {"backend": "auto", "database": "files_csv"}, "lead")  # Auto = FastAPI, the same rule
+    assert "SQLAlchemy" not in O.current_stack(store)["backend"]
+    groups = {g["key"]: g for g in O.options()["groups"]}
+    no_sql = {o["key"] for o in groups["database"]["options"] if o.get("no_sql")}
+    assert no_sql == {"files_csv", "files_json", "files_binary", "mongodb"}
+    assert all(o.get("sql_layer") for o in groups["backend"]["options"] if not o.get("synthetic") and o["key"] != "embedded")

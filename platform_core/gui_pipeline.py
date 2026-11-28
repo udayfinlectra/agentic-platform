@@ -18,6 +18,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from platform_core.chat_format import for_chat
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RUNS = str(ROOT / "runs")
 
@@ -353,7 +355,7 @@ async def _run_stage(stage: str, run: dict[str, Any], llm=None, on_progress=None
                        spent_usd=round(float(state.get("spent_usd", 0)) + outcome.cost_usd, 6))
     return {"run": {**run, "topic": store.load_state().get("topic_branch", run.get("topic", ""))}, "stage": stage, "gate": gate,
             "round": round_, "summary": summary, "artifacts": hashes, "artifact_dir": str(store.path / "artifacts"),
-            "cost_usd": outcome.cost_usd, "usage": usage, "report": stage_report(stage, outcome.artifacts, store)}
+            "cost_usd": outcome.cost_usd, "usage": usage, "report": for_chat(stage_report(stage, outcome.artifacts, store))}
 
 
 TITLES = {"S1": "Intake", "S2": "URS", "S3": "Requirements", "S3b": "Stack & skills", "S4": "Architecture", "S5": "Plan", "S2b": "Bug investigation",
@@ -615,31 +617,92 @@ def resume_paused(store, stage: str) -> dict[str, Any] | None:
 
 def runs_overview(runs_root: str | Path, limit: int = 20) -> list[dict[str, Any]]:
     """Progress, stage status and tokens / cost per stage for the most recent runs (the Approval Inbox side bar)."""
-    from platform_core.runstore import RunStore
-
     root = Path(runs_root)
     dirs = sorted((d for d in root.iterdir() if (d / "state.json").exists()), key=lambda d: (d / "state.json").stat().st_mtime,
                   reverse=True)[:limit] if root.exists() else []
-    out = []
-    for d in dirs:
-        store = RunStore(root, d.name)
-        state = store.load_state()
-        kind = "bugfix" if state.get("work_type") in ("bug_fix", "hot_fix") else "delivery"
-        stages = []
-        for stage in PLAN_STAGES[kind]:
-            done = has(store, STAGES[stage][2]) if stage in STAGES else bool(state.get(PHASES[stage][2]))
-            waiting = stage in STAGES and not done and store.gate_rounds(STAGES[stage][0]) > 0
-            stages.append({"stage": stage, "title": TITLES.get(stage, stage), "status": "done" if done else "waiting" if waiting else "todo"})
-        records = read_ledger(root, d.name)
-        stage_of = dict(AGENT_STAGE)
-        if kind == "bugfix":
-            stage_of.update({"a05-backend": "S7b", "a07-ui": "S7b"})
-        per_stage = []
-        for stage in [*PLAN_STAGES[kind], "other"]:
-            mine = [r for r in records if stage_of.get(r.get("agent_id"), "other") == stage]
-            if mine:
-                per_stage.append({"stage": stage, "title": TITLES.get(stage, stage), **usage_of(mine)})
-        out.append({"run_id": d.name, "work_type": state.get("work_type"), "status": state.get("status"), "need": state.get("need", "")[:160],
-                    "done": sum(1 for s in stages if s["status"] == "done"), "total": len(stages), "stages": stages,
-                    "usage": per_stage, "total_usage": usage_of(records)})
-    return out
+    return [run_card(root, d.name) for d in dirs]
+
+
+def run_card(runs_root: str | Path, run_id: str) -> dict[str, Any]:
+    """One run: status, progress, each stage's status, and tokens / cost per stage."""
+    from platform_core.runstore import RunStore
+
+    root = Path(runs_root)
+    store = RunStore(root, run_id)
+    state = store.load_state()
+    kind = "bugfix" if state.get("work_type") in ("bug_fix", "hot_fix") else "delivery"
+    stages = []
+    for stage in PLAN_STAGES[kind]:
+        done = has(store, STAGES[stage][2]) if stage in STAGES else bool(state.get(PHASES[stage][2]))
+        waiting = stage in STAGES and not done and store.gate_rounds(STAGES[stage][0]) > 0
+        stages.append({"stage": stage, "title": TITLES.get(stage, stage), "status": "done" if done else "waiting" if waiting else "todo"})
+    records = read_ledger(root, run_id)
+    stage_of = dict(AGENT_STAGE)
+    if kind == "bugfix":
+        stage_of.update({"a05-backend": "S7b", "a07-ui": "S7b"})
+    per_stage = []
+    for stage in [*PLAN_STAGES[kind], "other"]:
+        mine = [r for r in records if stage_of.get(r.get("agent_id"), "other") == stage]
+        if mine:
+            per_stage.append({"stage": stage, "title": TITLES.get(stage, stage), **usage_of(mine)})
+    status = state.get("status")
+    if status in (None, "created", "running"):  # the run store's own status is not updated while the GUI pipeline runs
+        gate = next((STAGES[s["stage"]][0] for s in stages if s["status"] == "waiting"), None)
+        status = (f"waiting at {gate}" if gate else "done" if all(s["status"] == "done" for s in stages)
+                  else "in progress" if any(s["status"] == "done" for s in stages) else status)
+    return {"run_id": run_id, "work_type": state.get("work_type"), "kind": kind, "status": status, "need": state.get("need", "")[:160],
+            "done": sum(1 for s in stages if s["status"] == "done"), "total": len(stages), "stages": stages,
+            "usage": per_stage, "total_usage": usage_of(records)}
+
+
+STAGE_ARTIFACTS = {"S1": ("intake",), "S2": ("urs", "urs_validation"), "S3": ("requirements",), "S3b": ("stack_and_skills",),
+                   "S4": ("architecture",), "S5": ("run_plan", "plan_meta"), "S2b": ("bug_investigation",), "S7b": ("fix",)}
+FLOW_FOR_KIND = {"delivery": "agentic-delivery-pipeline", "bugfix": "agentic-bug-fix"}
+FLOW_IDS_FILE = "langflow-flows.json"  # in the runs folder; written by platform_core.langflow.setup
+
+
+def langflow_url(runs_root: str | Path, run_settings: dict[str, Any], kind: str) -> str:
+    """The Langflow editor of the flow that runs this run (the Langflow home page when the flow id is not known)."""
+    import os
+
+    base = os.environ.get("LANGFLOW_URL", "http://127.0.0.1:7860").rstrip("/")
+    flow_id = run_settings.get("flow_id")
+    if not flow_id:
+        ids_file = Path(runs_root) / FLOW_IDS_FILE
+        if ids_file.exists():
+            flow_id = json.loads(ids_file.read_text(encoding="utf-8")).get(FLOW_FOR_KIND[kind])
+    return f"{base}/flow/{flow_id}" if flow_id else base
+
+
+def run_outputs(runs_root: str | Path, run_id: str) -> dict[str, Any]:
+    """Every output of a run, as full Markdown (diagrams kept): the overview, the prerequisites report and each stage's document
+    (the Approval Inbox outputs page)."""
+    from platform_core.runstore import RunStore
+
+    root = Path(runs_root)
+    store = RunStore(root, run_id)
+    card = run_card(root, run_id)
+    kind = card["kind"]
+    usage = {u["stage"]: u for u in card["usage"]}
+    overview = "\n\n".join([f"# Run {run_id}", card["need"], overall_progress(store, kind), run_plan_table(store, kind),
+                             lineage_table(store), usage_table(store, kind)])
+    prereq = store.path / "docs" / "prerequisites.md"
+    sections = [{"id": "overview", "title": "Overview", "status": card["status"], "markdown": overview},
+                {"id": "P", "title": "P Prerequisites", "status": "done" if prereq.exists() else "todo",
+                 "markdown": prereq.read_text(encoding="utf-8") if prereq.exists() else "Not run yet."}]
+    for st in card["stages"]:
+        stage = st["stage"]
+        names = STAGE_ARTIFACTS.get(stage, ())
+        if names and has(store, names[0]):
+            text = stage_report(stage, {n: store.read_artifact(n) for n in names if has(store, n)}, store, limit=500_000)
+        elif stage in PHASES:
+            text = (f"# {TITLES[stage]}\n\nRuns as one node on the canvas; its own stage gates wait in the Approval Inbox, and its "
+                    "documents go to the target repository.")
+        else:
+            text = "No output yet."
+        gate = STAGES[stage][0] if stage in STAGES else PHASES[stage][0] if stage in PHASES else ""
+        sections.append({"id": stage, "title": f"{stage} {st['title']}" if stage in STAGES else st["title"], "gate": gate,
+                         "status": st["status"], "markdown": text, "usage": usage.get(stage)})
+    state = store.load_state()
+    return {**{k: card[k] for k in ("run_id", "work_type", "status", "need", "done", "total", "total_usage")},
+            "langflow_url": langflow_url(root, state.get("run_settings") or {}, kind), "sections": sections}
