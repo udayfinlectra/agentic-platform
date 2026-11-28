@@ -428,34 +428,6 @@
                   "Message"
                 ],
                 "selected": "Message",
-                "name": "branch_raise_budget",
-                "display_name": "Raise Budget",
-                "method": "route_branch",
-                "value": "__UNDEFINED__",
-                "cache": true,
-                "allows_loop": false,
-                "group_outputs": true,
-                "tool_mode": true
-              },
-              {
-                "types": [
-                  "Message"
-                ],
-                "selected": "Message",
-                "name": "branch_stop",
-                "display_name": "Stop",
-                "method": "route_branch",
-                "value": "__UNDEFINED__",
-                "cache": true,
-                "allows_loop": false,
-                "group_outputs": true,
-                "tool_mode": true
-              },
-              {
-                "types": [
-                  "Message"
-                ],
-                "selected": "Message",
                 "name": "branch_approve",
                 "display_name": "Approve",
                 "method": "route_branch",
@@ -472,6 +444,34 @@
                 "selected": "Message",
                 "name": "branch_reject",
                 "display_name": "Reject",
+                "method": "route_branch",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": true,
+                "tool_mode": true
+              },
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "branch_raise_budget",
+                "display_name": "Raise Budget",
+                "method": "route_branch",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": true,
+                "tool_mode": true
+              },
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "branch_stop",
+                "display_name": "Stop",
                 "method": "route_branch",
                 "value": "__UNDEFINED__",
                 "cache": true,

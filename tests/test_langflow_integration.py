@@ -41,7 +41,7 @@ async def test_flows_are_installed_once_and_updated_after():
     first = (await wire(client)).flow_ids
     second = (await wire(client)).flow_ids
     assert set(first) == {TASK_FLOW, STAGE_GATE_FLOW, BUDGET_GATE_FLOW, PIPELINE_FLOW, BUGFIX_FLOW} and first == second
-    assert len(fake.flows) == 5
+    assert len(fake.flows) == 5 and all(f["locked"] for f in fake.flows.values())  # updated although locked, and locked again
 
 
 async def test_executor_sends_agent_id_in_tweaks_and_parses_output():

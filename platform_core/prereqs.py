@@ -302,6 +302,8 @@ def markdown(results: list[Result], mode: str, phase: str = "all") -> str:
 def main(argv: list[str] | None = None) -> int:
     from .envfile import load_env
 
+    if hasattr(sys.stdout, "reconfigure"):  # ✓ / ✗ sent to a pipe or file in a non-UTF-8 code page: replace, never crash
+        sys.stdout.reconfigure(errors="replace")
     load_env()
     parser = argparse.ArgumentParser(description="Check the prerequisites; install them (auto) or print the PowerShell steps (manual)")
     parser.add_argument("--mode", choices=["check", "manual", "auto"], default="check")
