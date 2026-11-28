@@ -270,15 +270,16 @@ button{border:1px solid var(--line);background:var(--card);color:var(--ink);padd
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
 details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;font-weight:600}.msg{font-size:13px;margin-left:8px}.err{color:var(--bad)}.ok{color:var(--ok)}
 .warn{border:1px solid var(--warn);color:var(--warn);border-radius:8px;padding:8px 12px;margin:10px 0;font-size:14px}
+[hidden]{display:none!important}.othertext{width:100%;max-width:640px;margin-top:8px}label.opt.auto span{font-style:italic}
 </style></head><body><div class="wrap">
 <p class="mute"><a href="/">← Approval Inbox</a></p>
 <h1>Stack and skills <span id="run" class="mute"></span></h1>
 <p class="mute">Pick the stack with the radio buttons and checkboxes, and edit any skill. Changes apply to this run only unless you save a skill
 to the catalog. Approve G-STACK (Langflow Playground or the Inbox) when it is right; the architect and every later agent then use it.</p>
 <div class="row"><label class="mute" for="who">Reviewer</label><input id="who" type="text" autocomplete="name"></div>
-<h2>Stack</h2><div id="warn"></div><form id="stack"></form>
-<div class="row"><button class="primary" id="savestack" type="button">Apply stack choices</button><span id="stackmsg" class="msg"></span></div>
-<h2>Skills used after G-STACK</h2><div id="skills"></div>
+<h2>Application type, domain and stack</h2><div id="warn"></div><form id="stack"></form>
+<div class="row"><button class="primary" id="savestack" type="button">Apply domain and stack choices</button><span id="stackmsg" class="msg"></span></div>
+<h2>Skills by stage</h2><div id="skills"></div>
 <h2>Recent changes</h2><div id="edits" class="card mute">-</div>
 </div>
 <script>
@@ -297,23 +298,60 @@ function renderStack(d) {
   const warn = document.getElementById("warn"); warn.innerHTML = "";
   if ((d.experimental || []).length) warn.append($("div", {class: "warn", text: "Experimental choices: " + d.experimental.join("; ") + ". The agents are instructed for them, but some automated checks or the test run may not cover them yet."}));
   for (const g of d.options) {
-    const fs = $("fieldset"); fs.append($("legend", {text: g.label + (g.type === "checkbox" ? " (pick any)" : "")}));
+    const fs = $("fieldset", {"data-group": g.key}); fs.append($("legend", {text: g.label + (g.type === "checkbox" ? " (pick any)" : "")}));
+    if (g.when && g.when.app_type) fs.dataset.apps = g.when.app_type.join(" ");
+    if (g.note) fs.append($("p", {class: "mute", text: g.note}));
     const box = $("div", {class: "opts"});
     const current = d.choices[g.key];
+    const otherText = $("input", {type: "text", class: "othertext", "data-other": g.key, maxlength: "300",
+                                  placeholder: `Describe your ${g.label.toLowerCase()} choice`, "aria-label": `${g.label}: other, describe`});
+    otherText.value = ((d.choices.other || {})[g.key]) || "";
+    const syncOther = () => {
+      const on = !!form.querySelector(`input[name="${g.key}"][value="other"]:checked`);
+      otherText.hidden = !on; if (on) otherText.focus();
+    };
     for (const o of g.options) {
       const id = `${g.key}-${o.key}`;
       const input = $("input", {type: g.type === "radio" ? "radio" : "checkbox", name: g.key, value: o.key, id});
       if (g.type === "radio" ? current === o.key : (current || []).includes(o.key)) input.checked = true;
+      input.addEventListener("change", syncOther);
+      if (g.key === "app_type") input.addEventListener("change", applyAppType);
       const lab = $("label", {class: "opt", for: id}, input, $("span", {text: o.label}));
+      if (o.when && o.when.app_type) lab.dataset.apps = o.when.app_type.join(" ");
+      if (o.key === "auto") lab.classList.add("auto");
       if (o.support === "experimental") lab.querySelector("span").append($("span", {class: "tag", text: "experimental"}));
       box.append(lab);
     }
-    fs.append(box); form.append(fs);
+    fs.append(box, otherText); form.append(fs);
+    otherText.hidden = !(g.type === "radio" ? current === "other" : (current || []).includes("other"));
+  }
+  applyAppType();
+}
+// Groups and options carry data-apps (the application types they are for); the others are hidden and not sent.
+function appType() {
+  const v = (document.querySelector('input[name="app_type"]:checked') || {}).value || "web";
+  return v === "other" ? "web" : v;
+}
+const fits = (el, app) => !el.dataset.apps || el.dataset.apps.split(" ").includes(app);
+function applyAppType() {
+  const app = appType();
+  for (const fs of document.querySelectorAll("#stack fieldset")) {
+    fs.hidden = !fits(fs, app);
+    const g = window.__data.options.find(x => x.key === fs.dataset.group);
+    for (const lab of fs.querySelectorAll("label.opt")) {
+      lab.hidden = !fits(lab, app);
+      const input = lab.querySelector("input");
+      if (lab.hidden && input.checked) {  // a choice that does not exist for this application type falls back to the default
+        input.checked = false;
+        const fallback = g && g.type === "radio" && fs.querySelector(`input[value="${g.default}"]`);
+        if (fallback) fallback.checked = true;
+      }
+    }
   }
 }
 function renderSkills(d) {
   const root = document.getElementById("skills"); root.innerHTML = "";
-  const stages = ["S4 Architecture", "S5 Plan", "Build", "Delivery", "Release"];
+  const stages = ["S2 URS", "S3 Requirements", "S4 Architecture", "S5 Plan", "Build", "Delivery", "Release"];
   for (const st of stages) {
     const list = d.skills.filter(s => s.stages.includes(st)); if (!list.length) continue;
     const card = $("div", {class: "card"}); card.append($("strong", {text: st}));
@@ -344,12 +382,14 @@ async function act(fn, msg, okText) {
   try { await fn(); msg.className = "msg ok"; msg.textContent = okText; await load(); } catch (e) { msg.className = "msg err"; msg.textContent = e.message; }
 }
 document.getElementById("savestack").onclick = () => {
-  const d = window.__data; const choices = {};
+  const d = window.__data; const choices = {other: {}};
   for (const g of d.options) {
-    const picked = [...document.querySelectorAll(`input[name="${g.key}"]:checked`)].map(i => i.value);
+    if (document.querySelector(`fieldset[data-group="${g.key}"]`).hidden) continue;  // not for this application type
+    const picked = [...document.querySelectorAll(`input[name="${g.key}"]:checked`)].filter(i => !i.closest("label").hidden).map(i => i.value);
     choices[g.key] = g.type === "radio" ? picked[0] : picked;
+    if (picked.includes("other")) choices.other[g.key] = document.querySelector(`input[data-other="${g.key}"]`).value.trim();
   }
-  act(() => post("/api/skills/choices", {choices}), document.getElementById("stackmsg"), "Stack applied for this run");
+  act(() => post("/api/skills/choices", {choices}), document.getElementById("stackmsg"), "Domain and stack applied for this run");
 };
 async function load() {
   const res = await fetch(`/api/skills?run=${encodeURIComponent(run)}`); const d = await res.json();

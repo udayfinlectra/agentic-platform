@@ -1,16 +1,456 @@
-# Stack choices: shown as dropdowns / multi-selects on the Langflow Run Settings node and as radio buttons / checkboxes at
+# Domain and stack choices: shown as dropdowns / multi-selects on the Langflow Run Settings node and as radio buttons / checkboxes at
 # G-STACK (Approval Inbox -> Stack & skills). type radio = pick one, checkbox = pick any.
 # Each option sets a line of the run's stack (what A18 designs within) and adds notes to the skills it affects (that run only).
 #
 # support: full          generated, checked and tested by the platform today
 #          experimental  the agents get the right instructions and the design is made for it, but some automated checks or
 #                        the test run (S12 runs pytest) may not cover it yet; G-STACK warns about it
+# when: {app_type: [...]} shows a group or an option only for those application types.
+# Every group also offers "Auto: let the agents decide" and "Other (describe)" (a text box); their notes go to the group's
+# other_skills, and other_support says whether a free-text choice is checked by the platform (full) or experimental.
 # Adding or changing an option is a reviewed change to this file.
 
 groups:
+  - key: app_type
+    label: Application type
+    type: radio
+    no_auto: true
+    other_skills: [solution-architecture, deployment-architecture]
+    other_support: experimental
+    default: web
+    note: Decides which of the options below are shown.
+    options:
+      - {key: web, label: Web application, support: full, stack: "web application used in a browser"}
+      - key: enterprise
+        label: Enterprise application
+        support: full
+        stack: "enterprise web application (many teams and roles, integration with company systems, high availability)"
+        skill_notes:
+          solution-architecture: "Enterprise: clear module boundaries per business capability, role-based access everywhere, audit of every change, and integration points to company systems."
+          nfr-elicitation: "Enterprise: availability target, audit trail, single sign-on, data retention, backup and restore, observability."
+      - key: desktop
+        label: Desktop application (Windows / macOS / Linux)
+        support: experimental
+        stack: "desktop application installed on the user's computer"
+        skill_notes:
+          solution-architecture: "Desktop: the UI and the application logic run on the user's computer; any server is optional and only for sync or shared data; work offline by default."
+          deployment-architecture: "Desktop: describe how the app is packaged, installed and updated instead of containers; a server, if any, is a separate small service."
+          test-authoring: "Desktop: test the application logic without the UI; keep UI tests few."
+      - key: mobile
+        label: Mobile app (Android / iOS)
+        support: experimental
+        stack: "mobile app for Android and iOS with a backend API"
+        skill_notes:
+          solution-architecture: "Mobile: a mobile client plus a backend API; plan for poor connectivity (offline cache, retries) and app-store releases."
+          nfr-elicitation: "Mobile: startup time, offline behaviour, battery and data use, push notifications, app-store review rules."
+      - key: api_service
+        label: API / backend service only (no UI)
+        support: full
+        stack: "backend API service without a user interface (used by other systems)"
+        skill_notes:
+          solution-architecture: "API only: no frontend components; document the API for integrators and protect it with API keys or OAuth client credentials."
+
+  - key: domain
+    label: Business domain
+    type: radio
+    other_skills: [urs-scope, nfr-elicitation, requirements-analysis, data-modeling, security-architecture]
+    other_support: full
+    default: general
+    note: Applied when the run starts (URS and requirements use it); changing it at G-STACK affects the architecture onward.
+    options:
+      - {key: general, label: General / not domain-specific, support: full, stack: "general purpose application (no specific industry)"}
+      - key: banking
+        label: Banking and financial services
+        support: full
+        stack: "banking: accounts, customers, transactions and statements"
+        skill_notes:
+          urs-scope: "Banking: typical actors are customer, relationship manager, operations, compliance officer and auditor; consider onboarding (KYC), accounts, transfers, statements and limits."
+          nfr-elicitation: "Banking: audit trail of every money movement (immutable, timestamped, who and why), strong customer authentication, data retention per regulation, consider KYC/AML, PCI DSS (cards), SOX and RBI / local central-bank rules."
+          requirements-analysis: "Banking: money as integer minor units with currency; double-entry for balances; maker-checker approval for high-risk operations; cut-off times and value dates."
+          data-modeling: "Banking: ledger entries are append-only (corrections are reversing entries); store amounts as integers with ISO 4217 currency; keep KYC documents separate with restricted access."
+          security-architecture: "Banking threats to cover: account takeover, transaction tampering, insider fraud, replay of transfers, enumeration of account numbers; require step-up authentication for transfers."
+          test-authoring: "Banking: test balance invariants (sum of entries equals balance), idempotent transfers, maker-checker and limit breaches."
+      - key: insurance
+        label: Insurance
+        support: full
+        stack: "insurance: policies, premiums, claims and underwriting"
+        skill_notes:
+          urs-scope: "Insurance: actors are policyholder, agent/broker, underwriter, claims handler and auditor; consider quote, policy issue, endorsements, renewals and claims."
+          nfr-elicitation: "Insurance: audit of underwriting and claims decisions, document retention, consider IRDAI / local regulator rules, GDPR or DPDP for personal data."
+          requirements-analysis: "Insurance: policy versions are immutable (endorsements create a new version); claims follow a state machine with reasons for every transition."
+          security-architecture: "Insurance threats: fraudulent claims, document tampering, unauthorised access to medical or financial details."
+      - key: capital_markets
+        label: Capital markets, trading and wealth
+        support: full
+        stack: "capital markets: orders, trades, portfolios and market data"
+        skill_notes:
+          nfr-elicitation: "Trading: order latency targets, market-data freshness, best-execution and trade-audit records, consider SEBI / SEC / MiFID II record keeping."
+          requirements-analysis: "Trading: orders follow a lifecycle (new, partially filled, filled, cancelled, rejected); positions derive from trades; prices with explicit precision."
+          security-architecture: "Trading threats: unauthorised orders, front-running by insiders, market-data spoofing; require strong authentication and order signing."
+      - key: payments
+        label: Payments and fintech
+        support: full
+        stack: "payments and fintech: wallets, payouts and payment processing"
+        skill_notes:
+          nfr-elicitation: "Payments: PCI DSS scope kept minimal (hosted checkout, tokenised cards), idempotent payment APIs, reconciliation reports, consider PSD2 / UPI / RBI payment rules."
+          requirements-analysis: "Payments: every payment has an idempotency key and a state machine (created, authorised, captured, refunded, failed); daily reconciliation with the provider."
+          security-architecture: "Payments threats: card data exposure, double charging, refund abuse, webhook forgery; verify provider signatures on every webhook."
+      - key: lending
+        label: Lending and credit (NBFC)
+        support: full
+        stack: "lending: loan applications, credit decisions, disbursal and repayments"
+        skill_notes:
+          nfr-elicitation: "Lending: explainable credit decisions, fair-lending and data-consent rules, consider RBI digital lending guidelines, KYC/AML and credit bureau terms."
+          requirements-analysis: "Lending: application, decision, sanction, disbursal and repayment schedule; interest and fees calculated in integers with stated rounding."
+      - key: retail
+        label: Retail and e-commerce
+        support: full
+        stack: "retail and e-commerce: catalogue, cart, checkout, orders and fulfilment"
+        skill_notes:
+          urs-scope: "Retail: actors are shopper, store/catalogue manager, warehouse staff, support agent; consider catalogue, search, cart, checkout, orders, returns and promotions."
+          nfr-elicitation: "Retail: peak-load targets (sales events), page speed, inventory accuracy, consider PCI DSS (through a payment provider), consumer protection and GDPR / DPDP."
+          requirements-analysis: "Retail: prices and taxes calculated server-side; stock reserved at checkout and released on timeout; orders follow a state machine including returns and refunds."
+          security-architecture: "Retail threats: price tampering, coupon abuse, account takeover, scraping, bot checkout."
+      - key: marketplace
+        label: Marketplace (multi-vendor)
+        support: full
+        stack: "multi-vendor marketplace: sellers, listings, orders, payouts and reviews"
+        skill_notes:
+          requirements-analysis: "Marketplace: sellers own their listings; commissions and payouts per order; dispute handling; reviews tied to completed orders."
+          security-architecture: "Marketplace threats: seller impersonation, fake reviews, payout fraud, one seller reading another's orders."
+      - key: healthcare
+        label: Healthcare (providers, clinics, telehealth)
+        support: full
+        stack: "healthcare: patients, appointments, clinical records and prescriptions"
+        skill_notes:
+          urs-scope: "Healthcare: actors are patient, doctor, nurse, front desk, lab and administrator; consider registration, appointments, consultations, records, prescriptions and billing."
+          nfr-elicitation: "Healthcare: protected health information (PHI) encrypted at rest and in transit, access logged and reviewable, consent management, consider HIPAA, HL7 FHIR for exchange, ABDM (India) and local medical-record retention."
+          requirements-analysis: "Healthcare: clinical records are never deleted (amendments keep history); only the treating team sees a patient's records; break-glass access is logged."
+          data-modeling: "Healthcare: separate identifying data from clinical data; use standard codes where possible (ICD-10, LOINC, SNOMED CT)."
+          security-architecture: "Healthcare threats: unauthorised record access by staff, PHI leakage in logs or exports, ransomware; least privilege per role and full access audit."
+          test-authoring: "Healthcare: test that a user without a care relationship cannot read a patient's records and that every access is logged."
+      - key: pharma
+        label: Pharma and life sciences
+        support: full
+        stack: "pharma and life sciences: trials, batches, quality and regulatory records"
+        skill_notes:
+          nfr-elicitation: "Pharma: electronic records and signatures per 21 CFR Part 11 / EU Annex 11, GxP validation evidence, full audit trail."
+          requirements-analysis: "Pharma: records are versioned and signed; changes need a reason; batch and trial data are traceable end to end."
+      - key: education
+        label: Education and e-learning
+        support: full
+        stack: "education: courses, enrolments, content, assessments and grades"
+        skill_notes:
+          urs-scope: "Education: actors are student, teacher, parent/guardian and administrator; consider courses, enrolment, content, assignments, assessments and grades."
+          nfr-elicitation: "Education: accessibility (WCAG 2.2 AA), protection of minors' data, consider FERPA, COPPA and GDPR / DPDP."
+          security-architecture: "Education threats: grade tampering, cheating in assessments, exposure of minors' data."
+      - key: government
+        label: Government and public sector
+        support: full
+        stack: "government and public sector: citizen services, applications and case work"
+        skill_notes:
+          nfr-elicitation: "Government: accessibility (WCAG 2.2 AA / GIGW), multilingual content, data localisation, transparency and records retention."
+          requirements-analysis: "Government: applications follow a case workflow with SLAs per step and a reason for every decision."
+      - key: telecom
+        label: Telecom
+        support: full
+        stack: "telecom: subscribers, plans, usage, billing and provisioning"
+        skill_notes:
+          requirements-analysis: "Telecom: usage records rated against plans; billing cycles; number porting and provisioning steps."
+          nfr-elicitation: "Telecom: high-volume usage ingestion, lawful-intercept and data-retention rules, consider TRAI / FCC regulations."
+      - key: media
+        label: Media, entertainment and streaming
+        support: full
+        stack: "media and streaming: content catalogue, subscriptions and playback"
+        skill_notes:
+          requirements-analysis: "Media: content rights by region and window; subscriptions and entitlements decide playback."
+          security-architecture: "Media threats: content piracy, credential sharing, entitlement bypass."
+      - key: travel
+        label: Travel and hospitality
+        support: full
+        stack: "travel and hospitality: inventory, bookings, payments and cancellations"
+        skill_notes:
+          requirements-analysis: "Travel: inventory held during booking with a timeout; cancellation and refund policies per rate; time zones handled explicitly."
+          nfr-elicitation: "Travel: peak-season load, third-party inventory availability, PCI DSS through a payment provider."
+      - key: logistics
+        label: Logistics and supply chain
+        support: full
+        stack: "logistics and supply chain: shipments, warehouses, tracking and proof of delivery"
+        skill_notes:
+          requirements-analysis: "Logistics: shipments follow tracked status events with location and time; proof of delivery; exceptions and returns."
+          nfr-elicitation: "Logistics: offline-tolerant mobile use for drivers, near-real-time tracking, scan throughput at warehouses."
+      - key: manufacturing
+        label: Manufacturing and industrial IoT
+        support: full
+        stack: "manufacturing and industrial IoT: plants, machines, work orders and sensor data"
+        skill_notes:
+          requirements-analysis: "Manufacturing: work orders, bills of materials, machine states and sensor readings with timestamps; traceability of batches."
+          nfr-elicitation: "IoT: high-rate time-series ingestion, device identity and authentication, operation during network loss."
+      - key: energy
+        label: Energy and utilities
+        support: full
+        stack: "energy and utilities: meters, consumption, billing and outages"
+        skill_notes:
+          requirements-analysis: "Utilities: meter readings, tariffs, billing cycles and outage reporting."
+          nfr-elicitation: "Utilities: critical-infrastructure security, high-volume meter data, regulatory reporting."
+      - key: real_estate
+        label: Real estate and property
+        support: full
+        stack: "real estate: properties, listings, leases and maintenance"
+        skill_notes:
+          requirements-analysis: "Real estate: listings, viewings, offers, leases with terms and rent schedules, maintenance requests."
+      - key: mobility
+        label: Automotive and mobility
+        support: full
+        stack: "automotive and mobility: vehicles, trips, fleet and bookings"
+        skill_notes:
+          requirements-analysis: "Mobility: trips with live location, pricing rules, driver and vehicle documents, fleet maintenance."
+          security-architecture: "Mobility threats: location privacy, account sharing, payment fraud."
+      - key: agritech
+        label: Agriculture (agritech)
+        support: full
+        stack: "agriculture: farms, crops, inputs, advisories and produce sales"
+        skill_notes:
+          nfr-elicitation: "Agritech: low-bandwidth and offline use, local languages, simple interfaces for field users."
+      - key: hr
+        label: HR and recruitment
+        support: full
+        stack: "HR and recruitment: employees, jobs, candidates, leave and payroll inputs"
+        skill_notes:
+          nfr-elicitation: "HR: sensitive personal data (salary, health, identity) with strict access, consider GDPR / DPDP and local labour law retention."
+          security-architecture: "HR threats: employees reading others' salary or reviews, candidate data leakage."
+      - key: legal
+        label: Legal
+        support: full
+        stack: "legal: matters, documents, deadlines and billing"
+        skill_notes:
+          nfr-elicitation: "Legal: client confidentiality and privilege, document versioning, deadline reminders, conflict checks."
+      - key: hospitality_food
+        label: Food delivery and restaurants
+        support: full
+        stack: "food delivery and restaurants: menus, orders, kitchen and delivery"
+        skill_notes:
+          requirements-analysis: "Food: menus with availability, orders to kitchen, delivery assignment and live status, ratings."
+      - key: fitness
+        label: Sports, fitness and wellness
+        support: full
+        stack: "sports, fitness and wellness: members, classes, plans and progress"
+        skill_notes:
+          nfr-elicitation: "Fitness: health-related data handled with consent; wearable integrations optional."
+      - key: gaming
+        label: Gaming
+        support: full
+        stack: "gaming: players, matches, leaderboards and in-game purchases"
+        skill_notes:
+          security-architecture: "Gaming threats: cheating, account theft, in-game purchase fraud; server-authoritative game state."
+      - key: social
+        label: Social and community
+        support: full
+        stack: "social and community: profiles, posts, comments, groups and moderation"
+        skill_notes:
+          requirements-analysis: "Social: content moderation, reporting and blocking; privacy settings per post."
+          nfr-elicitation: "Social: content-safety rules, data export and deletion on request (GDPR / DPDP), consider DSA obligations."
+      - key: nonprofit
+        label: Non-profit and NGO
+        support: full
+        stack: "non-profit: donors, donations, programmes and volunteers"
+        skill_notes:
+          requirements-analysis: "Non-profit: donations with receipts (tax rules), programme reporting, volunteer scheduling."
+      - key: saas_b2b
+        label: SaaS and B2B productivity
+        support: full
+        stack: "B2B SaaS: tenants, users, roles, subscriptions and usage"
+        skill_notes:
+          requirements-analysis: "SaaS: multi-tenant isolation (every record belongs to a tenant), roles per tenant, subscription plans and usage limits."
+          security-architecture: "SaaS threats: cross-tenant data access, privilege escalation inside a tenant; tenant id checked on every query."
+          test-authoring: "SaaS: test that one tenant can never read or change another tenant's data."
+      - key: enterprise
+        label: Enterprise internal tools (ERP, CRM)
+        support: full
+        stack: "enterprise internal tools: business records, workflows and approvals"
+        skill_notes:
+          requirements-analysis: "Enterprise: approval workflows with delegation, audit of changes, imports and exports to existing systems."
+      - key: ai_aggregator
+        label: AI aggregator / AI platform
+        support: full
+        stack: "AI aggregator: several AI models behind one gateway with routing, usage metering and cost control"
+        skill_notes:
+          urs-scope: "AI aggregator: actors are end user, team admin, billing admin and platform operator; consider model catalogue, prompt and chat, routing, usage limits, billing and evaluation."
+          nfr-elicitation: "AI platform: per-request latency and cost targets, provider failover, usage metering per user and team, prompt and output logging with redaction, consider the EU AI Act, GDPR / DPDP and provider terms."
+          requirements-analysis: "AI aggregator: requests routed to a model by policy (cost, quality, availability); token usage and cost recorded per request; per-team budgets and rate limits; provider keys referenced by name, never stored in records."
+          data-modeling: "AI platform: store usage records (model, tokens in/out, cost, latency) per request; never store provider keys; redact personal data in stored prompts."
+          security-architecture: "AI platform threats: prompt injection, data exfiltration through model output, key leakage, abuse of free credits; isolate tenants and filter outputs."
+          test-authoring: "AI platform: test routing and failover with fake providers, budget limits, and that keys never appear in logs or responses."
+      - key: cybersecurity
+        label: Cybersecurity
+        support: full
+        stack: "cybersecurity: assets, alerts, incidents and vulnerabilities"
+        skill_notes:
+          requirements-analysis: "Security product: alerts deduplicated and triaged, incidents with timeline, evidence preserved, role-separated access."
+      - key: events
+        label: Events and ticketing
+        support: full
+        stack: "events and ticketing: events, seats, tickets and check-in"
+        skill_notes:
+          requirements-analysis: "Ticketing: seat holds with timeout, no double booking, QR check-in, refunds per policy."
+          nfr-elicitation: "Ticketing: burst load at sale opening; queueing instead of failure."
+
+  - key: compliance
+    label: Compliance and regulations
+    type: checkbox
+    other_skills: [nfr-elicitation, requirements-analysis, security-architecture]
+    other_support: full
+    default: []
+    options:
+      - {key: gdpr, label: "GDPR (EU) / UK GDPR", support: full, stack: "GDPR / UK GDPR",
+         skill_notes: {nfr-elicitation: "GDPR: lawful basis and consent, data subject rights (access, erasure, export), data minimisation, breach notification within 72 hours."}}
+      - {key: dpdp, label: "DPDP Act 2023 (India)", support: full, stack: "India DPDP Act 2023",
+         skill_notes: {nfr-elicitation: "DPDP: notice and consent, purpose limitation, grievance officer, data principal rights, children's data rules."}}
+      - {key: ccpa, label: "CCPA / CPRA (California)", support: full, stack: "CCPA / CPRA",
+         skill_notes: {nfr-elicitation: "CCPA: right to know, delete and opt out of sale or sharing; do-not-sell link."}}
+      - {key: hipaa, label: "HIPAA (US health)", support: full, stack: "HIPAA",
+         skill_notes: {nfr-elicitation: "HIPAA: PHI safeguards, minimum necessary access, audit controls, business associate agreements with providers.", security-architecture: "HIPAA: encrypt PHI at rest and in transit and log every PHI access."}}
+      - {key: pci, label: "PCI DSS v4 (cards)", support: full, stack: "PCI DSS v4",
+         skill_notes: {nfr-elicitation: "PCI DSS: keep card data out of scope with hosted checkout or tokenisation; never store CVV.", security-architecture: "PCI DSS: no card numbers in logs, databases or URLs."}}
+      - {key: soc2, label: "SOC 2", support: full, stack: "SOC 2 controls",
+         skill_notes: {nfr-elicitation: "SOC 2: access reviews, change management, logging and monitoring, incident response, backups tested."}}
+      - {key: iso27001, label: "ISO 27001", support: full, stack: "ISO 27001",
+         skill_notes: {nfr-elicitation: "ISO 27001: risk-based controls, asset inventory, access control and supplier security."}}
+      - {key: sox, label: "SOX (financial reporting)", support: full, stack: "SOX",
+         skill_notes: {nfr-elicitation: "SOX: segregation of duties, audit trail of financial data changes, approvals for configuration changes."}}
+      - {key: kyc_aml, label: "KYC / AML", support: full, stack: "KYC / AML",
+         skill_notes: {requirements-analysis: "KYC/AML: identity verification before activation, sanctions and PEP screening, suspicious transaction reporting."}}
+      - {key: psd2, label: "PSD2 / Open Banking", support: full, stack: "PSD2 / Open Banking",
+         skill_notes: {nfr-elicitation: "PSD2: strong customer authentication, consent-based account access for third parties."}}
+      - {key: rbi, label: "RBI guidelines (India: data localisation, digital lending)", support: full, stack: "RBI guidelines",
+         skill_notes: {nfr-elicitation: "RBI: payment data stored in India, digital lending disclosures, cyber-security framework."}}
+      - {key: glba, label: "GLBA (US financial privacy)", support: full, stack: "GLBA",
+         skill_notes: {nfr-elicitation: "GLBA: privacy notices and safeguards for customer financial information."}}
+      - {key: ferpa_coppa, label: "FERPA / COPPA (education, children)", support: full, stack: "FERPA / COPPA",
+         skill_notes: {nfr-elicitation: "FERPA/COPPA: parental consent for children under 13, restricted access to student records."}}
+      - {key: wcag, label: "WCAG 2.2 AA accessibility", support: full, stack: "WCAG 2.2 AA",
+         skill_notes: {nfr-elicitation: "Accessibility: WCAG 2.2 AA for every screen (keyboard use, contrast, labels, screen readers)."}}
+      - {key: eu_ai_act, label: "EU AI Act", support: full, stack: "EU AI Act",
+         skill_notes: {nfr-elicitation: "EU AI Act: classify the AI system's risk, transparency to users that they deal with AI, human oversight, logging."}}
+      - {key: cfr11, label: "21 CFR Part 11 / GxP", support: full, stack: "21 CFR Part 11 / GxP",
+         skill_notes: {nfr-elicitation: "21 CFR Part 11: electronic signatures, audit trails, validated system, record retention."}}
+      - {key: nist, label: "NIST CSF / NIST 800-53", support: full, stack: "NIST CSF",
+         skill_notes: {nfr-elicitation: "NIST: identify, protect, detect, respond and recover controls appropriate to the system."}}
+
+  - key: desktop_ui
+    label: Desktop UI toolkit
+    type: radio
+    when: {app_type: [desktop]}
+    other_skills: [frontend-ui, api-client, dockerize]
+    other_support: experimental
+    default: electron
+    options:
+      - key: electron
+        label: Electron (HTML, CSS, TypeScript)
+        support: experimental
+        stack: "Electron desktop app (TypeScript, HTML/CSS) with the main and renderer processes separated"
+        skill_notes:
+          frontend-ui: "Desktop (Electron): build the screens as renderer pages in TypeScript; keep Node access in the main process and expose only what the UI needs through a preload script (contextIsolation on, nodeIntegration off)."
+      - key: tauri
+        label: Tauri (web UI + Rust core, small installer)
+        support: experimental
+        stack: "Tauri desktop app (web UI with a small Rust core)"
+        skill_notes:
+          frontend-ui: "Desktop (Tauri): build the screens as a web UI (vanilla or a small framework); call native features only through Tauri commands with an allow-list."
+      - key: wpf
+        label: .NET WPF / WinUI 3 (Windows)
+        support: experimental
+        stack: ".NET 8 desktop app with WPF or WinUI 3 (Windows only), MVVM"
+        skill_notes:
+          frontend-ui: "Desktop (.NET): build the screens as WPF or WinUI 3 views with MVVM (view models hold the logic, views only bind)."
+      - key: maui
+        label: .NET MAUI (Windows, macOS, mobile)
+        support: experimental
+        stack: ".NET MAUI cross-platform app (MVVM)"
+        skill_notes:
+          frontend-ui: "Desktop (.NET MAUI): build the screens as MAUI pages with MVVM; keep platform-specific code behind interfaces."
+      - key: qt
+        label: Qt for Python (PySide6)
+        support: experimental
+        stack: "Python desktop app with Qt (PySide6)"
+        skill_notes:
+          frontend-ui: "Desktop (PySide6): build the screens as Qt widgets or QML; keep the application logic in plain Python modules the UI calls, so it can be tested without the UI."
+      - key: javafx
+        label: JavaFX
+        support: experimental
+        stack: "Java 21 desktop app with JavaFX"
+        skill_notes:
+          frontend-ui: "Desktop (JavaFX): build the screens with FXML views and controllers; logic in separate services."
+
+  - key: desktop_packaging
+    label: Desktop packaging
+    type: radio
+    when: {app_type: [desktop]}
+    other_skills: [dockerize, deployment-architecture]
+    other_support: experimental
+    default: msix
+    options:
+      - {key: msix, label: "MSIX installer (Windows, auto-update)", support: experimental, stack: "MSIX installer with automatic updates",
+         skill_notes: {dockerize: "Desktop: instead of a container image, produce an MSIX package definition and the build script; signing certificate referenced by name, never stored."}}
+      - {key: msi, label: "MSI installer (WiX)", support: experimental, stack: "MSI installer built with WiX",
+         skill_notes: {dockerize: "Desktop: instead of a container image, produce a WiX MSI definition and build script."}}
+      - {key: portable, label: "Portable zip (no installer)", support: experimental, stack: "portable zip that runs without installing",
+         skill_notes: {dockerize: "Desktop: produce a build script that creates a portable zip; settings and data stored next to the app or in the user's profile."}}
+      - {key: crossplatform, label: "Windows + macOS + Linux installers", support: experimental, stack: "installers for Windows (MSIX), macOS (dmg) and Linux (AppImage)",
+         skill_notes: {dockerize: "Desktop: produce build scripts for MSIX, dmg and AppImage (electron-builder or the toolkit's own packager)."}}
+
+  - key: mobile_ui
+    label: Mobile framework
+    type: radio
+    when: {app_type: [mobile]}
+    other_skills: [frontend-ui, api-client]
+    other_support: experimental
+    default: react_native
+    options:
+      - {key: react_native, label: React Native (TypeScript), support: experimental, stack: "React Native app in TypeScript (Expo)",
+         skill_notes: {frontend-ui: "Mobile (React Native): build the screens as React Native components with Expo and React Navigation.", api-client: "Mobile: a typed TypeScript API module with retries and an offline cache."}}
+      - {key: flutter, label: Flutter (Dart), support: experimental, stack: "Flutter app in Dart",
+         skill_notes: {frontend-ui: "Mobile (Flutter): build the screens as Flutter widgets with a state-management approach (Riverpod or Bloc).", api-client: "Mobile: a Dart API client with retries and an offline cache."}}
+      - {key: maui_mobile, label: .NET MAUI, support: experimental, stack: ".NET MAUI mobile app",
+         skill_notes: {frontend-ui: "Mobile (.NET MAUI): build the screens as MAUI pages with MVVM."}}
+      - {key: native, label: Native (Kotlin + Swift), support: experimental, stack: "native apps: Kotlin (Android) and Swift (iOS)",
+         skill_notes: {frontend-ui: "Mobile (native): build the Android screens in Kotlin (Jetpack Compose) and the iOS screens in Swift (SwiftUI)."}}
+
+  - key: enterprise
+    label: Enterprise needs
+    type: checkbox
+    when: {app_type: [enterprise]}
+    other_skills: [solution-architecture, security-architecture, deployment-architecture]
+    other_support: experimental
+    default: [sso, audit, rbac]
+    options:
+      - {key: sso, label: Single sign-on (SAML / OIDC with the company directory), support: full, stack: "single sign-on with the company identity provider (SAML or OIDC)",
+         skill_notes: {middleware-security: "Enterprise: sign-in only through the company identity provider (SAML 2.0 or OIDC); roles and groups from the directory claims."}}
+      - {key: rbac, label: Fine-grained roles and permissions (RBAC / ABAC), support: full, stack: "fine-grained role and attribute based access control",
+         skill_notes: {security-architecture: "Enterprise: permissions per action and record (RBAC plus attribute rules such as department or region); deny by default."}}
+      - {key: audit, label: Full audit log, support: full, stack: "audit log of every change (who, what, when, before and after)",
+         skill_notes: {data-modeling: "Enterprise: an append-only audit table recording who changed what, when, and the before and after values."}}
+      - {key: multitenant, label: Multi-tenancy (several companies or business units), support: full, stack: "multi-tenant (tenant id on every record and query)",
+         skill_notes: {data-modeling: "Enterprise: every table has a tenant id; every query filters by it.", test-authoring: "Enterprise: test that one tenant can never read another tenant's data."}}
+      - {key: microservices, label: Microservices, support: experimental, stack: "microservices per business capability",
+         skill_notes: {solution-architecture: "Enterprise: one service per business capability with its own data; services talk through APIs or events, never shared tables."}}
+      - {key: messagebus, label: Message bus (Kafka / RabbitMQ), support: experimental, stack: "event messaging through Kafka or RabbitMQ",
+         skill_notes: {solution-architecture: "Enterprise: publish domain events to a message bus (Kafka or RabbitMQ) for other systems; consumers are idempotent."}}
+      - {key: gateway, label: API gateway, support: experimental, stack: "an API gateway in front of the services",
+         skill_notes: {deployment-architecture: "Enterprise: an API gateway handles routing, rate limits and authentication in front of the services."}}
+      - {key: erp, label: "ERP / CRM connectors (SAP, Salesforce, Dynamics)", support: experimental, stack: "connectors to ERP and CRM systems (SAP, Salesforce, Microsoft Dynamics)",
+         skill_notes: {solution-architecture: "Enterprise: an integration component per company system (SAP, Salesforce, Dynamics) behind a port, with retries and reconciliation."}}
+      - {key: ha, label: High availability and backups, support: full, stack: "high availability (two or more instances) with tested backups",
+         skill_notes: {deployment-architecture: "Enterprise: at least two app instances behind a load balancer, database backups with a tested restore, health checks."}}
+      - {key: observability, label: Observability (OpenTelemetry, metrics, tracing), support: full, stack: "observability with OpenTelemetry traces, metrics and structured logs",
+         skill_notes: {middleware-security: "Enterprise: structured JSON logs with a request id, OpenTelemetry traces and metrics for every endpoint."}}
+
   - key: frontend
     label: UI framework
     type: radio
+    when: {app_type: [web, enterprise]}
+    other_skills: [frontend-ui, api-client, dockerize]
+    other_support: experimental
     default: vanilla
     options:
       - {key: vanilla, label: "HTML, CSS and vanilla JavaScript (no build step)", support: full,
@@ -65,6 +505,9 @@ groups:
   - key: styling
     label: Styling
     type: radio
+    when: {app_type: [web, enterprise]}
+    other_skills: [frontend-ui]
+    other_support: full
     default: css
     options:
       - {key: css, label: Plain CSS, support: full, stack: plain CSS}
@@ -87,8 +530,18 @@ groups:
   - key: backend
     label: Backend
     type: radio
+    other_skills: [fastapi-backend, sqlalchemy-models, db-migrations, test-authoring, dockerize]
+    other_support: experimental
     default: fastapi
     options:
+      - key: embedded
+        label: "No server: logic inside the desktop app"
+        support: experimental
+        when: {app_type: [desktop]}
+        stack: "no server: the application logic runs inside the desktop app with local storage"
+        skill_notes:
+          fastapi-backend: "Desktop (no server): write the application logic as plain modules called by the UI, not HTTP endpoints; keep the same use cases the API would have had."
+          api-design: "Desktop (no server): describe the use cases as internal service functions instead of HTTP endpoints."
       - {key: fastapi, label: "FastAPI (Python 3.13) + SQLAlchemy 2", support: full,
          stack: "FastAPI 0.1xx on Python 3.13, SQLAlchemy 2, Alembic migrations, pytest"}
       - key: django
@@ -152,6 +605,8 @@ groups:
   - key: api
     label: API style
     type: radio
+    other_skills: [api-design, fastapi-backend, api-client]
+    other_support: experimental
     default: rest
     options:
       - {key: rest, label: "REST with JSON (OpenAPI 3.1)", support: full, stack: "REST with JSON bodies, documented as OpenAPI 3.1"}
@@ -172,6 +627,8 @@ groups:
   - key: database
     label: Database
     type: radio
+    other_skills: [data-modeling, sqlalchemy-models, db-migrations, deployment-architecture, dockerize]
+    other_support: experimental
     default: postgresql
     options:
       - {key: postgresql, label: PostgreSQL 16, support: full, stack: "PostgreSQL 16 in Docker (SQLite for unit tests)"}
@@ -197,7 +654,7 @@ groups:
           sqlalchemy-models: Target SQL Server (pyodbc driver, NVARCHAR for text).
           dockerize: Use the mcr.microsoft.com/mssql/server:2022-latest image pinned to a tag, with the SA password from the environment by name.
       - key: sqlite
-        label: SQLite (single file)
+        label: "Local storage: default (SQLite single file)"
         support: full
         stack: SQLite file database stored in a mounted volume (no database container)
         skill_notes:
@@ -205,6 +662,39 @@ groups:
           db-migrations: Write Alembic migrations that run on SQLite (batch mode for ALTER TABLE).
           deployment-architecture: There is no database service; the app container keeps the SQLite file in a named volume.
           dockerize: No database service in compose.yaml; mount a named volume for the SQLite file and set DATABASE_URL=sqlite:////data/app.db.
+      - key: files_csv
+        label: "Local storage: CSV files"
+        support: full
+        stack: local CSV files, one per entity, in a mounted data folder (no database server)
+        skill_notes:
+          data-modeling: Each entity is one CSV file with a header row; ids are strings or integers kept unique by the repository; dates in ISO 8601; no nested fields (store references by id).
+          sqlalchemy-models: Instead of SQLAlchemy models, write a repository module per entity that reads and writes its CSV file with Python's csv module (DictReader / DictWriter); write to a temporary file and rename it so a crash never leaves a half-written file; guard writes with a file lock.
+          db-migrations: There are no SQL migrations; keep a schema_version file in the data folder and a small script that upgrades the CSV files when columns change.
+          deployment-architecture: There is no database service; the app container keeps the CSV files in a named volume mounted at /data.
+          dockerize: No database service in compose.yaml; mount a named volume at /data and set DATA_DIR=/data.
+          test-authoring: Tests use a temporary data folder (pytest tmp_path) and check that a failed write leaves the previous file intact.
+      - key: files_json
+        label: "Local storage: JSON files"
+        support: full
+        stack: local JSON files, one document file per entity collection, in a mounted data folder (no database server)
+        skill_notes:
+          data-modeling: Each entity collection is one JSON file holding a list of objects (or one file per record for large collections); nested objects are allowed where they belong to the parent.
+          sqlalchemy-models: Instead of SQLAlchemy models, write pydantic models and a repository module per collection that loads and saves its JSON file (json module, UTF-8, indent 2); write to a temporary file and rename it; guard writes with a file lock.
+          db-migrations: There are no SQL migrations; keep a schema_version field in each file and an upgrade function per version.
+          deployment-architecture: There is no database service; the app container keeps the JSON files in a named volume mounted at /data.
+          dockerize: No database service in compose.yaml; mount a named volume at /data and set DATA_DIR=/data.
+          test-authoring: Tests use a temporary data folder and check round-trips (save then load returns the same data).
+      - key: files_binary
+        label: "Local storage: binary files (MessagePack)"
+        support: full
+        stack: local binary files in MessagePack format, one per entity collection, in a mounted data folder (no database server)
+        skill_notes:
+          data-modeling: Each entity collection is one MessagePack file; keep a schema version in a small header record.
+          sqlalchemy-models: Instead of SQLAlchemy models, write a repository module per collection that encodes and decodes its file with the msgpack package (never pickle, which can run code when loading); write to a temporary file and rename it; guard writes with a file lock.
+          db-migrations: There are no SQL migrations; an upgrade function per schema version converts older files when they are loaded.
+          deployment-architecture: There is no database service; the app container keeps the binary files in a named volume mounted at /data.
+          dockerize: No database service in compose.yaml; mount a named volume at /data, set DATA_DIR=/data and add msgpack to requirements.txt.
+          test-authoring: Tests use a temporary data folder and check round-trips and that a truncated file is reported, not silently loaded.
       - key: mongodb
         label: MongoDB 7
         support: experimental
@@ -217,6 +707,9 @@ groups:
   - key: cache
     label: Cache / queue
     type: checkbox
+    when: {app_type: [web, enterprise, api_service, mobile]}
+    other_skills: [solution-architecture, deployment-architecture]
+    other_support: experimental
     default: []
     options:
       - key: redis
@@ -233,6 +726,8 @@ groups:
   - key: auth
     label: Sign-in
     type: radio
+    other_skills: [middleware-security, api-client, security-architecture]
+    other_support: experimental
     default: session
     options:
       - {key: session, label: Session cookie with roles, support: full, stack: "session cookie with role-based access in the backend"}
@@ -263,6 +758,8 @@ groups:
   - key: integrations
     label: Third-party integrations
     type: checkbox
+    other_skills: [solution-architecture, client-from-spec, adapter, webhooks, contract-tests]
+    other_support: experimental
     default: []
     options:
       - {key: stripe, label: "Payments: Stripe", support: full, stack: "payments through Stripe Checkout with signed webhooks"}
@@ -283,6 +780,8 @@ groups:
   - key: testing
     label: Extra tests
     type: checkbox
+    other_skills: [test-authoring]
+    other_support: full
     default: []
     options:
       - key: playwright
@@ -312,9 +811,29 @@ groups:
   - key: runtime
     label: Runtime
     type: radio
+    when: {app_type: [web, enterprise, api_service, mobile]}
+    other_skills: [deployment-architecture, dockerize]
+    other_support: experimental
     default: compose
     options:
       - {key: compose, label: "Docker Compose on this machine", support: full, stack: "Docker Compose (local), images built from a Dockerfile per service"}
+      - key: compose_light
+        label: "Docker Compose, lightweight (low-end laptop / desktop)"
+        support: full
+        stack: "Docker Compose with a single small app container (memory and CPU limits, no separate database or cache containers)"
+        skill_notes:
+          deployment-architecture: "Low-end machine: one app container only; no database, cache or queue containers (use SQLite or local file storage); keep total memory under about 512 MB."
+          dockerize: "Low-end machine: python:3.13-slim base, multi-stage build, one uvicorn worker, compose.yaml with mem_limit 512m and cpus 1.0, no extra services; the image should stay small (no build tools in the final stage)."
+          solution-architecture: "Low-end machine: keep the number of components and background processes small; prefer simple in-process work over extra services."
+          frontend-ui: "Low-end machine: prefer a frontend with no build step or a small bundle; avoid heavy client libraries."
+      - key: native_light
+        label: "No Docker: run directly with Python (very low-end machine)"
+        support: experimental
+        stack: "runs directly on this machine without Docker: a Python virtual environment, one uvicorn process, SQLite or local file storage, the frontend served by the backend"
+        skill_notes:
+          deployment-architecture: "No containers: the app runs as one Python process; storage is SQLite or local files in a data folder next to the app; nothing else to start."
+          dockerize: "Also provide run.ps1 (create .venv with py -3.13, pip install -r requirements.txt, start uvicorn with one worker on 127.0.0.1) and run.sh; the Dockerfile stays optional."
+          frontend-ui: "No build step: plain HTML, CSS and JavaScript served by the backend."
       - key: kubernetes
         label: Kubernetes manifests (local cluster)
         support: experimental

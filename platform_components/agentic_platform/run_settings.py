@@ -1,7 +1,8 @@
 """Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticRunSettingsComponent.
 
-The stack choices (UI framework, styling, backend, API, database, cache, sign-in, integrations, tests, runtime) are built from
-patterns/stack_options.yaml: a dropdown per single-choice group, a multi-select per checkbox group.
+The application type, domain and stack choices (UI framework, styling, backend, API, database, cache, sign-in, integrations,
+tests, runtime) are built from patterns/stack_options.yaml: a dropdown per single-choice group, a multi-select per checkbox group.
+Picking the application type shows only the groups and options for it (when: {app_type: [...]} in the file).
 """
 
 from __future__ import annotations
@@ -20,33 +21,55 @@ from platform_core.gui_pipeline import (
     store_for,
     usage_table,
 )
-from platform_core.overrides import apply_choices, options
+from platform_core.overrides import APP_TYPE, app_type_of, apply_choices, offered, options, visible
+
+PREREQ_MODES = {"Check only": "check", "Auto install": "auto", "Manual steps": "manual"}
 
 
 def _label(opt: dict) -> str:
     return opt["label"] + (" (experimental)" if opt.get("support") == "experimental" else "")
 
 
+def _other_label(group: dict) -> str:
+    return next(_label(o) for o in group["options"] if o["key"] == "other")
+
+
+def _default_value(group: dict, app: str):
+    """The default label(s) of a group among the options shown for this application type."""
+    shown = offered(group, app)
+    default = group.get("default")
+    if group["type"] == "radio":
+        return next((_label(o) for o in shown if o["key"] == default), _label(shown[0]))
+    return [_label(o) for o in shown if o["key"] in (default or [])]
+
+
 def _choice_inputs() -> list:
+    """A dropdown (one choice) or multi-select (several) per group, each followed by a 'describe' text box that is shown only
+    when "Other (describe)" is picked (update_build_config). Groups for another application type start hidden."""
     inputs = []
-    for group in options()["groups"]:
-        labels = [_label(o) for o in group["options"]]
-        default = group.get("default")
+    groups = options()["groups"]
+    app = app_type_of({}, groups)  # the default application type
+    for group in groups:
+        labels = [_label(o) for o in offered(group, app)]
+        shown = visible(group, app)
+        value = _default_value(group, app)
         if group["type"] == "radio":
-            value = next((_label(o) for o in group["options"] if o["key"] == default), labels[0])
             inputs.append(DropdownInput(name=f"stack_{group['key']}", display_name=group["label"], options=labels, value=value,
-                                        info="Applied when the run starts; change it later at G-STACK in the Approval Inbox"))
+                                        real_time_refresh=True, show=shown,
+                                        info=group.get("note") or "Applied when the run starts; change it later at G-STACK in the Approval Inbox"))
         else:
-            value = [_label(o) for o in group["options"] if o["key"] in (default or [])]
             inputs.append(MultiselectInput(name=f"stack_{group['key']}", display_name=group["label"], options=labels, value=value,
-                                           info="Pick any; applied when the run starts", advanced=False))
+                                           real_time_refresh=True, show=shown, info="Pick any; applied when the run starts",
+                                           advanced=False))
+        inputs.append(MessageTextInput(name=f"stack_{group['key']}_other", display_name=f"{group['label']}: describe 'Other'",
+                                       value="", show=False, info="Shown when 'Other (describe)' is picked above"))
     return inputs
 
 
 class AgenticRunSettingsComponent(Component):
     display_name = "Run Settings"
-    description = ("Starts or continues an agentic run: the need, a Run ID, the work type, the target repository, and the stack "
-                   "(UI, backend, API, database, sign-in, integrations, tests).")
+    description = ("Starts or continues an agentic run: the need, a Run ID, the work type, the target repository, the business "
+                   "domain and compliance, and the stack (UI, backend, API, database, sign-in, integrations, tests).")
     icon = "settings"
     name = "AgenticRunSettings"
 
@@ -59,20 +82,67 @@ class AgenticRunSettingsComponent(Component):
         MessageTextInput(name="repo", display_name="Repository", value="",
                          info="Target repo, e.g. D:\\GIT\\leave-app (created for new development; needed from Build on)"),
         FloatInput(name="build_budget", display_name="Build budget (USD)", value=10.0),
+        DropdownInput(name="prereq_mode", display_name="Prerequisites setup", value="Check only",
+                      options=list(PREREQ_MODES),
+                      info="Check only: report. Auto install: install what is missing (winget, PyPI, Docker images; secrets, "
+                           "accounts and administrator steps stay manual). Manual steps: the PowerShell commands to run."),
         *_choice_inputs(),
         MessageTextInput(name="runs_dir", display_name="Runs folder", value=DEFAULT_RUNS, advanced=True),
     ]
     outputs = [Output(display_name="Run", name="run", method="start")]
 
-    def _choices(self) -> dict:
-        chosen = {}
-        for group in options()["groups"]:
+    def update_build_config(self, build_config, field_value, field_name=None):
+        """Show a group's 'describe' text box only while "Other (describe)" is picked in it; when the application type changes,
+        show only the groups and options for that type (a choice that does not exist for it goes back to the default)."""
+        if not field_name or not field_name.startswith("stack_") or field_name.endswith("_other"):
+            return build_config
+        groups = options()["groups"]
+        group = next((g for g in groups if f"stack_{g['key']}" == field_name), None)
+        if group is None:
+            return build_config
+        picked = field_value if isinstance(field_value, list) else [field_value]
+        if f"{field_name}_other" in build_config:
+            build_config[f"{field_name}_other"]["show"] = _other_label(group) in picked
+        if group["key"] == APP_TYPE:
             by_label = {_label(o): o["key"] for o in group["options"]}
+            app = app_type_of({APP_TYPE: by_label.get(field_value)}, groups)
+            for g in groups:
+                name = f"stack_{g['key']}"
+                if g["key"] == APP_TYPE or name not in build_config:
+                    continue
+                field = build_config[name]
+                shown = visible(g, app)
+                labels = [_label(o) for o in offered(g, app)]
+                field["show"] = shown
+                field["options"] = labels
+                current = field.get("value")
+                if g["type"] == "radio" and current not in labels:
+                    field["value"] = _default_value(g, app)
+                elif g["type"] == "checkbox":
+                    field["value"] = [v for v in (current or []) if v in labels]
+                if f"{name}_other" in build_config:
+                    value = field["value"] if isinstance(field["value"], list) else [field["value"]]
+                    build_config[f"{name}_other"]["show"] = shown and _other_label(g) in value
+        return build_config
+
+    def _choices(self) -> dict:
+        chosen: dict = {"other": {}}
+        groups = options()["groups"]
+        app_group = next((g for g in groups if g["key"] == APP_TYPE), None)
+        app_labels = {_label(o): o["key"] for o in app_group["options"]} if app_group else {}
+        app = app_type_of({APP_TYPE: app_labels.get(getattr(self, f"stack_{APP_TYPE}", None))}, groups)
+        for group in groups:
+            if not visible(group, app):
+                continue  # not for this application type
+            by_label = {_label(o): o["key"] for o in offered(group, app)}
             value = getattr(self, f"stack_{group['key']}", None)
             if group["type"] == "radio":
                 chosen[group["key"]] = by_label.get(value, group.get("default"))
             else:
                 chosen[group["key"]] = [by_label[v] for v in (value or []) if v in by_label]
+            picked = chosen[group["key"]] if isinstance(chosen[group["key"]], list) else [chosen[group["key"]]]
+            if "other" in picked:
+                chosen["other"][group["key"]] = str(getattr(self, f"stack_{group['key']}_other", "") or "")
         return chosen
 
     async def start(self) -> Message:
@@ -86,16 +156,17 @@ class AgenticRunSettingsComponent(Component):
         run_id = str(self.run_id or "").strip() or datetime.now(UTC).strftime("run-%Y%m%d-%H%M%S")
         topic = topic_branch(GitRules.load(), self.work_type, need) if self.work_type not in ("bug_fix", "hot_fix") else ""
         run = {"run_id": run_id, "need": need, "work_type": self.work_type, "repo": str(self.repo or "").strip(),
-               "build_budget": float(self.build_budget or 10.0), "runs_dir": str(self.runs_dir or DEFAULT_RUNS), "topic": topic}
+               "build_budget": float(self.build_budget or 10.0), "runs_dir": str(self.runs_dir or DEFAULT_RUNS), "topic": topic,
+               "prereq_mode": PREREQ_MODES.get(getattr(self, "prereq_mode", "Check only"), "check")}
         store = store_for(run)
         continuing = bool(store.load_state().get("run_settings"))
         store.update_state(run_settings=run)  # later nodes read the settings from here
         kind = "bugfix" if self.work_type in ("bug_fix", "hot_fix") else "delivery"
         if continuing:
-            stack_note = "Stack: kept as chosen or edited at G-STACK (change it in the Approval Inbox -> Stack & skills)."
+            stack_note = "Domain and stack: kept as chosen or edited at G-STACK (change them in the Approval Inbox -> Stack & skills)."
         else:
             applied = apply_choices(store, self._choices(), reviewer="run settings")
-            stack_note = "Stack: " + "; ".join(applied["picked"])
+            stack_note = "Domain and stack: " + "; ".join(applied["picked"])
             if applied["experimental"]:
                 stack_note += ("\n\n**Experimental choices**: " + "; ".join(applied["experimental"])
                                + ". The agents are instructed for them, but some automated checks or the test run may not cover them yet.")

@@ -12,14 +12,41 @@ Two flows on the Langflow canvas run the platform end to end, with every gate as
 The skills and the approved stack decide what is built, so they are chosen and reviewed before the architect starts:
 
 - **Run Settings** (canvas node): a dropdown per single choice and a multi-select per multiple choice, from
-  `patterns/stack_options.yaml`: UI framework (vanilla JS, React, Next.js, Angular, Vue, Svelte, htmx), styling, backend (FastAPI,
-  Django, Flask, Express, NestJS, Spring Boot, .NET, Go), API style (REST, GraphQL, gRPC), database (PostgreSQL, MySQL, MariaDB,
-  SQL Server, SQLite, MongoDB), cache / queue, sign-in (session, JWT, OIDC, API keys, none), integrations (Stripe, Razorpay,
-  PayPal, SendGrid, SES, SMTP, Twilio, MSG91, Google Maps, Mapbox, S3, Azure Blob, FCM, LLM API), extra tests (Playwright, Cypress,
-  axe, Pact, k6) and runtime. A new run applies them; a continuing run keeps what was chosen or edited at G-STACK.
+  `patterns/stack_options.yaml`, in this order:
+  - **Application type** first: web, enterprise, desktop, mobile, or API service only. It decides which groups and options below
+    are shown (`when: {app_type: [...]}` in the file):
+
+    | Application type | Extra groups | Hidden groups |
+    |---|---|---|
+    | Web | — | — |
+    | Enterprise | Enterprise needs: SSO, RBAC/ABAC, audit log, multi-tenancy, microservices, message bus, API gateway, ERP/CRM connectors, high availability, observability | — |
+    | Desktop (experimental) | Desktop UI toolkit (Electron, Tauri, WPF / WinUI 3, .NET MAUI, PySide6, JavaFX), desktop packaging (MSIX, MSI, portable zip, all three OSes); backend can be "No server: logic inside the desktop app" | UI framework, styling, cache, runtime |
+    | Mobile (experimental) | Mobile framework (React Native, Flutter, .NET MAUI, native Kotlin + Swift) | UI framework, styling |
+    | API service only | — | UI framework, styling |
+
+    A hidden group is not applied and its line is removed from the base stack (a desktop app gets no web frontend or container
+    runtime). An application type described under "Other" is shown the web groups.
+  - **Business domain** (33 industries, from banking, insurance and healthcare to AI aggregator) and **compliance** (GDPR, DPDP,
+    HIPAA, PCI DSS, SOC 2, KYC/AML, EU AI Act …). They shape the URS and requirements from S2 on.
+  - **Stack**: UI framework (vanilla JS, React, Next.js, Angular, Vue, Svelte, htmx), styling, backend (FastAPI, Django, Flask,
+    Express, NestJS, Spring Boot, .NET, Go), API style (REST, GraphQL, gRPC), database (PostgreSQL, MySQL, MariaDB, SQL Server,
+    MongoDB, and local storage: SQLite file (default), CSV, JSON, or binary MessagePack files), cache / queue, sign-in (session,
+    JWT, OIDC, API keys, none), integrations (Stripe, Razorpay, PayPal, SendGrid, SES, SMTP, Twilio, MSG91, Google Maps, Mapbox,
+    S3, Azure Blob, FCM, LLM API), extra tests (Playwright, Cypress, axe, Pact, k6) and runtime (Docker Compose, a low-end machine
+    profile with memory limits, no Docker at all (experimental), Kubernetes).
+  - Every group except the application type starts with **Auto**: for domain, compliance, integrations, tests and cache the agents
+    decide from the need; elsewhere Auto takes the recommended option and the architect may propose another as a decision. Every
+    group ends with **Other (describe)**, which shows a text box (up to 300 characters).
+
+  A new run applies them; a continuing run keeps what was chosen or edited at G-STACK.
+- **Prerequisites setup** (Run Settings → stage **P**, before S1): *Check only* reports; *Auto install* installs what is missing
+  (winget, PyPI tools, Docker images, folders) item by item; *Manual steps* lists the PowerShell command for each missing item.
+  Secrets, accounts, sign-ins and administrator steps (Docker Desktop, WSL) always stay manual. The design items (Python, the
+  virtual environment, `.env`, an LLM key) are required; later-phase items are reported.
 - **S3b Stack & skills** shows the stack and every skill (with version) the later stages use; **G-STACK** approves it.
 - **Edit on the fly** in the Approval Inbox → *Stack & skills* (`http://127.0.0.1:7870/skills?run=<run-id>`, linked from the card):
-  radio buttons and checkboxes for the stack, and the text of every SKILL.md. *Save for this run* changes only this run; *Save to
+  radio buttons and checkboxes for the application type, domain and stack (groups follow the application type, "Other" opens a
+  text box), and the text of every SKILL.md. *Save for this run* changes only this run; *Save to
   catalog* changes all future runs (the skill's version is bumped and every agent pin updated). Every change is logged
   (`runs/<id>/overrides/edits.jsonl`) and G-STACK freezes what was approved (`stack_and_skills_approved`, `docs/stack-and-skills.md`).
 - A choice marked **experimental** gets the right instructions, but some automated checks or the Python test run (S12) may not
