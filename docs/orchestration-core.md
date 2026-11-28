@@ -9,6 +9,8 @@ The first runnable pieces of the platform, below the Langflow canvas. Everything
 | [`platform_core/gates.py`](../platform_core/gates.py) | Gate service interface; scripted gates for tests; recording gates that write append-only approvals bound to artifact hashes | §16 |
 | [`platform_core/runstore.py`](../platform_core/runstore.py) | `runs/<run-id>/`: state, hashed artifacts, approvals, event log | §11 |
 | [`platform_core/preflight.py`](../platform_core/preflight.py) | Stage P: checks prerequisites in parallel, installs nothing | §5 |
+| [`platform_core/prereqs.py`](../platform_core/prereqs.py) | Stage P setup from [`config/prerequisites.yaml`](../config/prerequisites.yaml): check, auto install (never keys, accounts or administrator steps) or manual PowerShell steps, per phase; the **P** node of the GUI pipeline ([details](platform-services.md#prerequisites-setup-stage-p-check-auto-manual)) | §5 |
+| [`platform_core/overrides.py`](../platform_core/overrides.py) | Per-run choices from [`patterns/stack_options.yaml`](../patterns/stack_options.yaml): application type (which groups apply), domain, compliance, stack, Auto / Other; writes the run's `stack.yaml` and skill notes; S3b / G-STACK | §14 |
 | [`governance/git_naming.py`](../governance/git_naming.py) | Branch names from [`config/git.yaml`](../config/git.yaml): `feature/`, `bug_fix/`, `hot_fix/`, `infra/`, `cicd/`, task and sub-agent branches | §12 |
 | [`governance/contracts.py`](../governance/contracts.py) | Contract check (V1) against [`contracts/*.schema.json`](../contracts) | §7 |
 | [`platform_core/stages/urs.py`](../platform_core/stages/urs.py) | Stage S2 URS: A1 with three skill sub-agents, checks C01–C12, A2 validator, G-URS answers guard ([details](stages/urs.md)) | §7.1 |
@@ -36,8 +38,8 @@ The first runnable pieces of the platform, below the Langflow canvas. Everything
 
 | Piece | What it does |
 |---|---|
-| `client.py` | Async client for Langflow 1.13: auto-login or `LANGFLOW_API_KEY`, create/update flows, v2 workflows (`POST /api/v2/workflows` background, status, `/pending`, `/{job_id}/resume`) |
-| `flows.py` | Builds the flows in code and uploads them: **agentic-task** (Chat Input → LLM Agent → Chat Output), **agentic-stage-gate** (Human Input: Approve / Request Changes / Reject), **agentic-budget-gate** (Raise Budget / Stop) |
+| `client.py` | Async client for Langflow 1.13: signs in as `LANGFLOW_SUPERUSER` when auto-login is off, otherwise auto-login, or uses `LANGFLOW_API_KEY`; create/update flows, v2 workflows (`POST /api/v2/workflows` background, status, `/pending`, `/{job_id}/resume`) |
+| `flows.py` | Builds the flows in code and uploads them: **agentic-task** (Chat Input → LLM Agent → Chat Output), **agentic-stage-gate** (Human Input: Approve / Request Changes / Reject), **agentic-budget-gate** (Raise Budget / Stop), and the GUI pipelines **agentic-delivery-pipeline** and **agentic-bug-fix** ([gui-pipeline.md](gui-pipeline.md)) |
 | `executor.py` | Scheduler executor: each task is a Langflow background job; `agent_id`, prompts and schema go in as tweaks of the LLM Agent node (never a vendor); the JSON result becomes the task's artifact |
 | `gates.py` | Gate service on the native Human Input node: the gate job pauses (SUSPENDED); a person decides in Langflow's Playground card or through `decide()` (Approval Inbox / CLI, with comment); the branch that ran is the decision |
 | `setup.py` | `python -m platform_core.langflow.setup` uploads the flows; `wire()` returns executor + gates ready for the Scheduler |
@@ -68,7 +70,7 @@ $env:AGENTIC_LIVE_LANGFLOW="1"; .\.venv\Scripts\python.exe -m pytest tests/live 
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-267 tests (+1 live, skipped by default): LLM gateway (42), scheduler (13, including real parallel timing and "gate blocks only its dependents"), Langflow integration against an in-memory Langflow API (7), URS stage (20), Requirements stage (16), Architecture (18), Plan (10), full design phase S2→S5 (2), build S6–S10 and delivery S11–S15 with real git, integration and payments (16), release S16–S19 with Terraform and GitHub Actions checks (38), intake and enhancement deltas (7), bug and hot fix with real pytest (6), sub-agent branches, rebase-and-retest and perf baseline (4), tools, config, memory and Approval Inbox (11), run store, git naming, preflight with a fake command runner.
+320 tests (+1 live, skipped by default). When this list was written (267 tests): LLM gateway (42), scheduler (13, including real parallel timing and "gate blocks only its dependents"), Langflow integration against an in-memory Langflow API (7), URS stage (20), Requirements stage (16), Architecture (18), Plan (10), full design phase S2→S5 (2), build S6–S10 and delivery S11–S15 with real git, integration and payments (16), release S16–S19 with Terraform and GitHub Actions checks (38), intake and enhancement deltas (7), bug and hot fix with real pytest (6), sub-agent branches, rebase-and-retest and perf baseline (4), tools, config, memory and Approval Inbox (11), run store, git naming, preflight with a fake command runner.
 
 ## Try the design phase
 

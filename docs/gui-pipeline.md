@@ -1,11 +1,11 @@
 # GUI agentic pipeline in Langflow
 
-Two flows on the Langflow canvas run the platform end to end, with every gate as Langflow's native **Human Input** node.
+Two flows on the Langflow canvas run the platform end to end, with every gate as Langflow's native **Human Input** node. For a step-by-step guide (setup, every Run Settings field, troubleshooting) see the [user manual](user-manual.md).
 
 | Flow | Path on the canvas |
 |---|---|
-| `agentic-delivery-pipeline` | Chat Input (the need) → **Run Settings** → S1 Intake → **G-INTAKE** → S2 URS → **G-URS** → S3 Requirements → **G-REQ** → S3b Stack & skills → **G-STACK** → S4 Architecture → **G-ARCH** → S5 Plan → **G-PLAN** → Build → Deliver → **G-MERGE** → Release → Run Summary |
-| `agentic-bug-fix` | Chat Input (the bug report) → **Run Settings** (work type `bug_fix` or `hot_fix`, repository) → S1 Intake → **G-INTAKE** → S2b Bug investigation → **G-BUG** → S7b Scoped fix → **G-FIX** → Deliver → Run Summary |
+| `agentic-delivery-pipeline` | Chat Input (the need) → **Run Settings** → P Prerequisites → S1 Intake → **G-INTAKE** → S2 URS → **G-URS** → S3 Requirements → **G-REQ** → S3b Stack & skills → **G-STACK** → S4 Architecture → **G-ARCH** → S5 Plan → **G-PLAN** → Build → Deliver → **G-MERGE** → Release → Run Summary |
+| `agentic-bug-fix` | Chat Input (the bug report) → **Run Settings** (work type `bug_fix` or `hot_fix`, repository) → P Prerequisites → S1 Intake → **G-INTAKE** → S2b Bug investigation → **G-BUG** → S7b Scoped fix → **G-FIX** → Deliver → Run Summary |
 
 ## Stack and skills (Run Settings, S3b, G-STACK)
 
@@ -70,8 +70,9 @@ author's assumptions; each question is recorded as "not answered at G-URS" (answ
 
 Every node posts to the run's Playground session (the session is named after the Run ID):
 
-- **Run Settings**: start or continue, the overall progress bar, the **run plan** (every stage, its gate and status) and, when
+- **Run Settings**: start or continue, the chosen domain and stack (and any experimental choices), the overall progress bar, the **run plan** (every stage, its gate and status) and, when
   continuing, the **lineage** and the **tokens and cost** table.
+- **P Prerequisites**: how many items are in place, what is missing, and (by mode) each install or the PowerShell steps.
 - **Each stage**: "running…" with the overall progress bar; a **progress bar per agent call** (`S2 URS ▓▓▓▓▓▓░░░░ 60% · urs-writing
   done`, "attempt 2" on a retry); then the **stage output** as a readable document (intake, URS table, requirements,
   architecture, the **complete build plan**), with the stage's tokens attached.
@@ -87,7 +88,8 @@ Tokens, cost and progress for every run are also in the right-hand side bar of t
 ## Use it
 
 1. Start Langflow (`scripts\start-langflow.ps1`) and upload the flows (README → Start here). Sign in with `LANGFLOW_SUPERUSER`.
-2. Open **agentic-delivery-pipeline**, set **Run Settings** (for Build and later: the **Repository**, e.g. `D:\GIT\leave-app`).
+2. Open **agentic-delivery-pipeline**, set **Run Settings**: application type first, then domain, compliance, stack and
+   *Prerequisites setup* (for Build and later also the **Repository**, e.g. `D:\GIT\leave-app`).
 3. Open the **Playground**, type the need, send. Decide at each gate card.
 4. From Build on, keep the Approval Inbox open for the phase gates. After Deliver, merge the pull request, then approve **G-MERGE**.
 
@@ -102,6 +104,12 @@ The card only picks the branch. Extra decision data can be sent in the resume re
   tasks in parallel inside the Build node.
 - Build, Deliver and Release are one node each; their own stage gates are answered in the Approval Inbox.
 - Langflow's editor marks this flow as changed right after opening it (it normalises nodes built in code); saving it is harmless.
+- The GUI never pushes: Deliver prepares the pull request locally; push the topic branch and open the PR yourself (or use
+  `python -m platform_core.phases deliver --push`).
+- There is no automatic approval. For a test run, decide each card, or approve through the v2 workflows API (above).
+- Runs started through the API (scripts, agents) do not light up the canvas; follow them in the Playground session named after
+  the Run ID or in the Logs panel.
 
 Code: `platform_core/gui_pipeline.py` (logic), `platform_components/agentic_platform/*.py` (nodes), `platform_core/langflow/flows.py`
-(`pipeline_flow`, `editor_ready`). Tests: `tests/test_gui_pipeline.py`.
+(`pipeline_flow`, `editor_ready`), `platform_core/overrides.py` (choices, Auto / Other, application type rules),
+`platform_core/prereqs.py` (stage P). Tests: `tests/test_gui_pipeline.py`, `tests/test_stack_skills.py`, `tests/test_prereqs.py`.
