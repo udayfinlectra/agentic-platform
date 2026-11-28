@@ -26,7 +26,8 @@ OPTIONS_FILE = ROOT / "patterns" / "stack_options.yaml"
 NOTES_HEADER = "\n\n## Stack choices for this run (G-STACK)\n\n"
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,60}$")
 MAX_TEXT = 60_000
-REVIEW_AGENTS = {  # which agents use skills after G-STACK, by stage
+REVIEW_AGENTS = {  # which agents use which skills, by stage (S2 / S3 run before G-STACK: their domain notes apply from the start)
+    "S2 URS": ["a01-urs-author", "a02-urs-validator"], "S3 Requirements": ["a03-requirements"],
     "S4 Architecture": ["a18-architect"], "S5 Plan": ["a00-planner"],
     "Build": ["a04-ux", "a05-backend", "a06-middleware", "a07-ui", "a09-test", "a19-integration"],
     "Delivery": ["a08-code-review", "a10-devops"], "Release": ["w5-infra", "w6-cicd"],
@@ -45,8 +46,95 @@ def overlay_dir(store) -> Path:
     return store.path / "overrides"
 
 
+AUTO, OTHER = "auto", "other"
+OTHER_MAX = 300
+AUTO_DECIDES = {  # groups where Auto lets the agents decide (they write the requirements); elsewhere Auto takes the recommended option
+    "domain": ("business domain decided by the agents from the need",
+               ("Business domain: not given by the reviewer. Identify the industry from the need and apply its usual actors, rules, "
+               "regulations and data protection; state the domain you assumed as an assumption the product owner can correct.")),
+    "compliance": ("regulations identified by the agents from the need, the domain and where the users are",
+                   ("Compliance: not given by the reviewer. Identify which regulations apply from the need, the business domain and "
+                   "where the users are (for example GDPR, DPDP, HIPAA, PCI DSS, SOC 2); write each as a requirement with the reason, "
+                   "and add an open question when it is not clear.")),
+    "integrations": ("integrations decided by the agents from the requirements",
+                     ("Integrations: not fixed by the reviewer. Add an integration only where a requirement needs an external service, "
+                     "and say which provider category fits; the provider itself is approved at G-ARCH.")),
+    "testing": ("extra test types decided by the agents from the requirements",
+                ("Extra tests: not fixed by the reviewer. Add the test types the requirements justify (end-to-end for key journeys, "
+                "accessibility for user-facing screens, load tests for performance targets).")),
+    "cache": ("cache or background jobs only where the requirements need them",
+              ("Cache / queue: not fixed by the reviewer. Add a cache or background jobs only when a requirement (performance, slow "
+              "work) needs it, and record why.")),
+}
+
+
+APP_TYPE = "app_type"
+APP_TYPE_FOR_OTHER = "web"  # an application type described under "Other" is shown the web groups
+
+
 def options() -> dict[str, Any]:
-    return yaml.safe_load(OPTIONS_FILE.read_text(encoding="utf-8"))
+    """The option groups, each with "Auto: let the agents decide" first (unless the group says no_auto) and "Other (describe)"
+    (a text box) last."""
+    data = yaml.safe_load(OPTIONS_FILE.read_text(encoding="utf-8"))
+    for g in data["groups"]:
+        default = next((o for o in g["options"] if o["key"] == g.get("default")), None)
+        if g["key"] in AUTO_DECIDES or default is None:
+            auto_label = "Auto: let the agents decide"
+        else:
+            auto_label = f"Auto: recommended ({default['label']})"
+        auto = [] if g.get("no_auto") else [{"key": AUTO, "label": auto_label, "support": "full", "synthetic": True}]
+        g["options"] = [*auto, *g["options"],
+                        {"key": OTHER, "label": "Other (describe)", "support": g.get("other_support", "experimental"),
+                         "synthetic": True, "needs_text": True}]
+    return data
+
+
+def app_type_of(choices: dict[str, Any], groups: list[dict[str, Any]] | None = None) -> str:
+    """The application type the other groups are shown for."""
+    groups = groups if groups is not None else options()["groups"]
+    default = next((g.get("default") for g in groups if g["key"] == APP_TYPE), APP_TYPE_FOR_OTHER)
+    app = choices.get(APP_TYPE) or default
+    return APP_TYPE_FOR_OTHER if app == OTHER else app
+
+
+def visible(item: dict[str, Any], app_type: str) -> bool:
+    """A group or option with when: {app_type: [...]} is offered only for those application types."""
+    apps = (item.get("when") or {}).get(APP_TYPE)
+    return not apps or app_type in apps
+
+
+def offered(group: dict[str, Any], app_type: str) -> list[dict[str, Any]]:
+    """The options of a group shown for this application type."""
+    return [o for o in group["options"] if visible(o, app_type)]
+
+
+def _resolve(group: dict[str, Any], key: str, other_text: str) -> dict[str, Any]:
+    """The concrete option a choice stands for (Auto and Other are turned into a stack line and skill notes)."""
+    real = {o["key"]: o for o in group["options"] if not o.get("synthetic")}
+    targets = group.get("other_skills") or []
+    if key == AUTO:
+        if group["key"] in AUTO_DECIDES:
+            stack, note = AUTO_DECIDES[group["key"]]
+            return {"key": AUTO, "label": "Auto (decided by the agents)", "stack": stack, "support": "full",
+                    "skill_notes": {s: note for s in targets}}
+        default = real[group["default"]] if group["type"] == "radio" else None
+        if default is None:
+            return {"key": AUTO, "label": "Auto", "stack": f"{group['label']}: decided by the agents", "support": "full",
+                    "skill_notes": {}}
+        notes = dict(default.get("skill_notes") or {})
+        notes["solution-architecture"] = (f"{group['label']}: the reviewer let the platform choose; {default['label']} is used. If the "
+                                          "requirements clearly need another supported option, record it as a decision so the "
+                                          "reviewer can change it at G-STACK.")
+        return {**default, "key": AUTO, "label": f"Auto ({default['label']})", "skill_notes": notes}
+    if key == OTHER:
+        text = " ".join(str(other_text or "").split())
+        if not text:
+            raise ValueError(f"{group['label']}: describe the 'Other' choice in its text box")
+        if len(text) > OTHER_MAX:
+            raise ValueError(f"{group['label']}: keep the 'Other' description under {OTHER_MAX} characters")
+        return {"key": OTHER, "label": f"Other: {text}", "stack": text, "support": group.get("other_support", "experimental"),
+                "skill_notes": {s: f"Use {text} (given by the reviewer; follow its usual conventions)." for s in targets}}
+    return real[key]
 
 
 def _agents_of() -> dict[str, list[str]]:
@@ -68,10 +156,12 @@ def _audit(store, entry: dict[str, Any]) -> None:
 
 
 def current_choices(store) -> dict[str, Any]:
+    """Saved choices, with the default for any group added to the options file after they were saved."""
+    defaults = {g["key"]: g.get("default") for g in options()["groups"]}
     saved = overlay_dir(store) / "choices.json"
     if saved.exists():
-        return json.loads(saved.read_text(encoding="utf-8"))
-    return {g["key"]: g.get("default") for g in options()["groups"]}
+        return {**defaults, **json.loads(saved.read_text(encoding="utf-8"))}
+    return defaults
 
 
 def current_stack(store) -> dict[str, Any]:
@@ -107,40 +197,51 @@ def listing(store) -> dict[str, Any]:
 
 def apply_choices(store, choices: dict[str, Any], reviewer: str) -> dict[str, Any]:
     """Radio / checkbox choices -> the run's stack.yaml and the notes appended to the affected skills (this run only)."""
-    groups = {g["key"]: g for g in options()["groups"]}
+    every = options()["groups"]
+    app = app_type_of(choices, every)
+    groups = {g["key"]: g for g in every if visible(g, app)}  # groups for another application type are ignored
+    hidden = [g["key"] for g in every if g["key"] not in groups]
     clean: dict[str, Any] = {}
+    others = {k: " ".join(str(v or "").split()) for k, v in (choices.get(OTHER) or {}).items()}
     for key, group in groups.items():
-        allowed = {o["key"] for o in group["options"]}
+        allowed = {o["key"] for o in offered(group, app)}
         value = choices.get(key, group.get("default"))
         if group["type"] == "radio":
             if value not in allowed:
-                raise ValueError(f"{group['label']}: {value!r} is not one of {sorted(allowed)}")
+                raise ValueError(f"{group['label']}: {value!r} is not one of {sorted(allowed)} (the choices offered for this "
+                                 "application type)")
             clean[key] = value
         else:
             values = list(value or [])
             bad = [v for v in values if v not in allowed]
             if bad:
-                raise ValueError(f"{group['label']}: {bad} not offered")
+                raise ValueError(f"{group['label']}: {bad} not offered for this application type")
             clean[key] = values
+    used_other = {k: others.get(k, "") for k in groups
+                  if (clean[k] == OTHER if groups[k]["type"] == "radio" else OTHER in clean[k])}
+    if used_other:
+        clean[OTHER] = used_other
     stack = yaml.safe_load(STACK_FILE.read_text(encoding="utf-8"))
+    for key in hidden:  # e.g. a desktop app has no web frontend or container runtime from the base stack
+        stack.pop(key, None)
     notes: dict[str, list[str]] = {}
     picked, experimental = [], []
     for key, group in groups.items():
-        chosen = [clean[key]] if group["type"] == "radio" else clean[key]
+        picks = {clean[key]} if group["type"] == "radio" else set(clean[key])
+        chosen = [o["key"] for o in group["options"] if o["key"] in picks]  # file order, whatever order they were clicked in
         lines = []
-        for opt in group["options"]:
-            if opt["key"] in chosen:
-                lines.append(opt["stack"])
-                picked.append(f"{group['label']}: {opt['label']}")
-                if opt.get("support") == "experimental":
-                    experimental.append(f"{group['label']}: {opt['label']}")
-                for skill, note in (opt.get("skill_notes") or {}).items():
-                    notes.setdefault(skill, []).append(f"- {group['label']} ({opt['label']}): {note}")
+        for opt in [_resolve(group, k, others.get(key, "")) for k in chosen]:
+            lines.append(opt["stack"])
+            picked.append(f"{group['label']}: {opt['label']}")
+            if opt.get("support") == "experimental":
+                experimental.append(f"{group['label']}: {opt['label']}")
+            for skill, note in (opt.get("skill_notes") or {}).items():
+                notes.setdefault(skill, []).append(f"- {group['label']} ({opt['label']}): {note}")
         if group["type"] == "radio":
             stack[key] = lines[0]
         elif lines:
             stack[key] = lines
-    stack["name"] = "custom-" + "-".join(str(clean[k]) for k in groups if groups[k]["type"] == "radio")
+    stack["name"] = "custom-" + "-".join(str(clean[k]) for k in groups if groups[k]["type"] == "radio" and k != "domain")  # technology only
     base = overlay_dir(store)
     base.mkdir(parents=True, exist_ok=True)
     before = (base / "stack.yaml").read_text(encoding="utf-8") if (base / "stack.yaml").exists() else STACK_FILE.read_text(encoding="utf-8")
@@ -258,10 +359,12 @@ def review_markdown(store, inbox_url: str = "http://127.0.0.1:7870") -> str:
     stack = data["stack"]
     lines = ["# Stack & skills", "", (f"Edit before approving: {inbox_url}/skills?run={store.run_id} (radio buttons for the stack, "
              "checkboxes for integrations and tests, and the text of every skill)."), "", "| Part | Choice |", "|---|---|"]
-    for key in ("frontend", "styling", "backend", "api", "database", "cache", "auth", "integrations", "testing", "runtime"):
+    for key in (g["key"] for g in data["options"]):  # options-file order; groups hidden for the application type are not in the stack
         if key in stack:
             value = ", ".join(stack[key]) if isinstance(stack[key], list) else stack[key]
             lines.append(f"| {key} | {value} |")
+    lines += ["", ("The business domain and compliance choices shaped the URS and requirements from the start of the run; changing "
+              "them here affects the architecture and everything after it.")]
     risky = experimental_choices(store)
     if risky:
         lines += ["", (f"**Experimental choices**: {'; '.join(risky)}. The agents are instructed for them, but some automated checks "

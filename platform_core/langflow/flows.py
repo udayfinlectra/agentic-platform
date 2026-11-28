@@ -107,12 +107,12 @@ BUGFIX_FLOW = "agentic-bug-fix"
 
 # (kind, node id, setting) along the main path; every gate gets Request Changes / Reject outcomes under it
 PIPELINES: dict[str, list[tuple[str, str, str]]] = {
-    PIPELINE_FLOW: [("stage", "s1", "S1"), ("gate", "gate_s1", "G-INTAKE"), ("stage", "s2", "S2"), ("gate", "gate_s2", "G-URS"),
+    PIPELINE_FLOW: [("prereqs", "prereqs", "P"), ("stage", "s1", "S1"), ("gate", "gate_s1", "G-INTAKE"), ("stage", "s2", "S2"), ("gate", "gate_s2", "G-URS"),
                     ("stage", "s3", "S3"), ("gate", "gate_s3", "G-REQ"), ("stage", "s3b", "S3b"), ("gate", "gate_s3b", "G-STACK"),
                     ("stage", "s4", "S4"), ("gate", "gate_s4", "G-ARCH"),
                     ("stage", "s5", "S5"), ("gate", "gate_s5", "G-PLAN"), ("phase", "build", "build"), ("phase", "deliver", "deliver"),
                     ("gate", "gate_deliver", "G-MERGE"), ("phase", "release", "release")],
-    BUGFIX_FLOW: [("stage", "s1", "S1"), ("gate", "gate_s1", "G-INTAKE"), ("stage", "s2b", "S2b"), ("gate", "gate_s2b", "G-BUG"),
+    BUGFIX_FLOW: [("prereqs", "prereqs", "P"), ("stage", "s1", "S1"), ("gate", "gate_s1", "G-INTAKE"), ("stage", "s2b", "S2b"), ("gate", "gate_s2b", "G-BUG"),
                   ("stage", "s7b", "S7b"), ("gate", "gate_s7b", "G-FIX"), ("phase", "deliver", "deliver")],
 }
 DESCRIPTIONS = {
@@ -139,6 +139,7 @@ def pipeline_flow(name: str = PIPELINE_FLOW) -> dict[str, Any]:
 
     from platform_components.agentic_platform.gate_outcome import AgenticGateOutcomeComponent
     from platform_components.agentic_platform.phase import AgenticPhaseComponent
+    from platform_components.agentic_platform.prerequisites import AgenticPrerequisitesComponent
     from platform_components.agentic_platform.run_settings import AgenticRunSettingsComponent
     from platform_components.agentic_platform.run_summary import AgenticRunSummaryComponent
     from platform_components.agentic_platform.stage import AgenticStageComponent
@@ -174,6 +175,12 @@ def pipeline_flow(name: str = PIPELINE_FLOW) -> dict[str, Any]:
                 positions[oid] = (x, 720 + i * 380)
                 graph.add_component_edge(nid, (f"branch_{outcome}", "pack"), oid)
             prev, prev_out = nid, "branch_approve"
+        elif kind == "prereqs":
+            node = AgenticPrerequisitesComponent(_id=nid)
+            graph.add_component(node)
+            positions[nid] = (x, 200)
+            graph.add_component_edge(prev, (prev_out, "pack"), nid)
+            prev, prev_out = nid, "result"
         else:
             node = AgenticStageComponent(_id=nid) if kind == "stage" else AgenticPhaseComponent(_id=nid)
             node.set(**({"stage": setting} if kind == "stage" else {"phase": setting}))

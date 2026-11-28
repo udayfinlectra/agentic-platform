@@ -37,14 +37,29 @@ def test_every_option_is_complete_and_names_real_skills():
     groups = O.options()["groups"]
     skills = {p.name for p in (O.ROOT / "skills").iterdir() if (p / "SKILL.md").exists()}
     keys = {g["key"] for g in groups}
-    assert {"frontend", "styling", "backend", "api", "database", "cache", "auth", "integrations", "testing", "runtime"} <= keys
+    apps = {o["key"] for g in groups if g["key"] == "app_type" for o in g["options"] if not o.get("synthetic")}
+    assert {"web", "enterprise", "desktop", "mobile", "api_service"} <= apps and groups[0]["key"] == "app_type"
+    assert {"app_type", "domain", "compliance", "frontend", "styling", "backend", "api", "database", "cache", "auth", "integrations", "testing",
+            "runtime"} <= keys
+    domains = {o["key"] for g in groups if g["key"] == "domain" for o in g["options"]}
+    assert {"general", "banking", "insurance", "retail", "healthcare", "education", "logistics", "saas_b2b", "ai_aggregator"} <= domains
+    assert len(domains) >= 30
+    regs = {o["key"] for g in groups if g["key"] == "compliance" for o in g["options"]}
+    assert {"gdpr", "dpdp", "hipaa", "pci", "soc2", "kyc_aml", "eu_ai_act"} <= regs
     for g in groups:
         assert g["type"] in ("radio", "checkbox")
         opts = {o["key"] for o in g["options"]}
         assert (g["default"] in opts) if g["type"] == "radio" else set(g["default"]) <= opts
+        assert (g["options"][0]["key"] == "auto") != bool(g.get("no_auto")), g["key"]  # Auto first, unless the group says no_auto
+        assert g["options"][-1]["key"] == "other" and g["options"][-1]["needs_text"]
+        assert set((g.get("when") or {}).get("app_type") or []) <= apps, g["key"]
+        assert set(g["other_skills"]) <= skills and g["other_support"] in ("full", "experimental"), g["key"]
         for o in g["options"]:
+            if o.get("synthetic"):
+                continue
             assert o["label"] and o["stack"] and o.get("support") in ("full", "experimental"), (g["key"], o["key"])
             assert set(o.get("skill_notes") or {}) <= skills, (g["key"], o["key"])
+            assert set((o.get("when") or {}).get("app_type") or []) <= apps, (g["key"], o["key"])
     labels = {o["key"] for g in groups if g["key"] == "frontend" for o in g["options"]}
     assert {"vanilla", "react", "angular", "vue", "svelte", "nextjs", "htmx"} <= labels
 
@@ -53,7 +68,7 @@ def test_choices_set_the_stack_and_add_notes_to_the_affected_skills(tmp_path, ca
     store = store_at(tmp_path)
     out = O.apply_choices(store, {"frontend": "react", "database": "sqlite", "backend": "express", "integrations": ["stripe", "twilio"]}, "lead")
     stack = O.current_stack(store)
-    assert stack["frontend"].startswith("React 18") and stack["database"].startswith("SQLite") and stack["name"].startswith("custom-react")
+    assert stack["frontend"].startswith("React 18") and stack["database"].startswith("SQLite") and stack["name"].startswith("custom-web-react")
     assert stack["integrations"] == ["payments through Stripe Checkout with signed webhooks", "SMS and WhatsApp messages through Twilio"]
     assert stack["module_roots"]["frontend"] == "frontend/"  # kept from the base stack
     ui, edited = O.skill_text(store, "frontend-ui")
@@ -164,3 +179,143 @@ async def test_inbox_stack_and_skills_editor(tmp_path, catalog):
         assert json.loads((await asyncio.to_thread(call, "/api/skills/revert", {"run": "run-ui", "reviewer": "lead", "name": "ux-spec"}))[1])["reverted"]
     finally:
         server.shutdown()
+
+
+def test_domain_and_compliance_reach_the_urs_and_requirements_writers(tmp_path, catalog):
+    store = store_at(tmp_path)
+    out = O.apply_choices(store, {"domain": "healthcare", "compliance": ["hipaa", "gdpr"]}, "lead")
+    stack = O.current_stack(store)
+    assert stack["domain"].startswith("healthcare") and stack["compliance"] == ["GDPR / UK GDPR", "HIPAA"]  # file order
+    assert "Business domain: Healthcare (providers, clinics, telehealth)" in out["picked"]
+    nfr, edited = O.skill_text(store, "nfr-elicitation")
+    assert edited and "protected health information" in nfr and "HIPAA: PHI safeguards" in nfr and "GDPR: lawful basis" in nfr
+    token = use_overlay(store.path / "overrides")
+    try:  # the URS author (S2) and the analyst (S3) get the notes, not only the later stages
+        assert "Healthcare: actors are patient" in SkillCatalog(catalog).system_prompt("a01-urs-author", "urs-scope")
+        assert "clinical records are never deleted" in SkillCatalog(catalog).system_prompt("a03-requirements", "requirements-analysis")
+    finally:
+        reset_overlay(token)
+    listed = {s["name"]: s for s in O.listing(store)["skills"]}
+    assert "S2 URS" in listed["urs-scope"]["stages"] and listed["urs-scope"]["edited"]
+    md = O.review_markdown(store)
+    assert "| domain | healthcare" in md and "| compliance | GDPR / UK GDPR, HIPAA |" in md and "shaped the URS and requirements" in md
+    O.apply_choices(store, {"domain": "ai_aggregator"}, "lead")
+    assert "routed to a model by policy" in O.skill_text(store, "requirements-analysis")[0]
+    assert "protected health information" not in O.skill_text(store, "nfr-elicitation")[0]  # the old domain's notes are gone
+
+
+def test_choices_saved_before_a_new_group_get_its_default(tmp_path, catalog):
+    store = store_at(tmp_path)
+    (store.path / "overrides").mkdir(parents=True)
+    (store.path / "overrides" / "choices.json").write_text(json.dumps({"frontend": "react"}), encoding="utf-8")
+    choices = O.current_choices(store)
+    assert choices["frontend"] == "react" and choices["domain"] == "general" and choices["compliance"] == []
+
+
+def test_auto_and_other_in_every_group(tmp_path, catalog):
+    store = store_at(tmp_path)
+    out = O.apply_choices(store, {"domain": "auto", "compliance": ["auto", "gdpr"], "frontend": "auto", "database": "other",
+                                  "auth": "other", "other": {"database": "  Oracle 23ai  ", "auth": "Okta SAML"}}, "lead")
+    stack = O.current_stack(store)
+    assert stack["domain"] == "business domain decided by the agents from the need"
+    assert stack["compliance"][0].startswith("regulations identified by the agents") and "GDPR / UK GDPR" in stack["compliance"]
+    assert stack["frontend"].startswith("HTML, CSS and vanilla")  # technical Auto = the recommended option, one for everyone
+    assert stack["database"] == "Oracle 23ai" and stack["auth"] == "Okta SAML"
+    assert "Database: Other: Oracle 23ai" in out["experimental"] and "Sign-in: Other: Okta SAML" in out["experimental"]
+    assert "Identify the industry from the need" in O.skill_text(store, "urs-scope")[0]
+    assert "Identify which regulations apply" in O.skill_text(store, "nfr-elicitation")[0]
+    assert "Use Oracle 23ai" in O.skill_text(store, "sqlalchemy-models")[0]
+    assert "record it as a decision" in O.skill_text(store, "solution-architecture")[0]
+    assert O.current_choices(store)["other"] == {"database": "Oracle 23ai", "auth": "Okta SAML"}
+    with pytest.raises(ValueError, match="describe the 'Other' choice"):
+        O.apply_choices(store, {"database": "other"}, "lead")
+    with pytest.raises(ValueError, match="under 300"):
+        O.apply_choices(store, {"database": "other", "other": {"database": "x" * 301}}, "lead")
+    labels = {g["key"]: g["options"][0]["label"] for g in O.options()["groups"]}
+    assert labels["domain"] == "Auto: let the agents decide" and labels["frontend"].startswith("Auto: recommended (HTML")
+
+
+def test_local_file_storage_options(tmp_path, catalog):
+    store = store_at(tmp_path)
+    labels = {o["key"]: o["label"] for g in O.options()["groups"] if g["key"] == "database" for o in g["options"]}
+    assert {"sqlite", "files_csv", "files_json", "files_binary"} <= set(labels) and "default" in labels["sqlite"]
+    O.apply_choices(store, {"database": "files_binary"}, "lead")
+    assert O.current_stack(store)["database"].startswith("local binary files in MessagePack")
+    repo = O.skill_text(store, "sqlalchemy-models")[0]
+    assert "msgpack" in repo and "never pickle" in repo and "temporary file and rename" in repo
+    O.apply_choices(store, {"database": "files_csv"}, "lead")
+    assert "DictReader" in O.skill_text(store, "sqlalchemy-models")[0] and "msgpack" not in O.skill_text(store, "sqlalchemy-models")[0]
+
+
+def test_low_end_machine_runtimes(tmp_path, catalog):
+    store = store_at(tmp_path)
+    keys = {o["key"]: o for g in O.options()["groups"] if g["key"] == "runtime" for o in g["options"]}
+    assert keys["compose_light"]["support"] == "full" and keys["native_light"]["support"] == "experimental"
+    out = O.apply_choices(store, {"runtime": "compose_light", "database": "sqlite"}, "lead")
+    assert "mem_limit 512m" in O.skill_text(store, "dockerize")[0] and not out["experimental"]
+    out = O.apply_choices(store, {"runtime": "native_light", "database": "files_json"}, "lead")
+    assert "run.ps1" in O.skill_text(store, "dockerize")[0] and out["experimental"] == ["Runtime: No Docker: run directly with Python (very low-end machine)"]
+
+
+def test_application_type_decides_which_groups_apply(tmp_path, catalog):
+    store = store_at(tmp_path)
+    groups = O.options()["groups"]
+    shown = {app: [g["key"] for g in groups if O.visible(g, app)] for app in ("web", "enterprise", "desktop", "mobile", "api_service")}
+    assert "frontend" in shown["web"] and "desktop_ui" not in shown["web"] and "enterprise" not in shown["web"]
+    assert {"frontend", "enterprise", "runtime"} <= set(shown["enterprise"])
+    assert {"desktop_ui", "desktop_packaging"} <= set(shown["desktop"]) and not {"frontend", "styling", "runtime", "cache"} & set(shown["desktop"])
+    assert "mobile_ui" in shown["mobile"] and "frontend" not in shown["mobile"] and "runtime" in shown["mobile"]
+    assert "frontend" not in shown["api_service"] and "backend" in shown["api_service"]
+    assert all({"domain", "compliance", "backend", "database", "auth", "testing"} <= set(keys) for keys in shown.values())
+    backend = next(g for g in groups if g["key"] == "backend")
+    assert "embedded" in [o["key"] for o in O.offered(backend, "desktop")] and "embedded" not in [o["key"] for o in O.offered(backend, "web")]
+
+    out = O.apply_choices(store, {"app_type": "desktop", "desktop_ui": "qt", "backend": "embedded", "database": "files_json",
+                                  "frontend": "react", "runtime": "kubernetes"}, "lead")  # web-only picks are ignored for a desktop app
+    stack = O.current_stack(store)
+    assert stack["app_type"].startswith("desktop application") and stack["desktop_ui"].startswith("Python desktop app with Qt")
+    assert stack["desktop_packaging"].startswith("MSIX") and stack["backend"].startswith("no server")
+    assert "frontend" not in stack and "runtime" not in stack and "cache" not in stack  # removed from the base stack too
+    assert stack["name"].startswith("custom-desktop-qt-msix")
+    assert "frontend" not in out["choices"] and "runtime" not in out["choices"]
+    assert "PySide6" in O.skill_text(store, "frontend-ui")[0] and "instead of a container image" in O.skill_text(store, "dockerize")[0]
+    assert "Application type: Desktop application (Windows / macOS / Linux)" in out["experimental"]
+    assert "| desktop_ui |" in O.review_markdown(store) and "| frontend |" not in O.review_markdown(store)
+
+    out = O.apply_choices(store, {"app_type": "enterprise", "enterprise": ["sso", "multitenant"]}, "lead")
+    stack = O.current_stack(store)
+    assert stack["frontend"].startswith("HTML, CSS and vanilla") and "desktop_ui" not in stack
+    assert stack["enterprise"][0].startswith("single sign-on") and "tenant id" in O.skill_text(store, "data-modeling")[0]
+    assert "PySide6" not in O.skill_text(store, "frontend-ui")[0]  # notes from the desktop choice are gone
+
+    with pytest.raises(ValueError, match="offered for this application type"):
+        O.apply_choices(store, {"app_type": "web", "backend": "embedded"}, "lead")
+    assert not any(o["key"] == "auto" for o in groups[0]["options"])  # the application type is always the reviewer's choice
+    O.apply_choices(store, {"app_type": "other", "other": {"app_type": "browser extension"}}, "lead")
+    assert O.current_stack(store)["app_type"] == "browser extension" and "frontend" in O.current_stack(store)  # Other: web groups
+
+
+def test_langflow_run_settings_follow_the_application_type():
+    pytest.importorskip("lfx")
+    from platform_components.agentic_platform.run_settings import AgenticRunSettingsComponent, _choice_inputs
+
+    comp = AgenticRunSettingsComponent()
+    cfg = {i.name: {"show": i.show, "options": getattr(i, "options", None), "value": i.value} for i in _choice_inputs()}
+    assert cfg["stack_frontend"]["show"] and not cfg["stack_desktop_ui"]["show"] and not cfg["stack_enterprise"]["show"]
+    assert not any(o.startswith("No server") for o in cfg["stack_backend"]["options"])  # desktop-only option hidden for web
+    assert not any(o.startswith("Auto") for o in cfg["stack_app_type"]["options"])
+    desktop = next(o for o in cfg["stack_app_type"]["options"] if o.startswith("Desktop"))
+    cfg["stack_runtime"]["value"] = next(o for o in cfg["stack_runtime"]["options"] if o.startswith("Kubernetes"))
+    out = comp.update_build_config(cfg, desktop, "stack_app_type")
+    assert out["stack_desktop_ui"]["show"] and out["stack_desktop_packaging"]["show"]
+    assert not out["stack_frontend"]["show"] and not out["stack_runtime"]["show"] and not out["stack_cache"]["show"]
+    embedded = next(o for o in out["stack_backend"]["options"] if o.startswith("No server"))
+    for name, field in out.items():
+        setattr(comp, name, field["value"])
+    comp.stack_app_type, comp.stack_backend = desktop, embedded
+    chosen = comp._choices()
+    assert chosen["app_type"] == "desktop" and chosen["backend"] == "embedded" and chosen["desktop_ui"] == "electron"
+    assert "frontend" not in chosen and "runtime" not in chosen
+    web = next(o for o in cfg["stack_app_type"]["options"] if o.startswith("Web"))
+    out = comp.update_build_config(out, web, "stack_app_type")  # back to web: the desktop-only backend goes back to the default
+    assert out["stack_backend"]["value"].startswith("FastAPI") and out["stack_frontend"]["show"] and not out["stack_desktop_ui"]["show"]

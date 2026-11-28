@@ -1,0 +1,184 @@
+# Prerequisites (blueprint stage P): what each phase needs, how it is checked, how auto mode installs it, and the manual steps.
+# Read by platform_core.prereqs (CLI: python -m platform_core.prereqs; Langflow: the Prerequisites node, Run Settings -> setup mode).
+#
+# check:  python (min version) · command (exit 0, optional version regex) · tool (platform_core.tools.tool_command) ·
+#         file · env (names set in .env or the environment; values never read) · packages (the platform venv) · writable
+# auto:   winget · pip_tools (own venv) · pip_platform (requirements.txt into .venv) · docker_pull · copy · mkdir · start · none
+#         none = never automated (secrets, accounts, administrator rights, restarts): only the manual steps are given
+# Auto mode installs from winget (Microsoft's package source), PyPI and Docker Hub official images, and accepts the package
+# licence terms on your behalf when you choose it.
+
+items:
+  # ---- design (S1-S5): needed to start --------------------------------------------------------
+  - key: python
+    label: Python 3.13
+    phase: design
+    required: true
+    check: {python: "3.13"}
+    auto: {winget: Python.Python.3.13}
+    manual: ["winget install --id Python.Python.3.13 --exact", "py -3.13 --version"]
+  - key: venv
+    label: Platform packages (.venv)
+    phase: design
+    required: true
+    check: {packages: true}
+    auto: {pip_platform: requirements.txt}
+    manual: ["py -3.13 -m venv .venv", ".\\.venv\\Scripts\\python.exe -m pip install -r requirements.txt"]
+  - key: env_file
+    label: Settings file (.env)
+    phase: design
+    required: true
+    check: {file: .env}
+    auto: {copy: [.env.example, .env]}
+    manual: ["Copy-Item .env.example .env"]
+  - key: llm_key
+    label: LLM API key in .env
+    phase: design
+    required: true
+    check: {env: [ANTHROPIC_API_KEY]}
+    auto: {none: "an API key is a secret: create it in your provider account and paste it into .env yourself"}
+    manual: ["notepad .env   # set ANTHROPIC_API_KEY=... (or the key of the vendor config/llm.yaml uses)"]
+  - key: langflow_signin
+    label: Langflow sign-in (admin password or auto-login)
+    phase: design
+    required: false
+    check: {env_any: [LANGFLOW_SUPERUSER_PASSWORD, LANGFLOW_AUTO_LOGIN]}
+    auto: {none: "the admin password is a secret: set it in .env yourself"}
+    manual: ["notepad .env   # set LANGFLOW_SUPERUSER and LANGFLOW_SUPERUSER_PASSWORD (or LANGFLOW_AUTO_LOGIN=True)"]
+  - key: git
+    label: Git
+    phase: design
+    required: true
+    check: {command: [git, --version], version: "git version (\\d+)\\.(\\d+)", min: "2.40"}
+    auto: {winget: Git.Git}
+    manual: ["winget install --id Git.Git --exact", "git --version"]
+  - key: git_identity
+    label: Git name and email
+    phase: build
+    required: true
+    check: {command: [git, config, user.email]}
+    auto: {none: "your name and email are personal data: set them yourself"}
+    manual: ["git config --global user.name \"Your Name\"", "git config --global user.email \"you@example.com\""]
+  - key: gh
+    label: GitHub CLI
+    phase: delivery
+    required: false
+    check: {command: [gh, --version]}
+    auto: {winget: GitHub.cli}
+    manual: ["winget install --id GitHub.cli --exact"]
+  - key: gh_auth
+    label: GitHub CLI signed in (only to push and open pull requests)
+    phase: delivery
+    required: false
+    check: {command: [gh, auth, status]}
+    auto: {none: "signing in to GitHub is your account: run it yourself"}
+    manual: ["gh auth login --web"]
+
+  # ---- delivery (S11-S15): Docker and scanners --------------------------------------------------
+  - key: wsl
+    label: WSL 2 (needed by Docker Desktop)
+    phase: delivery
+    required: true
+    check: {command: [wsl, --status]}
+    auto: {none: "installing WSL needs administrator rights and a restart"}
+    manual: ["# in PowerShell opened as Administrator:", "wsl --install --no-distribution", "# then restart Windows"]
+  - key: docker
+    label: Docker Desktop
+    phase: delivery
+    required: true
+    check: {command: [docker, --version]}
+    auto: {winget: Docker.DockerDesktop, admin: true}
+    manual: ["# in PowerShell opened as Administrator:", "winget install --id Docker.DockerDesktop --exact", "# sign out and in (or restart), then start Docker Desktop once and accept its terms"]
+  - key: docker_running
+    label: Docker engine running (Linux containers)
+    phase: delivery
+    required: true
+    check: {command: [docker, info, --format, "{{.OSType}}"], expect: linux}
+    auto: {start: "C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe"}
+    manual: ["Start-Process \"C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe\"", "# wait for 'Engine running'; if it says Windows containers: tray icon -> Switch to Linux containers", "docker info --format \"{{.OSType}}\"   # should print linux"]
+  - key: bandit
+    label: bandit (Python security scanner)
+    phase: delivery
+    required: false
+    check: {tool: bandit}
+    auto: {pip_tools: bandit}
+    manual: ["powershell -ExecutionPolicy Bypass -File scripts\\install-tools.ps1 -Only bandit"]
+  - key: semgrep
+    label: semgrep (code scanner)
+    phase: delivery
+    required: false
+    check: {tool: semgrep}
+    auto: {pip_tools: semgrep}
+    manual: ["powershell -ExecutionPolicy Bypass -File scripts\\install-tools.ps1 -Only semgrep"]
+  - key: gitleaks
+    label: gitleaks (secret scanner)
+    phase: delivery
+    required: false
+    check: {tool: gitleaks}
+    auto: {winget: Gitleaks.Gitleaks}
+    manual: ["winget install --id Gitleaks.Gitleaks --exact"]
+  - key: trivy
+    label: trivy (dependency and image scanner)
+    phase: delivery
+    required: false
+    check: {tool: trivy}
+    auto: {winget: AquaSecurity.Trivy}
+    manual: ["winget install --id AquaSecurity.Trivy --exact"]
+  - key: k6
+    label: k6 (load tests)
+    phase: delivery
+    required: false
+    check: {tool: k6}
+    auto: {winget: GrafanaLabs.k6}
+    manual: ["winget install --id GrafanaLabs.k6 --exact"]
+  - key: zap
+    label: OWASP ZAP image (security scan of the running app)
+    phase: delivery
+    required: false
+    check: {command: [docker, image, inspect, zaproxy/zap-stable]}
+    auto: {docker_pull: zaproxy/zap-stable}
+    manual: ["docker pull zaproxy/zap-stable"]
+
+  # ---- release (S16-S19): Terraform with Docker, CI/CD checks -----------------------------------
+  - key: terraform
+    label: Terraform 1.9 or later
+    phase: release
+    required: true
+    check: {command: [terraform, -version], version: "v(\\d+)\\.(\\d+)", min: "1.9"}
+    auto: {winget: Hashicorp.Terraform}
+    manual: ["winget install --id Hashicorp.Terraform --exact", "terraform -version"]
+  - key: state_dir
+    label: Terraform state folder
+    phase: release
+    required: true
+    check: {writable: "D:\\GIT\\.agentic-state"}
+    auto: {mkdir: "D:\\GIT\\.agentic-state"}
+    manual: ["New-Item -ItemType Directory -Force D:\\GIT\\.agentic-state"]
+  - key: tflint
+    label: tflint (Terraform linter)
+    phase: release
+    required: false
+    check: {tool: tflint}
+    auto: {winget: TerraformLinters.tflint}
+    manual: ["winget install --id TerraformLinters.tflint --exact"]
+  - key: checkov
+    label: checkov (infrastructure scanner)
+    phase: release
+    required: false
+    check: {tool: checkov}
+    auto: {pip_tools: checkov}
+    manual: ["powershell -ExecutionPolicy Bypass -File scripts\\install-tools.ps1 -Only checkov"]
+  - key: actionlint
+    label: actionlint (GitHub Actions linter)
+    phase: release
+    required: false
+    check: {tool: actionlint}
+    auto: {winget: rhysd.actionlint}
+    manual: ["winget install --id rhysd.actionlint --exact"]
+  - key: act
+    label: act (GitHub Actions dry run)
+    phase: release
+    required: false
+    check: {tool: act}
+    auto: {winget: nektos.act}
+    manual: ["winget install --id nektos.act --exact"]

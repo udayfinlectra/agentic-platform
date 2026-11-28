@@ -47,6 +47,12 @@ powershell -ExecutionPolicy Bypass -File scripts\start-langflow.ps1
 .\.venv\Scripts\python.exe -m platform_core.preflight
 ```
 
+To set up what is missing, get the PowerShell steps (`--mode manual`) or let the platform install it (`--mode auto`; keys, sign-ins and administrator steps stay manual). The Langflow Run Settings node has the same choice (*Prerequisites setup*):
+
+```powershell
+.\.venv\Scripts\python.exe -m platform_core.prereqs --mode manual --phase all
+```
+
 **6. Approval Inbox (optional)**, to answer gates in the browser at http://127.0.0.1:7870 instead of the terminal:
 
 ```powershell

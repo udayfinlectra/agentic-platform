@@ -15,8 +15,9 @@ approval records and artifact-hash check are unchanged. The server only listens 
 
 ### Stack & skills editor (G-STACK)
 
-`/skills?run=<run-id>` shows the run's stack as radio buttons (one choice) and checkboxes (several) from
-`patterns/stack_options.yaml`, and every SKILL.md the later stages use, editable. Choices write `runs/<id>/overrides/stack.yaml` and
+`/skills?run=<run-id>` shows the run's application type, domain, compliance and stack as radio buttons (one choice) and checkboxes
+(several) from `patterns/stack_options.yaml`, and every SKILL.md the later stages use, editable. Changing the application type
+shows only the groups and options for it; hidden groups are not sent. "Other (describe)" opens a text box. Choices write `runs/<id>/overrides/stack.yaml` and
 add notes to the affected skills; skill edits write `runs/<id>/overrides/skills/<name>/SKILL.md` (this run) or the catalog (version
 bump plus agent pins). The agents use the run's versions automatically (`skills.use_overlay`); calls made with an edited skill are
 marked "edited for this run".
@@ -75,6 +76,28 @@ What each adds:
 
 Tests never depend on what is installed: `tests/conftest.py` makes every external tool look missing unless a test marks it
 with `@pytest.mark.tools(...)`.
+
+## Prerequisites setup (stage P: check, auto, manual)
+
+`config/prerequisites.yaml` lists what each phase needs (design, build, delivery, release; each phase includes the earlier ones),
+how to check it and how to install it. `platform_core/prereqs.py` runs it from the command line or from the **P** node in Langflow
+(Run Settings → *Prerequisites setup*):
+
+```powershell
+.\.venv\Scripts\python.exe -m platform_core.prereqs --mode check --phase all
+.\.venv\Scripts\python.exe -m platform_core.prereqs --mode manual --phase delivery --out prereqs.md
+.\.venv\Scripts\python.exe -m platform_core.prereqs --mode auto --phase release
+```
+
+| Mode | Does |
+|---|---|
+| check | reports each item as ok or missing, with the version found (older than the minimum counts as missing) |
+| manual | the report plus the PowerShell command and steps for every missing item |
+| auto | installs missing items one by one (winget, PyPI tools in the tools venv, Docker image pulls, copy `.env.example`, create folders, start Docker Desktop) and checks again; asks first unless `--yes` |
+
+Secrets (API keys), accounts and sign-ins (`gh auth login`, Langflow), and steps that need an administrator or a restart (Docker
+Desktop, WSL) are never automated; they always come back as manual steps. Checks read environment variable names only, never
+their values.
 
 ## Local deployment prerequisites (preflight)
 
