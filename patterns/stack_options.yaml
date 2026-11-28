@@ -1,0 +1,322 @@
+# Stack choices: shown as dropdowns / multi-selects on the Langflow Run Settings node and as radio buttons / checkboxes at
+# G-STACK (Approval Inbox -> Stack & skills). type radio = pick one, checkbox = pick any.
+# Each option sets a line of the run's stack (what A18 designs within) and adds notes to the skills it affects (that run only).
+#
+# support: full          generated, checked and tested by the platform today
+#          experimental  the agents get the right instructions and the design is made for it, but some automated checks or
+#                        the test run (S12 runs pytest) may not cover it yet; G-STACK warns about it
+# Adding or changing an option is a reviewed change to this file.
+
+groups:
+  - key: frontend
+    label: UI framework
+    type: radio
+    default: vanilla
+    options:
+      - {key: vanilla, label: "HTML, CSS and vanilla JavaScript (no build step)", support: full,
+         stack: "HTML, CSS and vanilla JavaScript served by the backend (no build step)"}
+      - key: react
+        label: React 18 + Vite (TypeScript)
+        support: full
+        stack: React 18 with Vite and TypeScript, built to static files served by the backend
+        skill_notes:
+          frontend-ui: Build the screens as React 18 function components in TypeScript (.tsx) with Vite and React Router; one component per screen; package.json and vite.config.ts stay in the frontend component path.
+          api-client: Write a typed TypeScript API module (fetch, async/await) with one function per endpoint and types from the OpenAPI document; components call only these functions.
+          dockerize: Build the frontend with Node 20 (npm ci && npm run build) in a first image stage and serve dist/ from the backend.
+      - key: nextjs
+        label: Next.js 14 (React, static export)
+        support: experimental
+        stack: Next.js 14 (React, TypeScript) exported as static files served by the backend
+        skill_notes:
+          frontend-ui: Build the screens with Next.js 14 App Router in TypeScript using static export (output 'export'); no server-side API routes, all data through the backend API.
+          api-client: Write a typed TypeScript API module with one function per endpoint.
+          dockerize: Build the Next.js static export with Node 20 in a first stage and serve the out/ folder from the backend.
+      - key: angular
+        label: Angular 17 (TypeScript)
+        support: full
+        stack: Angular 17 (TypeScript, standalone components), built to static files served by the backend
+        skill_notes:
+          frontend-ui: Build the screens as Angular 17 standalone components with the Angular router; one component per screen.
+          api-client: Write an Angular service per API area using HttpClient, one method per endpoint, typed from the OpenAPI document.
+          dockerize: Build the Angular app with Node 20 (ng build) in a first stage and serve the dist folder from the backend.
+      - key: vue
+        label: Vue 3 + Vite
+        support: full
+        stack: Vue 3 with Vite (Composition API), built to static files served by the backend
+        skill_notes:
+          frontend-ui: Build the screens as Vue 3 single-file components (.vue, Composition API) with Vite and Vue Router.
+          api-client: Write one API module with an async function per endpoint; components call only these.
+          dockerize: Build the Vue app with Node 20 in a first stage and serve dist/ from the backend.
+      - key: svelte
+        label: Svelte 4 + Vite
+        support: full
+        stack: Svelte 4 with Vite, built to static files served by the backend
+        skill_notes:
+          frontend-ui: Build the screens as Svelte components (.svelte) with Vite and a small client-side router.
+          api-client: Write one API module with an async function per endpoint.
+          dockerize: Build the Svelte app with Node 20 in a first stage and serve dist/ from the backend.
+      - key: htmx
+        label: Server-rendered templates + htmx
+        support: full
+        stack: server-rendered Jinja2 templates with htmx for partial updates (no build step)
+        skill_notes:
+          frontend-ui: Render screens with Jinja2 templates served by the backend and use htmx attributes (hx-get, hx-post, hx-target) that call the API endpoints; keep templates in the frontend component path.
+
+  - key: styling
+    label: Styling
+    type: radio
+    default: css
+    options:
+      - {key: css, label: Plain CSS, support: full, stack: plain CSS}
+      - key: tailwind
+        label: Tailwind CSS
+        support: full
+        stack: Tailwind CSS
+        skill_notes: {frontend-ui: "Style with Tailwind CSS utility classes; configure Tailwind in the frontend component path."}
+      - key: bootstrap
+        label: Bootstrap 5
+        support: full
+        stack: Bootstrap 5
+        skill_notes: {frontend-ui: "Style with Bootstrap 5 components and grid; no custom CSS framework."}
+      - key: material
+        label: Material UI / Angular Material
+        support: full
+        stack: Material Design components (MUI for React, Angular Material for Angular, Vuetify for Vue)
+        skill_notes: {frontend-ui: "Use the Material Design component library that matches the chosen UI framework."}
+
+  - key: backend
+    label: Backend
+    type: radio
+    default: fastapi
+    options:
+      - {key: fastapi, label: "FastAPI (Python 3.13) + SQLAlchemy 2", support: full,
+         stack: "FastAPI 0.1xx on Python 3.13, SQLAlchemy 2, Alembic migrations, pytest"}
+      - key: django
+        label: Django 5 + Django REST Framework (Python)
+        support: experimental
+        stack: Django 5 with Django REST Framework on Python 3.13, Django ORM and migrations, pytest-django
+        skill_notes:
+          fastapi-backend: Use Django REST Framework instead of FastAPI (viewsets, serializers, routers) with the same endpoint paths and methods.
+          sqlalchemy-models: Use Django ORM models instead of SQLAlchemy.
+          db-migrations: Use Django migrations instead of Alembic.
+      - key: flask
+        label: Flask 3 (Python)
+        support: experimental
+        stack: Flask 3 on Python 3.13 with SQLAlchemy 2 and Alembic, pytest
+        skill_notes:
+          fastapi-backend: Use Flask 3 blueprints instead of FastAPI with the same endpoint paths and methods; validate input with pydantic.
+      - key: express
+        label: Node.js 20 + Express (TypeScript)
+        support: experimental
+        stack: Node.js 20 with Express and TypeScript, Prisma ORM, Jest tests
+        skill_notes:
+          fastapi-backend: Use Express with TypeScript instead of FastAPI (one router per component) with the same endpoint paths and methods.
+          sqlalchemy-models: Use Prisma schema models instead of SQLAlchemy.
+          db-migrations: Use Prisma migrations instead of Alembic.
+          test-authoring: Write Jest tests in TypeScript instead of pytest.
+      - key: nestjs
+        label: NestJS 10 (TypeScript)
+        support: experimental
+        stack: NestJS 10 (TypeScript) with TypeORM, Jest tests
+        skill_notes:
+          fastapi-backend: Use NestJS controllers and services instead of FastAPI with the same endpoint paths and methods.
+          sqlalchemy-models: Use TypeORM entities instead of SQLAlchemy.
+          test-authoring: Write Jest tests in TypeScript instead of pytest.
+      - key: spring
+        label: Java 21 + Spring Boot 3
+        support: experimental
+        stack: Java 21 with Spring Boot 3, Spring Data JPA, Flyway migrations, JUnit 5
+        skill_notes:
+          fastapi-backend: Use Spring Boot REST controllers instead of FastAPI with the same endpoint paths and methods.
+          sqlalchemy-models: Use JPA entities instead of SQLAlchemy.
+          db-migrations: Use Flyway SQL migrations instead of Alembic.
+          test-authoring: Write JUnit 5 tests instead of pytest.
+      - key: dotnet
+        label: .NET 8 ASP.NET Core
+        support: experimental
+        stack: .NET 8 ASP.NET Core minimal APIs with Entity Framework Core, xUnit tests
+        skill_notes:
+          fastapi-backend: Use ASP.NET Core minimal APIs instead of FastAPI with the same endpoint paths and methods.
+          sqlalchemy-models: Use Entity Framework Core entities instead of SQLAlchemy.
+          db-migrations: Use EF Core migrations instead of Alembic.
+          test-authoring: Write xUnit tests instead of pytest.
+      - key: go
+        label: Go 1.22 + Gin
+        support: experimental
+        stack: Go 1.22 with Gin, GORM and go test
+        skill_notes:
+          fastapi-backend: Use Gin handlers instead of FastAPI with the same endpoint paths and methods.
+          sqlalchemy-models: Use GORM models instead of SQLAlchemy.
+          test-authoring: Write go test tests instead of pytest.
+
+  - key: api
+    label: API style
+    type: radio
+    default: rest
+    options:
+      - {key: rest, label: "REST with JSON (OpenAPI 3.1)", support: full, stack: "REST with JSON bodies, documented as OpenAPI 3.1"}
+      - key: graphql
+        label: GraphQL
+        support: experimental
+        stack: GraphQL API (schema-first) next to a REST health endpoint
+        skill_notes:
+          api-design: Design the endpoints as GraphQL queries and mutations; still list each as an endpoint entry with its operation name as the path.
+          fastapi-backend: Expose the operations through a GraphQL schema (Strawberry for Python) at /api/graphql.
+      - key: grpc
+        label: gRPC (internal) + REST gateway
+        support: experimental
+        stack: gRPC services for internal calls with a REST JSON gateway for the UI
+        skill_notes:
+          api-design: Keep the REST endpoints for the UI; note internal gRPC services where components call each other.
+
+  - key: database
+    label: Database
+    type: radio
+    default: postgresql
+    options:
+      - {key: postgresql, label: PostgreSQL 16, support: full, stack: "PostgreSQL 16 in Docker (SQLite for unit tests)"}
+      - key: mysql
+        label: MySQL 8
+        support: full
+        stack: MySQL 8 in Docker (SQLite for unit tests)
+        skill_notes:
+          sqlalchemy-models: Target MySQL 8 (utf8mb4, explicit string lengths, no PostgreSQL-only types).
+          dockerize: Use the mysql:8 image for the database service with a named volume.
+      - key: mariadb
+        label: MariaDB 11
+        support: full
+        stack: MariaDB 11 in Docker (SQLite for unit tests)
+        skill_notes:
+          sqlalchemy-models: Target MariaDB 11 (utf8mb4, explicit string lengths).
+          dockerize: Use the mariadb:11 image for the database service with a named volume.
+      - key: sqlserver
+        label: Microsoft SQL Server 2022
+        support: experimental
+        stack: Microsoft SQL Server 2022 in Docker
+        skill_notes:
+          sqlalchemy-models: Target SQL Server (pyodbc driver, NVARCHAR for text).
+          dockerize: Use the mcr.microsoft.com/mssql/server:2022-latest image pinned to a tag, with the SA password from the environment by name.
+      - key: sqlite
+        label: SQLite (single file)
+        support: full
+        stack: SQLite file database stored in a mounted volume (no database container)
+        skill_notes:
+          sqlalchemy-models: Target SQLite; avoid PostgreSQL-only types (JSON instead of JSONB, no ARRAY); enable foreign keys on connect.
+          db-migrations: Write Alembic migrations that run on SQLite (batch mode for ALTER TABLE).
+          deployment-architecture: There is no database service; the app container keeps the SQLite file in a named volume.
+          dockerize: No database service in compose.yaml; mount a named volume for the SQLite file and set DATABASE_URL=sqlite:////data/app.db.
+      - key: mongodb
+        label: MongoDB 7
+        support: experimental
+        stack: MongoDB 7 in Docker (document store)
+        skill_notes:
+          data-modeling: Model collections and documents instead of tables; still list each collection as an entity with its fields.
+          sqlalchemy-models: Use Beanie (async ODM for MongoDB) document models instead of SQLAlchemy.
+          db-migrations: Write index and seed scripts instead of Alembic migrations.
+
+  - key: cache
+    label: Cache / queue
+    type: checkbox
+    default: []
+    options:
+      - key: redis
+        label: Redis cache
+        support: full
+        stack: Redis for caching and sessions
+        skill_notes: {deployment-architecture: "Add a redis service (image pinned to a tag) used for caching and sessions."}
+      - key: queue
+        label: Background jobs (Celery / RQ with Redis)
+        support: experimental
+        stack: background jobs through a Redis-backed queue
+        skill_notes: {solution-architecture: "Add a worker component for slow tasks (email, exports) fed by a Redis-backed queue."}
+
+  - key: auth
+    label: Sign-in
+    type: radio
+    default: session
+    options:
+      - {key: session, label: Session cookie with roles, support: full, stack: "session cookie with role-based access in the backend"}
+      - key: jwt
+        label: JWT bearer tokens with roles
+        support: full
+        stack: JWT bearer tokens (short-lived access token, refresh token) with role-based access in the backend
+        skill_notes:
+          middleware-security: Authenticate with JWT bearer tokens (key from the environment by name), short expiry, a refresh endpoint, roles in claims.
+          api-client: Send the access token in the Authorization header and refresh it once on a 401.
+      - key: oidc
+        label: OAuth 2.0 / OpenID Connect (Keycloak, Auth0, Entra ID, Google)
+        support: full
+        stack: OpenID Connect sign-in with an external identity provider (authorization code with PKCE), roles from claims
+        skill_notes:
+          middleware-security: Sign in with OpenID Connect (authorization code + PKCE); validate ID tokens against the provider's JWKS; issuer, client id and secret from the environment by name.
+      - key: apikey
+        label: API keys (service-to-service)
+        support: full
+        stack: API keys in a request header for service clients
+        skill_notes: {middleware-security: "Authenticate API clients with hashed API keys sent in an X-API-Key header; keys never logged."}
+      - key: none
+        label: No sign-in (single user, local only)
+        support: full
+        stack: no sign-in (single user on this machine)
+        skill_notes: {middleware-security: "There is no sign-in; still validate input, set security headers and bind to localhost by default."}
+
+  - key: integrations
+    label: Third-party integrations
+    type: checkbox
+    default: []
+    options:
+      - {key: stripe, label: "Payments: Stripe", support: full, stack: "payments through Stripe Checkout with signed webhooks"}
+      - {key: razorpay, label: "Payments: Razorpay", support: full, stack: "payments through Razorpay Checkout with signed webhooks"}
+      - {key: paypal, label: "Payments: PayPal", support: full, stack: "payments through PayPal Checkout with signed webhooks"}
+      - {key: sendgrid, label: "Email: SendGrid", support: full, stack: "transactional email through SendGrid"}
+      - {key: ses, label: "Email: Amazon SES", support: full, stack: "transactional email through Amazon SES"}
+      - {key: smtp, label: "Email: SMTP server", support: full, stack: "email through an SMTP server"}
+      - {key: twilio, label: "SMS / WhatsApp: Twilio", support: full, stack: "SMS and WhatsApp messages through Twilio"}
+      - {key: msg91, label: "SMS: MSG91", support: full, stack: "SMS through MSG91"}
+      - {key: googlemaps, label: "Maps: Google Maps", support: full, stack: "maps and geocoding through Google Maps Platform"}
+      - {key: mapbox, label: "Maps: Mapbox", support: full, stack: "maps and geocoding through Mapbox"}
+      - {key: s3, label: "File storage: Amazon S3 / S3-compatible", support: full, stack: "file storage in Amazon S3 or an S3-compatible store"}
+      - {key: azureblob, label: "File storage: Azure Blob", support: full, stack: "file storage in Azure Blob Storage"}
+      - {key: fcm, label: "Push notifications: Firebase Cloud Messaging", support: full, stack: "push notifications through Firebase Cloud Messaging"}
+      - {key: llm, label: "AI: LLM API (Claude, OpenAI, Gemini)", support: full, stack: "an LLM API called through a provider-agnostic gateway"}
+
+  - key: testing
+    label: Extra tests
+    type: checkbox
+    default: []
+    options:
+      - key: playwright
+        label: Browser end-to-end tests (Playwright)
+        support: full
+        stack: browser end-to-end tests with Playwright
+        skill_notes: {test-authoring: "Also write Playwright end-to-end tests (pytest-playwright) for the main user journeys under tests/<component>/e2e/."}
+      - key: cypress
+        label: Browser end-to-end tests (Cypress)
+        support: experimental
+        stack: browser end-to-end tests with Cypress
+        skill_notes: {test-authoring: "Also write Cypress end-to-end tests for the main user journeys under tests/<component>/e2e/."}
+      - key: a11y
+        label: Accessibility checks (axe)
+        support: full
+        stack: automated accessibility checks with axe-core
+        skill_notes: {test-authoring: "Add axe-core accessibility checks for each screen (WCAG 2.2 AA)."}
+      - key: contract
+        label: Consumer contract tests (Pact)
+        support: experimental
+        stack: consumer-driven contract tests with Pact
+      - key: load
+        label: Load test script (k6)
+        support: full
+        stack: a k6 load test for the main GET endpoints
+
+  - key: runtime
+    label: Runtime
+    type: radio
+    default: compose
+    options:
+      - {key: compose, label: "Docker Compose on this machine", support: full, stack: "Docker Compose (local), images built from a Dockerfile per service"}
+      - key: kubernetes
+        label: Kubernetes manifests (local cluster)
+        support: experimental
+        stack: Kubernetes manifests for a local cluster (kind or Docker Desktop), images built from a Dockerfile per service
+        skill_notes: {deployment-architecture: "Describe each service as a Kubernetes Deployment and Service; local cluster only."}

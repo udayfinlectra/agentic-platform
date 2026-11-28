@@ -106,7 +106,7 @@ async def test_plan_lineage_usage_and_progress(tmp_path):
     N.record_previous(s1, graph({"gate_s1:lf-1": {"action_id": "approve", "reviewer": "po"}}), caller)
     assert "| S1 | Intake | G-INTAKE | approved |" in N.run_plan_table(store)
     assert "intake_approved" in N.lineage_table(store) and "r1 approve by po" in N.lineage_table(store)
-    assert N.overall_progress(store, "delivery").startswith("Overall ▓") and "1 of 8 stages done" in N.overall_progress(store, "delivery")
+    assert N.overall_progress(store, "delivery").startswith("Overall ▓") and "1 of 9 stages done" in N.overall_progress(store, "delivery")
     assert N.bar(1, 4, width=8) == "▓▓░░░░░░ 25%"
 
 
@@ -206,7 +206,7 @@ async def test_runs_overview_for_the_inbox_side_bar(tmp_path):
         {"run_id": "run-side", "agent_id": "a11-intake", "cost_usd": 0.02, "usage": {"input_tokens": 900, "output_tokens": 120}}) + "\n",
         encoding="utf-8")
     [ov] = N.runs_overview(tmp_path / "runs")
-    assert ov["run_id"] == "run-side" and ov["done"] == 1 and ov["total"] == 8
+    assert ov["run_id"] == "run-side" and ov["done"] == 1 and ov["total"] == 9
     assert ov["stages"][0] == {"stage": "S1", "title": "Intake", "status": "done"} and ov["stages"][1]["status"] == "todo"
     assert ov["usage"][0]["stage"] == "S1" and ov["total_usage"]["input"] == 900 and ov["total_usage"]["cost"] == 0.02
     assert store.run_id == "run-side"

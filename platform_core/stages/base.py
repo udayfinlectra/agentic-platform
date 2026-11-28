@@ -25,7 +25,7 @@ class SkillRunner:
         check = check_contract(spec.output_contract, result.data)
         if not check.ok:
             raise ValueError(f"{skill} output breaks {spec.output_contract}: {'; '.join(check.errors[:3])}")
-        calls.append(f"{agent}/{skill}@{spec.version} via {result.provider}/{result.model}")
+        calls.append(f"{agent}/{skill}@{spec.version}{' (edited for this run)' if spec.edited else ''} via {result.provider}/{result.model}")
         return result.data, result.cost_usd
 
 

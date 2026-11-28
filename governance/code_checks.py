@@ -69,8 +69,13 @@ def check_bundle(bundle: dict[str, Any], scope: list[str]) -> list[CheckResult]:
     return results
 
 
+# Backend source in any language the stack options offer (route check), and UI files of every offered frontend (UI call check)
+SOURCE_SUFFIXES = (".py", ".ts", ".js", ".java", ".kt", ".cs", ".go")
+UI_SUFFIXES = (".js", ".jsx", ".ts", ".tsx", ".vue", ".svelte", ".html")
+
+
 def check_routes(bundle: dict[str, Any], endpoints: list[dict[str, Any]]) -> CheckResult:
-    code = "\n".join(f["content"] for f in bundle["files"] if f["path"].endswith(".py"))
+    code = "\n".join(f["content"] for f in bundle["files"] if f["path"].endswith(SOURCE_SUFFIXES))
     missing = []
     for ep in endpoints:
         tail = ep["path"]
@@ -88,7 +93,7 @@ def check_ui_calls(bundle: dict[str, Any], endpoints: list[dict[str, Any]]) -> C
     patterns = [_pattern(ep["path"]) for ep in endpoints]
     problems = []
     for f in bundle["files"]:
-        if not f["path"].endswith((".js", ".html")):
+        if not f["path"].endswith(UI_SUFFIXES):
             continue
         for raw in re.findall(r"['\"`](/api/[^'\"`?#\s]*)", f["content"]):
             path = re.sub(r"\$\{[^}]+\}", "x", raw).rstrip("/") or raw

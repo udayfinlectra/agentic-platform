@@ -4,8 +4,26 @@ Two flows on the Langflow canvas run the platform end to end, with every gate as
 
 | Flow | Path on the canvas |
 |---|---|
-| `agentic-delivery-pipeline` | Chat Input (the need) → **Run Settings** → S1 Intake → **G-INTAKE** → S2 URS → **G-URS** → S3 Requirements → **G-REQ** → S4 Architecture → **G-ARCH** → S5 Plan → **G-PLAN** → Build → Deliver → **G-MERGE** → Release → Run Summary |
+| `agentic-delivery-pipeline` | Chat Input (the need) → **Run Settings** → S1 Intake → **G-INTAKE** → S2 URS → **G-URS** → S3 Requirements → **G-REQ** → S3b Stack & skills → **G-STACK** → S4 Architecture → **G-ARCH** → S5 Plan → **G-PLAN** → Build → Deliver → **G-MERGE** → Release → Run Summary |
 | `agentic-bug-fix` | Chat Input (the bug report) → **Run Settings** (work type `bug_fix` or `hot_fix`, repository) → S1 Intake → **G-INTAKE** → S2b Bug investigation → **G-BUG** → S7b Scoped fix → **G-FIX** → Deliver → Run Summary |
+
+## Stack and skills (Run Settings, S3b, G-STACK)
+
+The skills and the approved stack decide what is built, so they are chosen and reviewed before the architect starts:
+
+- **Run Settings** (canvas node): a dropdown per single choice and a multi-select per multiple choice, from
+  `patterns/stack_options.yaml`: UI framework (vanilla JS, React, Next.js, Angular, Vue, Svelte, htmx), styling, backend (FastAPI,
+  Django, Flask, Express, NestJS, Spring Boot, .NET, Go), API style (REST, GraphQL, gRPC), database (PostgreSQL, MySQL, MariaDB,
+  SQL Server, SQLite, MongoDB), cache / queue, sign-in (session, JWT, OIDC, API keys, none), integrations (Stripe, Razorpay,
+  PayPal, SendGrid, SES, SMTP, Twilio, MSG91, Google Maps, Mapbox, S3, Azure Blob, FCM, LLM API), extra tests (Playwright, Cypress,
+  axe, Pact, k6) and runtime. A new run applies them; a continuing run keeps what was chosen or edited at G-STACK.
+- **S3b Stack & skills** shows the stack and every skill (with version) the later stages use; **G-STACK** approves it.
+- **Edit on the fly** in the Approval Inbox → *Stack & skills* (`http://127.0.0.1:7870/skills?run=<run-id>`, linked from the card):
+  radio buttons and checkboxes for the stack, and the text of every SKILL.md. *Save for this run* changes only this run; *Save to
+  catalog* changes all future runs (the skill's version is bumped and every agent pin updated). Every change is logged
+  (`runs/<id>/overrides/edits.jsonl`) and G-STACK freezes what was approved (`stack_and_skills_approved`, `docs/stack-and-skills.md`).
+- A choice marked **experimental** gets the right instructions, but some automated checks or the Python test run (S12) may not
+  cover it yet; the card and the page say so.
 
 ## Gate choices (Playground card)
 

@@ -50,6 +50,17 @@ def make_handler(runs_root: Path):
                 from ..gui_pipeline import runs_overview
 
                 return self._json(200, runs_overview(runs_root))
+            if url.path == "/skills":  # Stack & skills editor (G-STACK)
+                return self._send(200, SKILLS_PAGE.encode("utf-8"), "text/html; charset=utf-8")
+            if url.path == "/api/skills":
+                from .. import overrides
+
+                try:
+                    store = self._store(parse_qs(url.query).get("run", [""])[0])
+                except FileNotFoundError as exc:
+                    return self._json(404, {"error": str(exc)})
+                return self._json(200, {**overrides.listing(store), "edits": overrides.edits(store)[-20:],
+                                        "experimental": overrides.experimental_choices(store)})
             if url.path == "/api/artifact":
                 q = parse_qs(url.query)
                 run, name = q.get("run", [""])[0], q.get("name", [""])[0]
@@ -61,8 +72,16 @@ def make_handler(runs_root: Path):
                 return self._send(200, path.read_bytes(), "application/json; charset=utf-8")
             return self._json(404, {"error": "not found"})
 
+        def _store(self, run: str):
+            from ..runstore import RunStore
+
+            if not NAME.match(run or "") or not (runs_root / run / "state.json").exists():
+                raise FileNotFoundError(f"run {run!r} not found")
+            return RunStore(runs_root, run)
+
         def do_POST(self):
-            if urlparse(self.path).path != "/api/decide":
+            path = urlparse(self.path).path
+            if path not in ("/api/decide", "/api/skills/choices", "/api/skills/save", "/api/skills/revert"):
                 return self._json(404, {"error": "not found"})
             if self.headers.get("Origin") not in (None, "null") and not re.match(r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
                                                                                  self.headers.get("Origin", "")):
@@ -70,8 +89,21 @@ def make_handler(runs_root: Path):
             try:
                 length = min(int(self.headers.get("Content-Length", "0")), 1_000_000)
                 body = json.loads(self.rfile.read(length) or b"{}")
-                record = decide(runs_root, str(body["id"]), str(body["decision"]), str(body.get("reviewer", "")),
-                                str(body.get("comment", "")), body.get("data") if isinstance(body.get("data"), dict) else {})
+                if path == "/api/decide":
+                    record = decide(runs_root, str(body["id"]), str(body["decision"]), str(body.get("reviewer", "")),
+                                    str(body.get("comment", "")), body.get("data") if isinstance(body.get("data"), dict) else {})
+                else:
+                    from .. import overrides
+
+                    store, reviewer = self._store(str(body.get("run", ""))), str(body.get("reviewer", "")).strip()
+                    if not reviewer:
+                        raise ValueError("reviewer is required")
+                    if path == "/api/skills/choices":
+                        record = overrides.apply_choices(store, body.get("choices") or {}, reviewer)
+                    elif path == "/api/skills/save":
+                        record = overrides.save_skill(store, str(body["name"]), str(body["text"]), reviewer, str(body.get("scope", "run")))
+                    else:
+                        record = {"reverted": overrides.revert_skill(store, str(body["name"]), reviewer)}
             except FileExistsError as exc:
                 return self._json(HTTPStatus.CONFLICT, {"error": str(exc)})
             except (KeyError, ValueError, FileNotFoundError) as exc:
@@ -165,6 +197,7 @@ function render(items) {
       [...t.options].forEach(o => { if (!avail.includes(o.value)) { o.disabled = true; o.textContent += " (not available yet)"; } });
       t.value = dflt;
     }
+    if (it.gate === "G-STACK") c.append($("p", {}, $("a", {href: `/skills?run=${encodeURIComponent(it.run_id)}`, text: "Review and edit the stack and skills →"})));
     if (it.gate === "G-PLAN") field(c, "New build budget in USD (optional)", "budget_usd", "number");
     if (it.gate === "G-INTAKE") { field(c, "Correct the work type (optional)", "work_type", "text", ["", "new_development", "enhancement", "bug_fix", "hot_fix", "infra", "cicd"]); field(c, "Correct the branch name (optional)", "name"); }
     if (d.waivable && it.gate === "G-REVIEW") field(c, 'Waivers as JSON, e.g. {"F-003": "reason"} (major/minor only)', "waivers_json", "area");
@@ -197,6 +230,7 @@ function renderRuns(runs) {
     const c = $("div", {class: "rc"});
     const pct = r.total ? Math.round(100 * r.done / r.total) : 0;
     c.append($("div", {class: "id", text: `${r.run_id} · ${r.work_type || ""}`}), $("div", {class: "need", text: r.need}));
+    c.append($("a", {href: `/skills?run=${encodeURIComponent(r.run_id)}`, text: "Stack & skills →"}));
     c.append($("div", {class: "meta", text: `${r.done} of ${r.total} stages done (${pct}%) · ${r.status || ""}`}));
     const bar = $("div", {class: "pbar", role: "progressbar", "aria-valuenow": String(pct), "aria-valuemin": "0", "aria-valuemax": "100"});
     const fill = $("i"); fill.style.width = pct + "%"; bar.append(fill); c.append(bar);
@@ -212,6 +246,117 @@ async function load() {
   try { renderRuns(await (await fetch("/api/runs")).json()); } catch (e) {}
 }
 load(); setInterval(load, 3000);
+</script></body></html>
+"""
+
+SKILLS_PAGE = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stack and skills</title>
+<style>
+:root{--bg:#f7f7f5;--card:#fff;--ink:#1d1d1b;--mute:#6b6b66;--line:#e2e1dc;--accent:#2f5bd3;--ok:#1f7a4d;--warn:#a15c00;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#20201f;--ink:#ecebe7;--mute:#a3a29c;--line:#34332f;--accent:#86a6ff;--ok:#5fc48f;--warn:#e0a24a;--bad:#ff8a80}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+.wrap{max-width:1100px;margin:auto;padding:20px 16px 60px}h1{font-size:20px;margin:0}h2{font-size:16px;margin:24px 0 8px}
+.mute{color:var(--mute);font-size:13px}a{color:var(--accent)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:10px 0}
+fieldset{border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:10px 0;background:var(--card)}legend{font-weight:650;padding:0 6px}
+.opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 16px}
+label.opt{display:flex;gap:8px;align-items:flex-start;padding:4px 0;cursor:pointer}label.opt input{margin-top:4px}
+.tag{font-size:11px;border-radius:999px;padding:0 7px;border:1px solid var(--warn);color:var(--warn);margin-left:4px}
+.tag.edited{border-color:var(--accent);color:var(--accent)}
+textarea{width:100%;min-height:220px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:13px/1.45 ui-monospace,Consolas,monospace}
+input[type=text]{padding:8px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);font:inherit;width:260px}
+button{border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 13px;border-radius:7px;cursor:pointer;font:inherit}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;font-weight:600}.msg{font-size:13px;margin-left:8px}.err{color:var(--bad)}.ok{color:var(--ok)}
+.warn{border:1px solid var(--warn);color:var(--warn);border-radius:8px;padding:8px 12px;margin:10px 0;font-size:14px}
+</style></head><body><div class="wrap">
+<p class="mute"><a href="/">← Approval Inbox</a></p>
+<h1>Stack and skills <span id="run" class="mute"></span></h1>
+<p class="mute">Pick the stack with the radio buttons and checkboxes, and edit any skill. Changes apply to this run only unless you save a skill
+to the catalog. Approve G-STACK (Langflow Playground or the Inbox) when it is right; the architect and every later agent then use it.</p>
+<div class="row"><label class="mute" for="who">Reviewer</label><input id="who" type="text" autocomplete="name"></div>
+<h2>Stack</h2><div id="warn"></div><form id="stack"></form>
+<div class="row"><button class="primary" id="savestack" type="button">Apply stack choices</button><span id="stackmsg" class="msg"></span></div>
+<h2>Skills used after G-STACK</h2><div id="skills"></div>
+<h2>Recent changes</h2><div id="edits" class="card mute">-</div>
+</div>
+<script>
+const run = new URLSearchParams(location.search).get("run") || "";
+const $ = (t, a = {}, ...kids) => { const e = document.createElement(t); Object.entries(a).forEach(([k, v]) => k === "text" ? e.textContent = v : e.setAttribute(k, v)); kids.forEach(k => e.append(k)); return e; };
+const who = document.getElementById("who");
+try { who.value = localStorage.getItem("inbox-reviewer") || ""; } catch (e) {}
+who.onchange = () => { try { localStorage.setItem("inbox-reviewer", who.value.trim()); } catch (e) {} };
+document.getElementById("run").textContent = "· run " + run;
+async function post(url, body) {
+  const res = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({run, reviewer: who.value.trim(), ...body})});
+  const out = await res.json(); if (!res.ok) throw new Error(out.error || res.statusText); return out;
+}
+function renderStack(d) {
+  const form = document.getElementById("stack"); form.innerHTML = "";
+  const warn = document.getElementById("warn"); warn.innerHTML = "";
+  if ((d.experimental || []).length) warn.append($("div", {class: "warn", text: "Experimental choices: " + d.experimental.join("; ") + ". The agents are instructed for them, but some automated checks or the test run may not cover them yet."}));
+  for (const g of d.options) {
+    const fs = $("fieldset"); fs.append($("legend", {text: g.label + (g.type === "checkbox" ? " (pick any)" : "")}));
+    const box = $("div", {class: "opts"});
+    const current = d.choices[g.key];
+    for (const o of g.options) {
+      const id = `${g.key}-${o.key}`;
+      const input = $("input", {type: g.type === "radio" ? "radio" : "checkbox", name: g.key, value: o.key, id});
+      if (g.type === "radio" ? current === o.key : (current || []).includes(o.key)) input.checked = true;
+      const lab = $("label", {class: "opt", for: id}, input, $("span", {text: o.label}));
+      if (o.support === "experimental") lab.querySelector("span").append($("span", {class: "tag", text: "experimental"}));
+      box.append(lab);
+    }
+    fs.append(box); form.append(fs);
+  }
+}
+function renderSkills(d) {
+  const root = document.getElementById("skills"); root.innerHTML = "";
+  const stages = ["S4 Architecture", "S5 Plan", "Build", "Delivery", "Release"];
+  for (const st of stages) {
+    const list = d.skills.filter(s => s.stages.includes(st)); if (!list.length) continue;
+    const card = $("div", {class: "card"}); card.append($("strong", {text: st}));
+    for (const s of list) {
+      const det = $("details"); const sum = $("summary", {text: `${s.name} @${s.version}`});
+      if (s.edited) sum.append($("span", {class: "tag edited", text: "edited for this run"}));
+      sum.append($("span", {class: "mute", text: "  · " + s.agents.join(", ")}));
+      const ta = $("textarea", {"aria-label": `${s.name} instructions`}); ta.value = s.text;
+      const msg = $("span", {class: "msg"});
+      const save = $("button", {class: "primary", type: "button", text: "Save for this run"});
+      const cat = $("button", {type: "button", text: "Save to catalog (all runs)"});
+      const rev = $("button", {type: "button", text: "Revert to catalog"});
+      save.onclick = () => act(() => post("/api/skills/save", {name: s.name, text: ta.value, scope: "run"}), msg, "Saved for this run");
+      cat.onclick = () => act(() => post("/api/skills/save", {name: s.name, text: ta.value, scope: "catalog"}), msg, "Saved to the catalog (version bumped)");
+      rev.onclick = () => act(() => post("/api/skills/revert", {name: s.name}), msg, "Reverted");
+      det.append(sum, ta, $("div", {class: "row"}, save, cat, rev, msg)); card.append(det);
+    }
+    root.append(card);
+  }
+}
+function renderEdits(d) {
+  const box = document.getElementById("edits");
+  box.textContent = (d.edits || []).slice().reverse().map(e => `${e.at} · ${e.reviewer} · ${e.kind}${e.skill ? " " + e.skill : ""}${e.scope ? " (" + e.scope + ")" : ""}`).join("\n") || "-";
+  box.style.whiteSpace = "pre-wrap";
+}
+async function act(fn, msg, okText) {
+  msg.className = "msg"; msg.textContent = "…";
+  try { await fn(); msg.className = "msg ok"; msg.textContent = okText; await load(); } catch (e) { msg.className = "msg err"; msg.textContent = e.message; }
+}
+document.getElementById("savestack").onclick = () => {
+  const d = window.__data; const choices = {};
+  for (const g of d.options) {
+    const picked = [...document.querySelectorAll(`input[name="${g.key}"]:checked`)].map(i => i.value);
+    choices[g.key] = g.type === "radio" ? picked[0] : picked;
+  }
+  act(() => post("/api/skills/choices", {choices}), document.getElementById("stackmsg"), "Stack applied for this run");
+};
+async function load() {
+  const res = await fetch(`/api/skills?run=${encodeURIComponent(run)}`); const d = await res.json();
+  if (!res.ok) { document.getElementById("stack").textContent = d.error; return; }
+  window.__data = d; renderStack(d); renderSkills(d); renderEdits(d);
+}
+load();
 </script></body></html>
 """
 

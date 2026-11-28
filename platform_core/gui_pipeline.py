@@ -26,6 +26,7 @@ STAGES: dict[str, tuple[str, str, str]] = {
     "S1": ("G-INTAKE", "gate_s1", "intake_approved"),
     "S2": ("G-URS", "gate_s2", "urs_approved"),
     "S3": ("G-REQ", "gate_s3", "requirements_approved"),
+    "S3b": ("G-STACK", "gate_s3b", "stack_and_skills_approved"),
     "S4": ("G-ARCH", "gate_s4", "architecture_approved"),
     "S5": ("G-PLAN", "gate_s5", "run_plan_approved"),
     "S2b": ("G-BUG", "gate_s2b", "bug_investigation_approved"),
@@ -36,7 +37,7 @@ PHASES: dict[str, tuple[str, str, str]] = {  # phase -> (gate after it, gate nod
     "deliver": ("G-MERGE", "gate_deliver", "deliver_done"),
     "release": ("", "", "release_done"),
 }
-AGENTS = {"S1": "a11-intake", "S2": "a01-urs-author", "S3": "a03-requirements", "S4": "a18-architect", "S5": "a00-planner",
+AGENTS = {"S1": "a11-intake", "S2": "a01-urs-author", "S3": "a03-requirements", "S3b": "platform", "S4": "a18-architect", "S5": "a00-planner",
           "S2b": "a14-bug-investigator", "S7b": "a05-backend"}
 
 
@@ -46,6 +47,7 @@ AGENTS = {"S1": "a11-intake", "S2": "a01-urs-author", "S3": "a03-requirements", 
 TAG_START, TAG_END = "⟦agentic ", "⟧"
 NEXT_STEP = {"G-INTAKE": "Check the work type, branch name and scope.", "G-URS": "Check the requirements; open questions approved "
              "without an answer keep the author's assumption.", "G-REQ": "Check that FRs, NFRs and acceptance criteria cover the URS.",
+             "G-STACK": "Check the stack and the skills; change them in the Approval Inbox (Stack & skills) before approving.",
              "G-ARCH": "Check components, data, API, threats and deployment.", "G-PLAN": "Check tasks, file scopes and the budget.",
              "G-MERGE": "Merge the pull request into development first.", "G-BUG": "Check the reproduction, root cause and fix plan.",
              "G-FIX": "Check the fix stays in scope and the failing test passes."}
@@ -139,10 +141,12 @@ def bugfix_for(store, run: dict[str, Any], llm=None):
 
 def finalize(stage: str, store, run: dict[str, Any], decision, llm=None) -> None:
     """The step the scheduler runs when a stage's gate is approved."""
+    from platform_core import overrides
     from platform_core.stages import architecture, intake, plan, requirements, urs
 
     hooks = {"S1": intake.finalize_on_approval, "S2": lambda st: urs.finalize_on_approval(st, allow_unanswered=True),
-             "S3": requirements.finalize_on_approval, "S4": architecture.finalize_on_approval, "S5": plan.finalize_on_approval}
+             "S3": requirements.finalize_on_approval, "S3b": overrides.finalize_on_approval,
+             "S4": architecture.finalize_on_approval, "S5": plan.finalize_on_approval}
     if run.get("work_type") in ("bug_fix", "hot_fix") and stage in ("S1", "S2b", "S7b"):
         bugfix_for(store, run, llm).on_stage_approved(stage, decision)
         if stage == "S7b":
@@ -176,7 +180,7 @@ def record_previous(pack: dict[str, Any], graph, llm=None) -> None:
     store.append_event({"event": "gate_decided", "gate": gate, "stage": prev, "decision": "approve", "via": "langflow"})
 
 
-EXPECTED_CALLS = {"S1": 2, "S2": 4, "S3": 3, "S4": 5, "S5": 1, "S2b": 2, "S7b": 1}  # agent calls in one clean attempt
+EXPECTED_CALLS = {"S1": 2, "S2": 4, "S3": 3, "S3b": 1, "S4": 5, "S5": 1, "S2b": 2, "S7b": 1}  # agent calls in one clean attempt
 
 # ---- tokens and cost (from the gateway's ledger, runs/ledger.jsonl) ---------------------------------
 
@@ -283,7 +287,25 @@ def stage_progress_line(stage: str, skill: str, calls: int) -> str:
 
 async def run_stage(stage: str, run: dict[str, Any], llm=None, on_progress=None) -> dict[str, Any]:
     """Run one stage like the scheduler would: executor, artifacts, gate request. Returns the pack for its gate.
-    on_progress(text): called after every agent call with a progress line for the Playground."""
+    on_progress(text): called after every agent call with a progress line for the Playground.
+    The run's Stack & skills edits (runs/<id>/overrides) are active while the stage runs."""
+    from platform_core.skills import reset_overlay, use_overlay
+
+    token = use_overlay(store_for(run).path / "overrides")
+    try:
+        return await _run_stage(stage, run, llm, on_progress)
+    finally:
+        reset_overlay(token)
+
+
+def inbox_url() -> str:
+    import os
+
+    return os.environ.get("AGENTIC_INBOX_URL", "http://127.0.0.1:7870")
+
+
+async def _run_stage(stage: str, run: dict[str, Any], llm=None, on_progress=None) -> dict[str, Any]:
+    from platform_core import overrides
     from platform_core.scheduler import TaskContext, TaskSpec
     from platform_core.stages import architecture, intake, plan, requirements, urs
 
@@ -300,6 +322,8 @@ async def run_stage(stage: str, run: dict[str, Any], llm=None, on_progress=None)
     elif stage == "S2":
         context = intake.context_text(store.read_artifact("intake_approved")) if has(store, "intake_approved") else ""
         execute = urs.urs_executor(urs.URSStage(llm), run["need"], context)
+    elif stage == "S3b":
+        execute = overrides.stack_executor(store)
     elif stage == "S3":
         execute = requirements.requirements_executor(requirements.RequirementsStage(llm), store)
     elif stage == "S4":
@@ -332,12 +356,13 @@ async def run_stage(stage: str, run: dict[str, Any], llm=None, on_progress=None)
             "cost_usd": outcome.cost_usd, "usage": usage, "report": stage_report(stage, outcome.artifacts, store)}
 
 
-TITLES = {"S1": "Intake", "S2": "URS", "S3": "Requirements", "S4": "Architecture", "S5": "Plan", "S2b": "Bug investigation",
+TITLES = {"S1": "Intake", "S2": "URS", "S3": "Requirements", "S3b": "Stack & skills", "S4": "Architecture", "S5": "Plan", "S2b": "Bug investigation",
           "S7b": "Scoped fix", "build": "Build phase", "deliver": "Delivery phase", "release": "Release phase"}
 
 
 def stage_report(stage: str, artifacts: dict[str, Any], store, limit: int = 30000) -> str:
     """The stage's output as readable Markdown for the Playground (the same documents the terminal phases write)."""
+    from platform_core import overrides
     from platform_core.stages import architecture, intake, plan, requirements, urs
 
     def read(name):
@@ -348,6 +373,8 @@ def stage_report(stage: str, artifacts: dict[str, Any], store, limit: int = 3000
             text = intake.render_markdown(artifacts["intake"])
         elif stage == "S2" and "urs" in artifacts:
             text = urs.render_markdown(artifacts["urs"], artifacts.get("urs_validation"))
+        elif stage == "S3b":
+            text = overrides.review_markdown(store, inbox_url())
         elif stage == "S3" and "requirements" in artifacts:
             text = requirements.render_markdown(artifacts["requirements"], read("urs_approved"))
         elif stage == "S4" and "architecture" in artifacts:
@@ -392,7 +419,7 @@ async def post(component, title: str, text: str, usage: dict[str, Any] | None = 
 
 # ---- run plan and lineage (shown in the Playground) ----------------------------------------------
 
-PLAN_STAGES = {"delivery": ["S1", "S2", "S3", "S4", "S5", "build", "deliver", "release"],
+PLAN_STAGES = {"delivery": ["S1", "S2", "S3", "S3b", "S4", "S5", "build", "deliver", "release"],
                "bugfix": ["S1", "S2b", "S7b", "deliver"]}
 
 
@@ -426,6 +453,7 @@ LINEAGE = [  # (stage, approved artifact, built on, field in the artifact naming
     ("S1", "intake_approved", None, None),
     ("S2", "urs_approved", "intake_approved", None),
     ("S3", "requirements_approved", "urs_approved", "urs_sha256"),
+    ("S3b", "stack_and_skills_approved", "requirements_approved", None),
     ("S4", "architecture_approved", "requirements_approved", "requirements_sha256"),
     ("S5", "run_plan_approved", "architecture_approved", None),
 ]
@@ -481,6 +509,17 @@ async def start_run(run: dict[str, Any], flow_id: str, session_id: str) -> str:
 
 
 async def run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any]:
+    """Run a whole phase with the run's Stack & skills edits active."""
+    from platform_core.skills import reset_overlay, use_overlay
+
+    token = use_overlay(store_for(run).path / "overrides")
+    try:
+        return await _run_phase(phase, run, llm)
+    finally:
+        reset_overlay(token)
+
+
+async def _run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any]:
     """Run a whole phase (its own gates go to the Approval Inbox) and commit project memory."""
     from platform_core.inbox import InboxGates
     from platform_core.memory import MemoryKeeper

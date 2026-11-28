@@ -108,7 +108,8 @@ BUGFIX_FLOW = "agentic-bug-fix"
 # (kind, node id, setting) along the main path; every gate gets Request Changes / Reject outcomes under it
 PIPELINES: dict[str, list[tuple[str, str, str]]] = {
     PIPELINE_FLOW: [("stage", "s1", "S1"), ("gate", "gate_s1", "G-INTAKE"), ("stage", "s2", "S2"), ("gate", "gate_s2", "G-URS"),
-                    ("stage", "s3", "S3"), ("gate", "gate_s3", "G-REQ"), ("stage", "s4", "S4"), ("gate", "gate_s4", "G-ARCH"),
+                    ("stage", "s3", "S3"), ("gate", "gate_s3", "G-REQ"), ("stage", "s3b", "S3b"), ("gate", "gate_s3b", "G-STACK"),
+                    ("stage", "s4", "S4"), ("gate", "gate_s4", "G-ARCH"),
                     ("stage", "s5", "S5"), ("gate", "gate_s5", "G-PLAN"), ("phase", "build", "build"), ("phase", "deliver", "deliver"),
                     ("gate", "gate_deliver", "G-MERGE"), ("phase", "release", "release")],
     BUGFIX_FLOW: [("stage", "s1", "S1"), ("gate", "gate_s1", "G-INTAKE"), ("stage", "s2b", "S2b"), ("gate", "gate_s2b", "G-BUG"),
@@ -122,6 +123,7 @@ DESCRIPTIONS = {
 }
 GATE_PROMPTS = {
     "G-INTAKE": "Work type, branch name and scope right?", "G-URS": "URS complete?", "G-REQ": "Requirements cover the URS?",
+    "G-STACK": "Stack and skills right? (edit them in the Approval Inbox first)",
     "G-ARCH": "Architecture accepted (and external providers)?", "G-PLAN": "Build plan, scopes and budget accepted?",
     "G-MERGE": "Pull request merged into development? Approve to start the release (infra, CI/CD, apply).",
     "G-BUG": "Bug reproduced, root cause and fix plan accepted?", "G-FIX": "Fix stays in scope and the failing test passes?",

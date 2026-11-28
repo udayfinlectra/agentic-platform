@@ -42,7 +42,9 @@ async def test_design_phase_end_to_end(tmp_path):
     result = await run_design_phase(U.NEED, GatewayCaller(R.gateway_with(full_script())), reviewer, store, build_budget=10.0)
 
     assert result.status == "completed", result.reason
-    assert [r.gate for r in reviewer.requests] == ["G-URS", "G-REQ", "G-ARCH", "G-ARCH", "G-PLAN"]
+    assert [r.gate for r in reviewer.requests] == ["G-URS", "G-REQ", "G-STACK", "G-ARCH", "G-ARCH", "G-PLAN"]
+    assert store.read_artifact("stack_and_skills_approved")["stack"]["name"] == "python-web-v1"  # G-STACK froze the stack used
+    assert (store.path / "docs" / "stack-and-skills.md").exists()
     for path in ("docs/urs.md", "docs/requirements.md", "docs/architecture/overview.md", "docs/architecture/openapi.yaml", "docs/plan.md",
                  "memory/S2-urs.md", "memory/S3-requirements.md", "memory/S4-architecture.md", "memory/S5-plan.md"):
         assert (store.path / path).exists(), path
@@ -52,7 +54,7 @@ async def test_design_phase_end_to_end(tmp_path):
     assert store.read_artifact("plan_meta")["architecture_sha256"] == store.artifact_hash("architecture_approved")
     approvals = sorted(p.name for p in (store.path / "approvals").glob("*-decision-*.json"))
     assert approvals == ["G-ARCH-decision-r1.json", "G-ARCH-decision-r2.json", "G-PLAN-decision-r1.json",
-                         "G-REQ-decision-r1.json", "G-URS-decision-r1.json"]
+                         "G-REQ-decision-r1.json", "G-STACK-decision-r1.json", "G-URS-decision-r1.json"]
 
     # the approved build plan runs in the scheduler as the build phase
     build = build_plan(store)
@@ -67,10 +69,10 @@ async def test_design_phase_end_to_end(tmp_path):
     assert build_result.status == "completed" and build_result.max_concurrency >= 3
     assert started.index("be-comp-01") < started.index("mw-comp-02") and started.index("ux-comp-03") < started.index("ui-comp-03")
     events = [json.loads(line)["event"] for line in (store.path / "events.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert events.count("gate_decided") == 5
+    assert events.count("gate_decided") == 6
 
 
-def test_design_plan_is_sequential_with_four_gates():
+def test_design_plan_is_sequential_with_five_gates():
     plan = design_plan("r", "enhancement", "feature/x", 5)
-    assert [(s.name, s.gate) for s in plan.stages] == [("S2", "G-URS"), ("S3", "G-REQ"), ("S4", "G-ARCH"), ("S5", "G-PLAN")]
-    assert [t.depends_on for t in plan.tasks] == [(), ("urs",), ("requirements",), ("architecture",)]
+    assert [(s.name, s.gate) for s in plan.stages] == [("S2", "G-URS"), ("S3", "G-REQ"), ("S3b", "G-STACK"), ("S4", "G-ARCH"), ("S5", "G-PLAN")]
+    assert [t.depends_on for t in plan.tasks] == [(), ("urs",), ("requirements",), ("stack",), ("architecture",)]

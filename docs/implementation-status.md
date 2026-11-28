@@ -10,13 +10,13 @@ Branch `feature/llm-gateway-foundation`. What runs today, how to run it, and wha
 | Langflow | GUI pipeline flows `agentic-delivery-pipeline` and `agentic-bug-fix` (a node per stage/phase, Human Input per gate with Approve / Request Changes / Rerun / Restart / Stop / Reject; steps, progress, outputs, plan, lineage, tokens and cost in the Playground); Human Input gates via v2 workflows API; flows built in code | — | every G-* gate | `gui-pipeline.md`, `orchestration-core.md` |
 | Approval Inbox | local page on 127.0.0.1:7870 for every waiting gate (`--gates inbox`), with a side bar of runs: progress, tokens and cost per stage | — | all | `platform-services.md` |
 | Memory | A15 Memory Keeper: `.agentic/memory/` committed after every phase; decisions, architecture, security, perf baseline, hot-fix back-merges | A15 | — | `platform-services.md` |
-| Design | S1 Intake, S2 URS, S3 Requirements, S4 Architecture (+ G-INT providers, W2 delta), S5 Plan (W2: affected components only) | A11, A13, A1, A2, A3, A18, A0 | G-INTAKE, G-URS, G-REQ, G-ARCH, G-PLAN | `stages/intake.md`, `stages/urs.md`, `stages/requirements.md` |
+| Design | S1 Intake, S2 URS, S3 Requirements, S3b Stack & skills (G-STACK: radio/checkbox stack choices, SKILL.md edits per run or catalog), S4 Architecture (+ G-INT providers, W2 delta), S5 Plan (W2: affected components only) | A11, A13, A1, A2, A3, A18, A0 | G-INTAKE, G-URS, G-REQ, G-STACK, G-ARCH, G-PLAN | `stages/intake.md`, `stages/urs.md`, `stages/requirements.md` |
 | Build | S6 UX, S7 Backend, S7c Integration (payments), S8 Middleware, S9 UI, S10 Tests; task worktrees, skill sub-agents on their own branches, Integrator | A4, A5, A19, A6, A7, A9, A16 | G-UX, G-BE, G-INTB, G-MW, G-UI, G-TESTS, E5 | `stages/build.md`, `stages/integration.md` |
 | Fix (W3/W4) | S1 Intake, S2b Bug investigation (failing test first), S7b Scoped fix; hot fix from `main` | A11, A14, A5 / A7 | G-INTAKE, G-BUG, G-FIX | `stages/bugfix.md` |
 | Delivery | S11 Review (+ bandit, semgrep, gitleaks), S12 Test run, S13 Package (+ trivy fs), S14 Local run, S14a Security (+ trivy image, ZAP), S14b Performance (k6 + baseline), S14c Local acceptance, S15 PR (rebase and re-test) | A8, A9, A10, A17, A20, A21 | G-REVIEW, G-TESTRUN, G-PACKAGE, G-SECURITY, G-PERF, G-LOCAL, G-PR, E3, E4, E5 | `stages/delivery.md` |
 | Release | S16 Delivery decision (scope + local/cloud target, default local), S17 Infra (Terraform, local Docker, tflint, checkov), S18 CI/CD (GitHub Actions, actionlint, act dry run), S19 Apply + rollback | W5, W6 | G-DELIVERY, G-INFRA, G-CICD, G-APPLY, E6 | `stages/release.md` |
 
-297 tests (+1 live Langflow test, opt-in). Every check that decides pass/fail is code, not an LLM.
+304 tests (+1 live Langflow test, opt-in). Every check that decides pass/fail is code, not an LLM.
 
 ## Tools installed on this machine
 
@@ -83,3 +83,5 @@ tflint and checkov were run for real through the platform on a sample Terraform 
 | `max_parallel_runs` / `max_parallel_llm_calls` | §4.2 | configured in `orchestration.yaml` but not enforced yet (one run per command; LLM calls limited by `max_parallel_tasks`) |
 | pip-audit, pip-licenses, authz test generation (A20), resource profiling (A21) | §9.1 | trivy covers dependency vulnerabilities; licences and generated authz tests are not built |
 | Agent and skill evals (`evals/`) | §19 | skills name their eval folder; no golden projects yet |
+
+| Experimental stack choices | `patterns/stack_options.yaml` | non-Python backends, GraphQL / gRPC, SQL Server, MongoDB, Next.js, Cypress, Pact, Kubernetes are offered with instructions, but the test run (S12) runs pytest and some checks assume REST; each is marked experimental |

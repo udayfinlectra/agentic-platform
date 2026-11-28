@@ -30,6 +30,12 @@ PARALLEL_SKILLS = ("data-modeling", "api-design", "security-architecture", "depl
 
 
 def load_stack(path: Path | None = None) -> dict[str, Any]:
+    """The approved stack: the run's edited stack (G-STACK) when its overlay is active, else patterns/stack.yaml."""
+    from ..skills import current_overlay
+
+    overlay = current_overlay()
+    if path is None and overlay is not None and (overlay / "stack.yaml").exists():
+        path = overlay / "stack.yaml"
     return yaml.safe_load((path or ROOT / "patterns" / "stack.yaml").read_text(encoding="utf-8"))
 
 
@@ -57,7 +63,12 @@ class ArchitectureStage(SkillRunner):
                  stack: dict[str, Any] | None = None):
         super().__init__(caller, catalog)
         self._max_attempts = max_attempts
-        self.stack = stack or load_stack()
+        self._fixed_stack = stack
+
+    @property
+    def stack(self) -> dict[str, Any]:
+        """Read when the architect designs (not when the stage is created), so a stack edited at G-STACK is used."""
+        return self._fixed_stack or load_stack()
 
     def _base(self, urs, req, feedback, current=None) -> str:
         text = (f"<approved_stack>\n{yaml.safe_dump(self.stack, sort_keys=False)}</approved_stack>\n\n"

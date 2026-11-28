@@ -13,6 +13,14 @@ corrections at G-INTAKE, waivers at G-REVIEW, a required reason for E6 accept). 
 Then run any phase with `--gates inbox`. The right-hand side bar lists the latest runs: overall progress, each stage's status, and tokens (input / output) and cost per stage with the total, read from the gateway's ledger (`runs/ledger.jsonl`). Requests and decisions are files under `runs/<id>/inbox/`; the run's own append-only
 approval records and artifact-hash check are unchanged. The server only listens on 127.0.0.1 and refuses cross-origin posts.
 
+### Stack & skills editor (G-STACK)
+
+`/skills?run=<run-id>` shows the run's stack as radio buttons (one choice) and checkboxes (several) from
+`patterns/stack_options.yaml`, and every SKILL.md the later stages use, editable. Choices write `runs/<id>/overrides/stack.yaml` and
+add notes to the affected skills; skill edits write `runs/<id>/overrides/skills/<name>/SKILL.md` (this run) or the catalog (version
+bump plus agent pins). The agents use the run's versions automatically (`skills.use_overlay`); calls made with an edited skill are
+marked "edited for this run".
+
 ## Project memory, A15 Memory Keeper (blueprint §13)
 
 `.agentic/memory/` in the target repo, committed on the topic branch at the end of every phase (`docs(memory): ...`), so it is
