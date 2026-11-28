@@ -90,6 +90,48 @@ Run Settings in Langflow (and the Approval Inbox → Stack & skills page at G-ST
 
 Details: [docs/user-manual.md → Run Settings](docs/user-manual.md#32-run-settings).
 
+## Repository layout
+
+What each folder of this repository holds. Folders marked *(not in git)* are created on your machine and ignored by git.
+
+| Folder / file | What it contains |
+|---|---|
+| [`platform_core/`](platform_core) | The platform engine in Python. Every stage, the scheduler, the gates and the run records live here; the Langflow nodes and the command line both call it. Details below. |
+| [`platform_components/agentic_platform/`](platform_components/agentic_platform) | The custom **Langflow nodes** on the canvas: `run_settings.py` (Run Settings: need, Run ID, work type, repository, application type, domain, stack, prerequisites mode), `prerequisites.py` (stage P), `stage.py` (one design stage S1–S5, S2b, S7b), `phase.py` (Build, Deliver, Release), `gate_outcome.py` (what Request Changes / Rerun / Restart / Stop / Reject do), `run_summary.py`, `llm_agent.py` (one agent call through the LLM gateway). Langflow loads them through `LANGFLOW_COMPONENTS_PATH`. |
+| [`workflows/langflow/`](workflows/langflow) | The **Langflow flows as JSON** (`agentic-delivery-pipeline`, `agentic-bug-fix`, `agentic-task`, `agentic-stage-gate`, `agentic-budget-gate`). Generated from `platform_core/langflow/flows.py`; Langflow loads them on every start (`LANGFLOW_LOAD_FLOWS_PATH`). Do not edit by hand: change the code and run `python -m platform_core.langflow.setup --export-only`. |
+| [`agents/`](agents) | One folder per **LLM agent** (A00 Planner, A01 URS Author, A02 URS Validator, A03 Requirements, A04 UX, A05 Backend, A06 Middleware, A07 UI, A08 Code Review, A09 Test, A10 DevOps, A11 Intake, A13 Context, A14 Bug Investigator, A18 Architect, A19 Integration, W5 Infra, W6 CI/CD): `role.md` is the agent's role (its system prompt) and `skills.yaml` lists the skills it may use, pinned to a version. Agents that are plain code (repo setup, integrator, memory keeper, scanners) are in `platform_core/`. |
+| [`skills/`](skills) | The **skill catalog** (38 skills such as `urs-writing`, `solution-architecture`, `fastapi-backend`, `frontend-ui`, `terraform-authoring`): `SKILL.md` is the instruction text an agent follows, `skill.yaml` its version and output contract. Editable per run (or for all runs) in the Approval Inbox → Stack & skills before G-STACK. |
+| [`contracts/`](contracts) | **JSON Schemas** for every structured agent output (intake, URS, requirements, architecture, run plan, UX spec, review findings, …). An output that does not match its schema is rejected before any person sees it. |
+| [`governance/`](governance) | The **automated checks** that decide pass or fail (code, not an LLM): URS checks C01–C12, requirements R01–R10, architecture A01–A11, code K01–K09, integration, infrastructure (Terraform), CI/CD, schema contracts, and the git branch-naming rules. |
+| [`config/`](config) | Settings in YAML: `llm.yaml` (LLM vendors, models and the author / checker / coder / mechanical profiles), `gates.yaml` (reviewer role and decisions per gate), `orchestration.yaml` (parallel tasks, attempts, budgets per phase), `subagents.yaml` (skill sub-agents and their branches), `delivery.yaml` (deployment profile, Terraform state, tools venv), `git.yaml` (branch names), `prerequisites.yaml` (what each phase needs and how to install it). |
+| [`patterns/`](patterns) | `stack.yaml`, the base approved technology stack, and `stack_options.yaml`, every choice offered in Run Settings and at G-STACK (application type, business domain, compliance, UI, backend, database, sign-in, integrations, tests, runtime), with the instructions each choice adds to the skills. |
+| [`scripts/`](scripts) | `start-langflow.ps1` (starts Langflow with `.env` and `PYTHONPATH`), `install-tools.ps1` (scanners and checkers), `visual_blueprint.py` (the SVG flow diagrams in `docs/images/visual/`), and the one-off `gen_*.py` generators that first wrote the agents, skills and contracts (their output is committed and edited by hand since). |
+| [`tests/`](tests) | The offline test suite (`python -m pytest -q`): every stage, gate, phase, Langflow node and Inbox page against a fake LLM and an in-memory Langflow (`fake_langflow.py`); `test_langflow_flow_files.py` keeps the flow JSON files in step with the code. `tests/live/` holds the opt-in test against a real Langflow. |
+| [`docs/`](docs) | Documentation: [`user-manual.md`](docs/user-manual.md) (start here), `gui-pipeline.md`, `platform-services.md`, `implementation-status.md`, `orchestration-core.md`, `llm-gateway.md`, the blueprints (`blueprint.md`, `blueprint-v2-approval-gates.md`), `stages/` (one page per stage group), `decisions/` (architecture decision records, ADR-0001 to ADR-0011), `diagrams/` (Mermaid sources) and `images/` (rendered SVG diagrams), `spikes/` (spike write-ups). |
+| [`spikes/`](spikes) | Proof-of-concept code behind early decisions: `langflow_pause_resume/` (Human Input pause and resume in Langflow) and `third_party_integration/` (a mock-first payment integration with its tests). |
+| `.env.example` | The settings template: LLM keys by name, Langflow host, port, folders, sign-in and flow loading. Copy it to `.env`. |
+| `requirements.txt`, `requirements.lock.txt`, `pyproject.toml` | Python dependencies (the lock file pins exact versions) and the project, pytest and ruff settings. |
+| `.gitignore`, `.gitattributes`, `.editorconfig` | What git ignores (`.env`, `.venv`, `.langflow`, `runs`, caches), line endings, editor settings. |
+| `.env` *(not in git)* | Your keys and passwords. |
+| `.venv/` *(not in git)* | The Python environment with Langflow and the platform packages. |
+| `.langflow/` *(not in git)* | Langflow's own database and settings (flows, Playground messages, users). |
+| `runs/` *(not in git)* | One folder per run: state, approved artifacts with their hashes, gate decisions, documents (`docs/`), logs, the per-run stack and skill edits (`overrides/`), and for new development without a Repository the generated app (`app/`). `runs/ledger.jsonl` records every LLM call with tokens and cost. |
+
+Inside [`platform_core/`](platform_core):
+
+| Part | What it does |
+|---|---|
+| `llm/` | The provider-agnostic LLM gateway: adapters for Anthropic, OpenAI-compatible APIs, Gemini and an offline fake; profiles and credentials from `config/llm.yaml` and `.env`; the token and cost ledger. |
+| `stages/` | The logic of every stage: `intake.py` (S1), `urs.py` / `run_urs.py` (S2), `requirements.py` (S3), `architecture.py` (S4), `plan.py` (S5), `build.py` (S6–S10), `delivery.py` (S11–S15), `release.py` (S16–S19), `bugfix.py` (S2b, S7b), `delta.py` (enhancements: only what changed). |
+| `langflow/` | The Langflow client (sign-in, flows, background jobs, pending gates, resume), the flow builder `flows.py` (also writes `workflows/langflow/*.json`), the executor and gates that run tasks as Langflow jobs, and `setup.py`. |
+| `inbox/` | The Approval Inbox web server on 127.0.0.1:7870: the gate list, the run page (Langflow with the Outputs / Approvals side bar), the Stack & skills editor and the file-based gates the phases wait on. |
+| `gui_pipeline.py` | What the Langflow nodes do: run a stage or phase, post progress, outputs, lineage, tokens and cost to the Playground, record gate outcomes. |
+| `pipeline.py`, `phases.py` | The command-line equivalents: design (S1–S5) and build / deliver / release / fix. |
+| `scheduler.py`, `gates.py`, `runstore.py` | The task scheduler (parallel tasks, retries, budgets), the gate service, and the run store under `runs/<run-id>/`. |
+| `overrides.py`, `skills.py` | Per-run stack choices and skill edits (G-STACK), and the skill catalog with its agent-to-skill pins. |
+| `workspace.py`, `memory.py`, `tools.py` | Repo setup, task worktrees and the integrator (real git); project memory in the target repo (`.agentic/memory/`); the runner for scanners, pytest and Docker. |
+| `preflight.py`, `prereqs.py`, `settings.py`, `envfile.py`, `chat_format.py` | Prerequisite checks and setup (stage P), loading the YAML settings and `.env`, and formatting stage output for the Playground. |
+
 ## Read first
 
 | Document | What it covers |

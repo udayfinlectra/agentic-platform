@@ -443,8 +443,8 @@
                   "Message"
                 ],
                 "selected": "Message",
-                "name": "branch_request_changes",
-                "display_name": "Request Changes",
+                "name": "branch_reject",
+                "display_name": "Reject",
                 "method": "route_branch",
                 "value": "__UNDEFINED__",
                 "cache": true,
@@ -457,8 +457,8 @@
                   "Message"
                 ],
                 "selected": "Message",
-                "name": "branch_reject",
-                "display_name": "Reject",
+                "name": "branch_request_changes",
+                "display_name": "Request Changes",
                 "method": "route_branch",
                 "value": "__UNDEFINED__",
                 "cache": true,

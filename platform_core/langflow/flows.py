@@ -71,7 +71,11 @@ def _stable_in_editor(dump: dict[str, Any]) -> None:
     On opening a flow the editor refreshes every field that has real_time_refresh, a value and no options; for the Human
     Input gates that is "decisions", and the refresh stamps the node with this database's flow id and the time, so the
     canvas never equals the stored flow. The refresh only rebuilds the gate's outputs from its decisions, which are already
-    built here in the same order, so it is switched off for that field. The editor also adds a default viewport.
+    built here, so it is switched off for that field. The editor also adds a default viewport.
+
+    The gate outputs keep the order the node is built with: Human Input's own outputs (Approve, Reject) first, then the other
+    decisions. The canvas labels the first outputs with the component's own output names by position, so putting another
+    decision second showed "Reject" on the Request Changes output (twice "Reject", no "Request Changes").
 
     A node with several outputs that are not grouped shows one at a time (`selected_output`); without it the editor takes the
     first and drops connections from the others (the LLM Agent's "message" output in agentic-task), so the output a
@@ -88,11 +92,7 @@ def _stable_in_editor(dump: dict[str, Any]) -> None:
         inner = node["data"].get("node", {})
         if node["data"].get("type") != "HumanInput" or "decisions" not in inner.get("template", {}):
             continue
-        decisions = inner["template"]["decisions"]
-        decisions["real_time_refresh"] = False
-        by_name = {o.get("name"): o for o in inner.get("outputs", [])}
-        ordered = [by_name.pop(f"branch_{action_id(d)}") for d in decisions.get("value") or [] if f"branch_{action_id(d)}" in by_name]
-        inner["outputs"] = ordered + list(by_name.values())
+        inner["template"]["decisions"]["real_time_refresh"] = False
     dump["data"].setdefault("viewport", {"x": 0, "y": 0, "zoom": 1})
 
 

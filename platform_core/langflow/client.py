@@ -78,6 +78,8 @@ class LangflowClient:
             body["locked"] = dump["locked"]
         existing = next((f for f in items if f.get("name") == dump["name"]), None)
         if existing:
+            if existing.get("locked"):  # Langflow refuses changes to a locked flow (423): unlock it; the body locks it again
+                await self._request("PATCH", f"/api/v1/flows/{existing['id']}", json={"locked": False})
             await self._request("PATCH", f"/api/v1/flows/{existing['id']}", json=body)
             return str(existing["id"])
         return str((await self._request("POST", "/api/v1/flows/", json=body)).json()["id"])

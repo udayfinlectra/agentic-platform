@@ -45,3 +45,16 @@ def test_export_writes_every_flow_and_leaves_current_files_alone(tmp_path):
     stamps = {p: p.stat().st_mtime_ns for p in first.values()}
     export_flows(tmp_path)
     assert {p: p.stat().st_mtime_ns for p in first.values()} == stamps
+
+
+def test_gate_outputs_keep_human_inputs_own_order(flows):
+    """The canvas labels a gate's first outputs with Human Input's own outputs (Approve, Reject) by position, so those stay
+    first; any other order showed "Reject" on the Request Changes output."""
+    for dump in flows.values():
+        for node in dump["data"]["nodes"]:
+            if node["data"].get("type") != "HumanInput":
+                continue
+            names = [o["name"] for o in node["data"]["node"]["outputs"]]
+            assert names[:2] == ["branch_approve", "branch_reject"], (dump["name"], node["id"], names)
+            labels = [o["display_name"] for o in node["data"]["node"]["outputs"]]
+            assert len(set(labels)) == len(labels) and node["data"]["node"]["template"]["decisions"]["real_time_refresh"] is False

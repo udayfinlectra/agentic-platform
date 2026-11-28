@@ -37,7 +37,8 @@ class FakeLangflow:
         if not request.headers.get("authorization", "").startswith("Bearer "):
             return httpx.Response(401, json={"detail": "unauthorized"})
         if path == "/api/v1/flows/" and method == "GET":
-            return httpx.Response(200, json=[{"id": fid, "name": f["name"]} for fid, f in self.flows.items()])
+            return httpx.Response(200, json=[{"id": fid, "name": f["name"], "locked": bool(f.get("locked"))}
+                                             for fid, f in self.flows.items()])
         if path == "/api/v1/flows/" and method == "POST":
             body = json.loads(request.content)
             fid = f"flow-{next(self._ids)}"
@@ -45,7 +46,10 @@ class FakeLangflow:
             return httpx.Response(201, json={"id": fid, **body})
         if path.startswith("/api/v1/flows/") and method == "PATCH":
             fid = path.rsplit("/", 1)[-1]
-            self.flows[fid] = json.loads(request.content)
+            body = json.loads(request.content)
+            if self.flows.get(fid, {}).get("locked") and set(body) != {"locked"}:  # as Langflow: only an unlock gets through
+                return httpx.Response(423, json={"detail": "Flow is locked. Unlock it before making changes."})
+            self.flows[fid] = {**self.flows.get(fid, {}), **body}
             return httpx.Response(200, json={"id": fid})
         if path == "/api/v2/workflows" and method == "POST":
             return self._start(json.loads(request.content))
