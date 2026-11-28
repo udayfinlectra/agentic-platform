@@ -18,10 +18,12 @@ from pathlib import Path
 
 from governance.git_naming import GitRules, topic_branch
 
+from . import overrides
 from .gates import GateDecision, GateRequest, GateService, RecordingGates
 from .llm import default_gateway
 from .runstore import RunStore
 from .scheduler import RunPlan, RunResult, Scheduler
+from .skills import reset_overlay, use_overlay
 from .stages import architecture, plan, requirements, urs
 from .stages import intake as intake_mod
 from .stages.base import chain_hooks
@@ -29,6 +31,7 @@ from .stages.callers import AgentCaller, GatewayCaller
 
 INTAKE_STAGE = ("S1", "Intake", "G-INTAKE", "intake", "a11-intake")
 DESIGN_STAGES = [("S2", "URS", "G-URS", "urs", "a01-urs-author"), ("S3", "Requirements", "G-REQ", "requirements", "a03-requirements"),
+                 ("S3b", "Stack & skills", "G-STACK", "stack", "platform"),
                  ("S4", "Architecture", "G-ARCH", "architecture", "a18-architect"), ("S5", "Plan", "G-PLAN", "plan", "a00-planner")]
 
 
@@ -59,6 +62,7 @@ async def run_design_phase(need: str, caller: AgentCaller, reviewer: GateService
         "S1": intake_mod.intake_executor(intake_mod.IntakeStage(caller), store, need, repo, hint=state.get("work_type", "")),
         "S2": urs_with_context,
         "S3": requirements.requirements_executor(requirements.RequirementsStage(caller), store),
+        "S3b": overrides.stack_executor(store),
         "S4": architecture.architecture_executor(architecture.ArchitectureStage(caller), store),
         "S5": plan.plan_executor(plan.PlanStage(caller), store, budget=build_budget),
     }
@@ -68,10 +72,14 @@ async def run_design_phase(need: str, caller: AgentCaller, reviewer: GateService
 
     gates = RecordingGates(urs.URSAnswerGuard(architecture.IntegrationApprovalGuard(reviewer, store), store), store)
     hooks = chain_hooks(intake_mod.finalize_on_approval(store), urs.finalize_on_approval(store), requirements.finalize_on_approval(store),
-                        architecture.finalize_on_approval(store), plan.finalize_on_approval(store))
+                        overrides.finalize_on_approval(store), architecture.finalize_on_approval(store), plan.finalize_on_approval(store))
     run_plan = design_plan(store.run_id, state.get("work_type", "new_development"), state.get("topic_branch", "feature/initial-setup"),
                            design_budget, intake=intake)
-    return await Scheduler(run_plan, router, gates, store=store, on_stage_approved=hooks, max_parallel=1).run()
+    token = use_overlay(store.path / "overrides")  # the run's Stack & skills edits (G-STACK) apply to every later stage
+    try:
+        return await Scheduler(run_plan, router, gates, store=store, on_stage_approved=hooks, max_parallel=1).run()
+    finally:
+        reset_overlay(token)
 
 
 def build_plan(store: RunStore) -> RunPlan:
@@ -91,6 +99,9 @@ class ConsoleGates:
         print(f"\n=== {req.gate} (round {req.round}) ===\n{req.summary}")
         for name in req.artifacts:
             print(f"  artifact: {self._store.path / 'artifacts' / (name + '.json')}")
+        if req.gate == "G-STACK":
+            print(f"Review and edit the stack and skills: http://127.0.0.1:7870/skills?run={self._store.run_id} "
+                  "(start the Approval Inbox with python -m platform_core.inbox)")
         choice = ""
         while choice not in req.allowed:
             choice = input(f"Decision {list(req.allowed)}: ").strip()
@@ -146,6 +157,9 @@ async def _main(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    from .envfile import load_env
+
+    load_env()
     parser = argparse.ArgumentParser(description="Run the design phase (S1 Intake, S2-S5) with gates in the terminal or the Approval Inbox")
     parser.add_argument("--need", required=True)
     parser.add_argument("--run-id", required=True)

@@ -1,0 +1,299 @@
+"""Stack & skills review (stage S3b, gate G-STACK): the person sees the approved stack and every skill the later agents use,
+and can change them before they are used.
+
+- Stack choices (patterns/stack_options.yaml): radio groups (UI, backend, API, database, sign-in) and checkbox groups
+  (integrations, extra tests). A choice sets a line of the run's stack and adds notes to the skills it affects.
+- SKILL.md text can be edited directly.
+- Scope "run" (default): written under runs/<id>/overrides/ and used only by this run (skills.use_overlay).
+  Scope "catalog": written to skills/<name>/SKILL.md with the skill's patch version bumped and every agent pin updated.
+- Every change is appended to runs/<id>/overrides/edits.jsonl (who, when, what, fingerprints before and after).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+STACK_FILE = ROOT / "patterns" / "stack.yaml"
+OPTIONS_FILE = ROOT / "patterns" / "stack_options.yaml"
+NOTES_HEADER = "\n\n## Stack choices for this run (G-STACK)\n\n"
+NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,60}$")
+MAX_TEXT = 60_000
+REVIEW_AGENTS = {  # which agents use skills after G-STACK, by stage
+    "S4 Architecture": ["a18-architect"], "S5 Plan": ["a00-planner"],
+    "Build": ["a04-ux", "a05-backend", "a06-middleware", "a07-ui", "a09-test", "a19-integration"],
+    "Delivery": ["a08-code-review", "a10-devops"], "Release": ["w5-infra", "w6-cicd"],
+}
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def overlay_dir(store) -> Path:
+    return store.path / "overrides"
+
+
+def options() -> dict[str, Any]:
+    return yaml.safe_load(OPTIONS_FILE.read_text(encoding="utf-8"))
+
+
+def _agents_of() -> dict[str, list[str]]:
+    users: dict[str, list[str]] = {}
+    for f in sorted((ROOT / "agents").glob("*/skills.yaml")):
+        for s in (yaml.safe_load(f.read_text(encoding="utf-8")) or {}).get("skills", []):
+            users.setdefault(s["name"], []).append(f.parent.name)
+    return users
+
+
+def _audit(store, entry: dict[str, Any]) -> None:
+    path = overlay_dir(store) / "edits.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"at": _now(), **entry}, ensure_ascii=False) + "\n")
+
+
+# ---- reading ------------------------------------------------------------------------------------
+
+
+def current_choices(store) -> dict[str, Any]:
+    saved = overlay_dir(store) / "choices.json"
+    if saved.exists():
+        return json.loads(saved.read_text(encoding="utf-8"))
+    return {g["key"]: g.get("default") for g in options()["groups"]}
+
+
+def current_stack(store) -> dict[str, Any]:
+    path = overlay_dir(store) / "stack.yaml"
+    return yaml.safe_load((path if path.exists() else STACK_FILE).read_text(encoding="utf-8"))
+
+
+def skill_text(store, name: str) -> tuple[str, bool]:
+    edited = overlay_dir(store) / "skills" / name / "SKILL.md"
+    if edited.exists():
+        return edited.read_text(encoding="utf-8"), True
+    return (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8"), False
+
+
+def listing(store) -> dict[str, Any]:
+    """Everything the Stack & skills page shows."""
+    users = _agents_of()
+    skills = []
+    for folder in sorted((ROOT / "skills").iterdir()):
+        if not (folder / "skill.yaml").exists():
+            continue
+        meta = yaml.safe_load((folder / "skill.yaml").read_text(encoding="utf-8"))
+        text, edited = skill_text(store, folder.name)
+        stages = [stage for stage, agents in REVIEW_AGENTS.items() if set(agents) & set(users.get(folder.name, []))]
+        skills.append({"name": folder.name, "version": str(meta["version"]), "contract": meta.get("output_contract"),
+                       "agents": users.get(folder.name, []), "stages": stages, "edited": edited, "text": text, "sha": _sha(text)[:12]})
+    return {"run_id": store.run_id, "stack": current_stack(store), "stack_edited": (overlay_dir(store) / "stack.yaml").exists(),
+            "options": options()["groups"], "choices": current_choices(store), "skills": skills}
+
+
+# ---- changing -----------------------------------------------------------------------------------
+
+
+def apply_choices(store, choices: dict[str, Any], reviewer: str) -> dict[str, Any]:
+    """Radio / checkbox choices -> the run's stack.yaml and the notes appended to the affected skills (this run only)."""
+    groups = {g["key"]: g for g in options()["groups"]}
+    clean: dict[str, Any] = {}
+    for key, group in groups.items():
+        allowed = {o["key"] for o in group["options"]}
+        value = choices.get(key, group.get("default"))
+        if group["type"] == "radio":
+            if value not in allowed:
+                raise ValueError(f"{group['label']}: {value!r} is not one of {sorted(allowed)}")
+            clean[key] = value
+        else:
+            values = list(value or [])
+            bad = [v for v in values if v not in allowed]
+            if bad:
+                raise ValueError(f"{group['label']}: {bad} not offered")
+            clean[key] = values
+    stack = yaml.safe_load(STACK_FILE.read_text(encoding="utf-8"))
+    notes: dict[str, list[str]] = {}
+    picked, experimental = [], []
+    for key, group in groups.items():
+        chosen = [clean[key]] if group["type"] == "radio" else clean[key]
+        lines = []
+        for opt in group["options"]:
+            if opt["key"] in chosen:
+                lines.append(opt["stack"])
+                picked.append(f"{group['label']}: {opt['label']}")
+                if opt.get("support") == "experimental":
+                    experimental.append(f"{group['label']}: {opt['label']}")
+                for skill, note in (opt.get("skill_notes") or {}).items():
+                    notes.setdefault(skill, []).append(f"- {group['label']} ({opt['label']}): {note}")
+        if group["type"] == "radio":
+            stack[key] = lines[0]
+        elif lines:
+            stack[key] = lines
+    stack["name"] = "custom-" + "-".join(str(clean[k]) for k in groups if groups[k]["type"] == "radio")
+    base = overlay_dir(store)
+    base.mkdir(parents=True, exist_ok=True)
+    before = (base / "stack.yaml").read_text(encoding="utf-8") if (base / "stack.yaml").exists() else STACK_FILE.read_text(encoding="utf-8")
+    after = yaml.safe_dump(stack, sort_keys=False, allow_unicode=True)
+    (base / "stack.yaml").write_text(after, encoding="utf-8")
+    (base / "choices.json").write_text(json.dumps(clean, indent=2), encoding="utf-8")
+    (base / "experimental.json").write_text(json.dumps(experimental), encoding="utf-8")
+    changed = []
+    for name in {*notes, *_noted_skills(store)}:  # rewrite notes; a skill whose notes went away gets its catalog text back
+        text, _ = skill_text(store, name)
+        own = text.split(NOTES_HEADER)[0]
+        target = base / "skills" / name / "SKILL.md"
+        if name in notes:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(own.rstrip() + NOTES_HEADER + "\n".join(notes[name]) + "\n", encoding="utf-8")
+            changed.append(name)
+        elif target.exists():
+            catalog = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+            if own.strip() == catalog.strip():
+                target.unlink()
+            else:
+                target.write_text(own.rstrip() + "\n", encoding="utf-8")
+            changed.append(name)
+    _audit(store, {"kind": "choices", "reviewer": reviewer, "choices": clean, "stack_before": _sha(before)[:12],
+                   "stack_after": _sha(after)[:12], "skills_changed": sorted(changed)})
+    return {"stack": stack, "choices": clean, "skills_changed": sorted(changed), "picked": picked, "experimental": experimental}
+
+
+def experimental_choices(store) -> list[str]:
+    path = overlay_dir(store) / "experimental.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+def _noted_skills(store) -> list[str]:
+    root = overlay_dir(store) / "skills"
+    return [p.parent.name for p in root.glob("*/SKILL.md") if NOTES_HEADER in p.read_text(encoding="utf-8")] if root.exists() else []
+
+
+def save_skill(store, name: str, text: str, reviewer: str, scope: str = "run") -> dict[str, Any]:
+    if not NAME.match(name) or not (ROOT / "skills" / name / "skill.yaml").exists():
+        raise ValueError(f"unknown skill {name!r}")
+    text = text.replace("\r\n", "\n").strip()
+    if not text or len(text) > MAX_TEXT:
+        raise ValueError(f"the skill text must be between 1 and {MAX_TEXT} characters")
+    if not reviewer.strip():
+        raise ValueError("reviewer is required")
+    before, _ = skill_text(store, name)
+    if scope == "run":
+        target = overlay_dir(store) / "skills" / name / "SKILL.md"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text + "\n", encoding="utf-8")
+        result = {"name": name, "scope": "run", "path": str(target)}
+    elif scope == "catalog":
+        result = {"name": name, "scope": "catalog", **_save_to_catalog(name, text.split(NOTES_HEADER)[0])}
+        edited = overlay_dir(store) / "skills" / name / "SKILL.md"
+        if edited.exists():  # the catalog now holds the reviewed text; keep only this run's stack notes, if any
+            notes = text.split(NOTES_HEADER)[1] if NOTES_HEADER in text else ""
+            if notes:
+                edited.write_text(text.split(NOTES_HEADER)[0].rstrip() + NOTES_HEADER + notes, encoding="utf-8")
+            else:
+                edited.unlink()
+    else:
+        raise ValueError("scope must be 'run' or 'catalog'")
+    _audit(store, {"kind": "skill", "skill": name, "scope": scope, "reviewer": reviewer.strip(), "before": _sha(before)[:12],
+                   "after": _sha(text)[:12]})
+    return result
+
+
+def _save_to_catalog(name: str, text: str) -> dict[str, Any]:
+    folder = ROOT / "skills" / name
+    (folder / "SKILL.md").write_text(text.rstrip() + "\n", encoding="utf-8", newline="\n")
+    meta_path = folder / "skill.yaml"
+    meta = meta_path.read_text(encoding="utf-8")
+    old = re.search(r"^version:\s*(\d+)\.(\d+)\.(\d+)", meta, re.MULTILINE)
+    new_version = f"{old.group(1)}.{old.group(2)}.{int(old.group(3)) + 1}"
+    meta_path.write_text(meta.replace(old.group(0), f"version: {new_version}", 1), encoding="utf-8", newline="\n")
+    pinned = []
+    for agent in sorted((ROOT / "agents").glob("*/skills.yaml")):
+        content = agent.read_text(encoding="utf-8")
+        updated = re.sub(rf"(\{{name: {re.escape(name)}, version: )[^}}]+(\}})", rf"\g<1>{new_version}\g<2>", content)
+        if updated != content:
+            agent.write_text(updated, encoding="utf-8", newline="\n")
+            pinned.append(agent.parent.name)
+    return {"version": new_version, "agents_updated": pinned}
+
+
+def revert_skill(store, name: str, reviewer: str) -> bool:
+    target = overlay_dir(store) / "skills" / name / "SKILL.md"
+    if not target.exists():
+        return False
+    before = target.read_text(encoding="utf-8")
+    target.unlink()
+    _audit(store, {"kind": "revert", "skill": name, "reviewer": reviewer, "before": _sha(before)[:12]})
+    return True
+
+
+def edits(store) -> list[dict[str, Any]]:
+    path = overlay_dir(store) / "edits.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] if path.exists() else []
+
+
+# ---- stage S3b and its gate -----------------------------------------------------------------------
+
+
+def snapshot(store) -> dict[str, Any]:
+    data = listing(store)
+    return {"stack": data["stack"], "stack_edited": data["stack_edited"], "choices": data["choices"],
+            "skills": [{"name": s["name"], "version": s["version"], "edited": s["edited"], "sha": s["sha"]} for s in data["skills"]
+                       if s["stages"]],
+            "edits": len(edits(store))}
+
+
+def review_markdown(store, inbox_url: str = "http://127.0.0.1:7870") -> str:
+    data = listing(store)
+    stack = data["stack"]
+    lines = ["# Stack & skills", "", (f"Edit before approving: {inbox_url}/skills?run={store.run_id} (radio buttons for the stack, "
+             "checkboxes for integrations and tests, and the text of every skill)."), "", "| Part | Choice |", "|---|---|"]
+    for key in ("frontend", "styling", "backend", "api", "database", "cache", "auth", "integrations", "testing", "runtime"):
+        if key in stack:
+            value = ", ".join(stack[key]) if isinstance(stack[key], list) else stack[key]
+            lines.append(f"| {key} | {value} |")
+    risky = experimental_choices(store)
+    if risky:
+        lines += ["", (f"**Experimental choices**: {'; '.join(risky)}. The agents are instructed for them, but some automated checks "
+                  "or the test run (pytest) may not cover them yet.")]
+    lines += ["", "| Stage | Skills (version, ✎ = edited for this run) |", "|---|---|"]
+    for stage in REVIEW_AGENTS:
+        used = [f"{s['name']}@{s['version']}{' ✎' if s['edited'] else ''}" for s in data["skills"] if stage in s["stages"]]
+        lines.append(f"| {stage} | {', '.join(used)} |")
+    return "\n".join(lines) + "\n"
+
+
+def stack_executor(store):
+    from .scheduler import TaskContext, TaskOutcome
+
+    async def execute(ctx: TaskContext) -> TaskOutcome:
+        snap = snapshot(store)
+        edited = [s["name"] for s in snap["skills"] if s["edited"]]
+        risky = experimental_choices(store)
+        return TaskOutcome(artifacts={"stack_and_skills": snap}, summary=(
+            f"stack {snap['stack'].get('name')}: UI {snap['stack'].get('frontend', '')[:40]}; database {snap['stack'].get('database', '')[:30]}; "
+            f"{len(snap['skills'])} skills for the next stages" + (f"; edited for this run: {', '.join(edited)}" if edited else "")
+            + (f"; EXPERIMENTAL: {'; '.join(risky)}" if risky else "")))
+    return execute
+
+
+def finalize_on_approval(store):
+    """G-STACK: freeze what was approved, including edits made between the request and the approval."""
+    def finalize(stage: str, decision) -> None:
+        if stage != "S3b" or decision is None:
+            return
+        store.write_artifact("stack_and_skills_approved", {**snapshot(store), "approved_by": decision.reviewer})
+        docs = store.path / "docs"
+        docs.mkdir(exist_ok=True)
+        (docs / "stack-and-skills.md").write_text(review_markdown(store), encoding="utf-8")
+    return finalize

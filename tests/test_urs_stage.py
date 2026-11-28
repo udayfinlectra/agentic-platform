@@ -167,11 +167,26 @@ async def test_validator_fail_goes_back_to_the_author():
     assert "No cancel flow" in [u for s, u in log if s == "urs-scope"][1]
 
 
-async def test_retries_exhausted_raise_e2():
-    fail = {"verdict": "fail", "summary": "x", "findings": [{"severity": "critical", "requirement_ids": [], "issue": "bad", "suggestion": "fix"}]}
-    script, _ = scripted({"urs-validation": [fail, fail]})
+async def test_failed_automated_checks_on_every_attempt_raise_e2():
+    vague = copy.deepcopy(NFR)
+    vague["requirements"][0]["statement"] = "The system shall be fast"
+    script, _ = scripted({"nfr-elicitation": [vague, vague]})
     with pytest.raises(StageFailed, match="E2"):
         await URSStage(GatewayCaller(gateway_with(script)), max_attempts=2).run(URSInput("run-1", NEED))
+
+
+async def test_validator_still_objecting_on_the_last_attempt_goes_to_the_gate_flagged():
+    from platform_core.scheduler import TaskContext, TaskSpec
+    from platform_core.stages.urs import urs_executor
+
+    fail = {"verdict": "fail", "summary": "x", "findings": [{"severity": "major", "requirement_ids": [], "issue": "bad", "suggestion": "fix"}]}
+    script, _ = scripted({"urs-validation": [fail, fail]})
+    outcome = await URSStage(GatewayCaller(gateway_with(script)), max_attempts=2).run(URSInput("run-1", NEED))
+    assert outcome.attempts == 2 and outcome.report["verdict"] == "fail"
+    script, _ = scripted({"urs-validation": [fail, fail]})
+    task = TaskContext("r", TaskSpec("urs", "S2", "a01-urs-author"), 1, None)
+    out = await urs_executor(URSStage(GatewayCaller(gateway_with(script))), NEED)(task)
+    assert "VALIDATOR STILL OBJECTS after 2 attempts (0 critical, 1 major, 0 minor)" in out.summary
 
 
 async def test_needs_clarification_reaches_the_gate():
@@ -259,3 +274,59 @@ async def test_stage_runs_through_langflow_jobs():
     sent = [s["tweaks"]["agent"] for s in fake.starts]
     assert [t["agent_id"] for t in sent].count("a01-urs-author") == 3 and sent[-1]["agent_id"] == "a02-urs-validator"
     assert all(json.loads(t["output_schema"])["type"] == "object" for t in sent)
+
+
+def test_check_feedback_quotes_the_statement_because_agents_never_see_the_ids():
+    from governance.urs_checks import check_urs
+
+    urs = copy.deepcopy(good_urs())
+    nfr = next(r for r in urs["requirements"] if r["type"] == "non_functional")
+    nfr["statement"] = "The system shall keep task data safe for users"
+    problems = [p for r in check_urs(urs) if r.id == "C09" for p in r.problems]
+    assert problems and '"The system shall keep task data safe for users"' in problems[0] and "named standard" in problems[0]
+
+
+async def test_retry_shows_the_previous_draft_so_feedback_ids_can_be_resolved():
+    dupes = {"verdict": "fail", "summary": "Duplicates.", "findings": [
+        {"severity": "major", "requirement_ids": ["URS-001", "URS-002"], "issue": "URS-001 and URS-002 overlap", "suggestion": "merge"}]}
+    script, log = scripted({"urs-validation": [dupes]})
+    outcome = await URSStage(GatewayCaller(gateway_with(script))).run(URSInput("run-1", NEED))
+    assert outcome.attempts == 2
+    first, second = [u for s, u in log if s == "nfr-elicitation"]
+    assert "<previous_draft>" not in first
+    assert "<previous_draft>" in second and '"id": "URS-001"' in second and "URS-001 and URS-002 overlap" in second
+
+
+async def test_each_writer_sees_which_draft_requirements_are_its_own():
+    dupes = {"verdict": "fail", "summary": "Duplicates.", "findings": [
+        {"severity": "major", "requirement_ids": ["URS-001"], "issue": "overlap", "suggestion": "merge"}]}
+    script, log = scripted({"urs-validation": [dupes]})
+    await URSStage(GatewayCaller(gateway_with(script))).run(URSInput("run-1", NEED))
+    nfr_retry = [u for s, u in log if s == "nfr-elicitation"][1]
+    fr_retry = [u for s, u in log if s == "urs-writing"][1]
+    nfr_id = next(r["id"] for r in good_urs()["requirements"] if r["type"] == "non_functional")
+    assert f'"id": "{nfr_id}"' in nfr_retry and '"written_by": "you"' in nfr_retry and "do not repeat" in nfr_retry
+    assert '"written_by": "the other writer: do not repeat"' in fr_retry
+
+
+def test_merge_drops_a_sentence_written_twice():
+    functional = copy.deepcopy(FUNCTIONAL)
+    nfr = copy.deepcopy(NFR)
+    nfr["requirements"].append({**nfr["requirements"][0], "statement": functional["requirements"][0]["statement"].upper() + " "})
+    urs = merge("run-1", SCOPE, functional, nfr)
+    assert len(urs["requirements"]) == len(FUNCTIONAL["requirements"]) + len(NFR["requirements"])
+    assert [r["id"] for r in urs["requirements"]] == [f"URS-{i:03d}" for i in range(1, len(urs["requirements"]) + 1)]
+
+
+def test_gui_approval_without_answers_records_the_assumption():
+    from platform_core.stages.urs import UNANSWERED, apply_answers
+
+    urs = good_urs()
+    first = urs["open_questions"][0]["id"]
+    with pytest.raises(ValueError, match="answers missing"):
+        apply_answers(urs, {}, "po")
+    approved = apply_answers(urs, {first: "Yes"}, "po", allow_unanswered=True)
+    by_id = {q["id"]: q for q in approved["resolved_questions"]}
+    assert by_id[first]["answer"] == "Yes" and by_id[first]["answered_by"] == "po"
+    rest = [q for q in approved["resolved_questions"] if q["id"] != first]
+    assert all(q["answer"] == UNANSWERED and "without an answer" in q["answered_by"] for q in rest)

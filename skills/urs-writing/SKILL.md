@@ -16,3 +16,7 @@ Also return:
 - `open_questions`: anything you could not decide, with why it matters.
 
 Cover every item in scope_in. Do not add features outside scope_in.
+
+Keep it proportionate: one requirement per user-visible behaviour, without restating the same rule in other words. Qualities (performance, security, availability, accessibility) are written separately by the non-functional writer; leave them out. Do not write requirements about automated tests or setup documentation unless the need asks for them.
+
+Open questions: ask only what changes what will be built or how it is accepted, and that you cannot settle with a sensible, stated assumption. Keep them few (for a small need, at most about 5 across the whole URS); prefer an assumption the product owner can confirm over a question.

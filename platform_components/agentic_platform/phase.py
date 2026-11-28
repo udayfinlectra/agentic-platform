@@ -1,0 +1,64 @@
+"""Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticPhaseComponent."""
+
+from __future__ import annotations
+
+from lfx.custom import Component
+from lfx.io import DropdownInput, MessageTextInput, Output
+from lfx.schema.message import Message
+
+from platform_core.gui_pipeline import (
+    PHASES,
+    TITLES,
+    auto_approve,
+    fmt_usage,
+    overall_progress,
+    pack_text,
+    post,
+    read_ledger,
+    read_pack,
+    record_previous,
+    run_phase,
+    store_for,
+    usage_of,
+)
+
+
+class AgenticPhaseComponent(Component):
+    display_name = "Agentic Phase"
+    description = "Runs a whole phase (build, deliver or release). Its own stage gates wait in the Approval Inbox (127.0.0.1:7870)."
+    icon = "layers"
+    name = "AgenticPhase"
+
+    inputs = [
+        MessageTextInput(name="pack", display_name="Input", info="From the previous gate's Approve branch"),
+        DropdownInput(name="phase", display_name="Phase", value="build", options=list(PHASES)),
+    ]
+    outputs = [Output(display_name="Result", name="result", method="run")]
+
+    async def run(self) -> Message:
+        pack = read_pack(str(self.pack))
+        graph = getattr(self, "graph", None)
+        record_previous(pack, graph)
+        run, store = pack["run"], store_for(pack["run"])
+        gate, node, done = PHASES[self.phase]
+        title = TITLES.get(self.phase, self.phase)
+        if store.load_state().get(done):
+            if node:
+                auto_approve(graph, node)
+            self.status = f"{self.phase} already done: passing through"
+            await post(self, title, f"{title}: already done in this run, passing through.")
+            return Message(text=pack_text({"run": run, "stage": self.phase, "gate": gate, "skipped": True,
+                                           "summary": f"{self.phase} already done"}))
+        from datetime import UTC, datetime
+
+        kind = "bugfix" if run.get("work_type") in ("bug_fix", "hot_fix") else "delivery"
+        started = datetime.now(UTC).isoformat()
+        self.status = f"{self.phase} running; answer its gates in the Approval Inbox"
+        await post(self, title, f"{title}: running. Its stage gates wait in the Approval Inbox: start it with "
+                                "`python -m platform_core.inbox` and open http://127.0.0.1:7870\n\n"
+                                f"{overall_progress(store, kind, self.phase)}")
+        out = await run_phase(self.phase, run)
+        used = fmt_usage(usage_of(read_ledger(store.path.parent, store.run_id, since=started)))
+        await post(self, f"{title} result", f"{out['summary']}\n\nTokens and cost of this phase: {used}\n\n{overall_progress(store, kind)}")
+        self.status = out["summary"]
+        return Message(text=pack_text(out))

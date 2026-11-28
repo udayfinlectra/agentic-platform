@@ -45,7 +45,7 @@ The first runnable pieces of the platform, below the Langflow canvas. Everything
 **Live result (real Langflow 1.13.2, all profiles on the offline fake vendor):** the 10-task feature plan completed in 13.2 s; all 10 gates (9 stage gates + 1 rework round of G-ARCH) were real SUSPENDED Langflow jobs resumed through the API; up to 4 task jobs ran at once; approvals with artifact hashes landed in the run store.
 
 ```powershell
-$env:LANGFLOW_COMPONENTS_PATH="D:\GIT\agentic-platform\platform_components"; $env:PYTHONPATH="D:\GIT\agentic-platform"; .\.venv\Scripts\langflow.exe run --backend-only --env-file .env
+powershell -ExecutionPolicy Bypass -File scripts\start-langflow.ps1
 ```
 
 ```powershell

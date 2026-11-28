@@ -6,16 +6,69 @@ You describe a need in plain English. Agents turn it into a validated URS, a spe
 
 | | |
 |---|---|
-| Status | Blueprint v2 on `development`; first code: LLM gateway, scheduler, run store, gates, preflight, governance ([docs/orchestration-core.md](docs/orchestration-core.md)). |
+| Status | Every stage from intake to release is built and tested offline (270 tests); see [docs/implementation-status.md](docs/implementation-status.md) for what is verified and what is still missing. |
 | Orchestrator | Langflow 1.13.2 (MIT), GUI-first |
 | LLM | Any vendor through the gateway; Claude (`claude-opus-5-5`) by default. Switch vendor or key in `config/llm.yaml` / `.env`, never in flows. |
 | Predecessor | [udayfinlectra/Agentic-dev](https://github.com/udayfinlectra/Agentic-dev) (Langflow shell + Python pipeline + Gemini) |
+
+## Start here
+
+Everything runs on this machine. Commands are for PowerShell from `D:\GIT\agentic-platform`.
+
+**1. Settings (once).** Copy the template and fill in `ANTHROPIC_API_KEY` and `LANGFLOW_SUPERUSER_PASSWORD`. `.env` is git-ignored; the platform commands and Langflow both read it.
+
+```powershell
+Copy-Item .env.example .env; notepad .env
+```
+
+**2. Tools (once).** Scanners and checkers used by the delivery and release stages (re-runnable):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-tools.ps1
+```
+
+**3. Start Langflow** (keep this terminal open; the script sets `PYTHONPATH` so the platform nodes load, and refuses to start a second copy), then open http://127.0.0.1:7860 and sign in with `LANGFLOW_SUPERUSER` / its password:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start-langflow.ps1
+```
+
+**4. Upload the platform flows** (the GUI pipeline, the bug-fix flow and the task/gate flows; once per Langflow database and after the flows change), in a second terminal:
+
+```powershell
+.\.venv\Scripts\python.exe -m platform_core.langflow.setup
+```
+
+**GUI pipeline.** In Langflow open **agentic-delivery-pipeline** (or **agentic-bug-fix**), set Run Settings, open the Playground and type the need; approve each gate in the card. See [docs/gui-pipeline.md](docs/gui-pipeline.md).
+
+**5. Check prerequisites.** Everything should pass; Docker Desktop is needed only for the local run, scans and release. Add `--release` before a release to also require the local deployment prerequisites (Terraform 1.9+, Docker in Linux mode, the Docker provider endpoint, the state folder):
+
+```powershell
+.\.venv\Scripts\python.exe -m platform_core.preflight
+```
+
+**6. Approval Inbox (optional)**, to answer gates in the browser at http://127.0.0.1:7870 instead of the terminal:
+
+```powershell
+.\.venv\Scripts\python.exe -m platform_core.inbox
+```
+
+**7. Run the work.** Design a new product (add `--gates inbox` to use the Inbox):
+
+```powershell
+.\.venv\Scripts\python.exe -m platform_core.pipeline --need "Employees request leave; managers approve or reject; HR sees balances" --run-id run-0001
+```
+
+Build, deliver, release, enhancements and bug fixes: see [docs/implementation-status.md](docs/implementation-status.md#run-it-end-to-end).
 
 ## Read first
 
 | Document | What it covers |
 |---|---|
-| [docs/orchestration-core.md](docs/orchestration-core.md) | What is built so far and how to run it (scheduler, gates, run store, preflight) |
+| [docs/implementation-status.md](docs/implementation-status.md) | What runs today, the run commands, what is not verified yet, remaining gaps |
+| [docs/gui-pipeline.md](docs/gui-pipeline.md) | The agentic pipeline on the Langflow canvas: nodes, gates, rework, bug-fix flow |
+| [docs/platform-services.md](docs/platform-services.md) | Approval Inbox, project memory, gate/orchestration/sub-agent config, tools |
+| [docs/orchestration-core.md](docs/orchestration-core.md) | Scheduler, gates, run store, preflight, Langflow wiring |
 | [docs/llm-gateway.md](docs/llm-gateway.md) | How to switch LLM vendor or key without touching a flow |
 | [docs/blueprint-v2-approval-gates.md](docs/blueprint-v2-approval-gates.md) | **v2 (rev 4):** a review gate per stage, detailed URS / Architecture (A18) / Planner stages, artifact map, parallel orchestration, skill sub-agents, local run and PR flow, Terraform and CI/CD agents, memory, gap review. Detailed SVG flows in `docs/images/visual/` |
 | [docs/spikes/third-party-integration.md](docs/spikes/third-party-integration.md) | Spike: third-party API integration built mock-first (contract, resilience, security tests pass) |

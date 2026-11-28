@@ -14,6 +14,8 @@ Verdict:
 - `needs_clarification`: the document is sound, but the product owner must answer questions or confirm assumptions; findings are minor or questions.
 - `fail`: at least one critical finding, or several major ones; the author must revise before the product owner sees it.
 
+A finding that depends on a decision only the product owner can make (an open question that is still unanswered, or an assumption they must confirm) is a question, not a defect: name the open question in the finding and count it towards `needs_clarification`, not `fail`. Use `fail` for problems the author can fix without the product owner.
+
 Severity: `critical` = would build the wrong thing or cannot be built as written; `major` = will cause rework if not fixed; `minor` = wording or completeness polish.
 
 Each finding names the requirement IDs (may be empty for gaps), the issue in one sentence, and a concrete suggestion. Keep the summary to 2–3 sentences.

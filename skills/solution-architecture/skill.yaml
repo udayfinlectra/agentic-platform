@@ -1,5 +1,5 @@
 name: solution-architecture
-version: 1.0.0
+version: 1.1.0
 output_contract: arch_solution
 tools: []            # LLM-only skill
 file_scope: docs/architecture/**

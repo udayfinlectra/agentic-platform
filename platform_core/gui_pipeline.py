@@ -1,0 +1,645 @@
+"""Logic behind the Langflow canvas nodes of the GUI agentic pipeline (flows `agentic-delivery-pipeline` and `agentic-bug-fix`).
+
+Run Settings ─► Stage ─► Human Input gate ─(Approve)─► next Stage ─► ... ─► Phase ─► ...
+                               ├─(Request Changes)─► Gate Outcome (stores the comment as feedback, ends the run)
+                               └─(Reject)──────────► Gate Outcome (marks the run rejected)
+
+Each node passes one JSON "pack" downstream: the run settings plus what the previous node produced. A Stage node first
+records the approval of the gate it came through (decision data, e.g. answers or providers, is read from the resume request),
+runs that stage's finalize step, then runs its own stage and writes the gate request. State lives in the run store
+(runs/<run-id>/), exactly as in the terminal phases; running the flow again with the same Run ID continues: stages that
+are already approved pass their gate automatically, and a stage sent back is reworked with the reviewer's comment.
+Build, Deliver and Release run the whole phase; their own gates (G-BE, G-REVIEW, G-INFRA, ...) wait in the Approval Inbox.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_RUNS = str(ROOT / "runs")
+
+# stage -> (gate, gate node id on the canvas, approved artifact that marks the stage done)
+STAGES: dict[str, tuple[str, str, str]] = {
+    "S1": ("G-INTAKE", "gate_s1", "intake_approved"),
+    "S2": ("G-URS", "gate_s2", "urs_approved"),
+    "S3": ("G-REQ", "gate_s3", "requirements_approved"),
+    "S3b": ("G-STACK", "gate_s3b", "stack_and_skills_approved"),
+    "S4": ("G-ARCH", "gate_s4", "architecture_approved"),
+    "S5": ("G-PLAN", "gate_s5", "run_plan_approved"),
+    "S2b": ("G-BUG", "gate_s2b", "bug_investigation_approved"),
+    "S7b": ("G-FIX", "gate_s7b", "fix_approved"),
+}
+PHASES: dict[str, tuple[str, str, str]] = {  # phase -> (gate after it, gate node id, done marker in run state)
+    "build": ("", "", "build_done"),  # its stage gates (G-UX, G-BE, ...) are the review; Deliver follows directly
+    "deliver": ("G-MERGE", "gate_deliver", "deliver_done"),
+    "release": ("", "", "release_done"),
+}
+AGENTS = {"S1": "a11-intake", "S2": "a01-urs-author", "S3": "a03-requirements", "S3b": "platform", "S4": "a18-architect", "S5": "a00-planner",
+          "S2b": "a14-bug-investigator", "S7b": "a05-backend"}
+
+
+# ---- shared helpers (plain functions, tested without Langflow) ---------------------------------
+
+
+TAG_START, TAG_END = "⟦agentic ", "⟧"
+NEXT_STEP = {"G-INTAKE": "Check the work type, branch name and scope.", "G-URS": "Check the requirements; open questions approved "
+             "without an answer keep the author's assumption.", "G-REQ": "Check that FRs, NFRs and acceptance criteria cover the URS.",
+             "G-STACK": "Check the stack and the skills; change them in the Approval Inbox (Stack & skills) before approving.",
+             "G-ARCH": "Check components, data, API, threats and deployment.", "G-PLAN": "Check tasks, file scopes and the budget.",
+             "G-MERGE": "Merge the pull request into development first.", "G-BUG": "Check the reproduction, root cause and fix plan.",
+             "G-FIX": "Check the fix stays in scope and the failing test passes."}
+
+
+def pack_text(pack: dict[str, Any]) -> str:
+    """What a gate card shows: a readable review, then one short tag line the next node reads. Run settings and artifact
+    hashes are not repeated: they live in the run store (state.json, approvals/<gate>-request-r<n>.json)."""
+    run = pack["run"]
+    tag = {"run_id": run["run_id"], "runs_dir": run.get("runs_dir") or DEFAULT_RUNS}
+    tag.update({k: pack[k] for k in ("stage", "gate", "round", "skipped") if k in pack})
+    if "stage" not in pack:  # Run Settings -> first stage
+        return f"Run {run['run_id']} · {run['work_type']} · {run['need'][:200]}\n\n{TAG_START}{json.dumps(tag)}{TAG_END}"
+    lines = [f"{pack.get('gate') or pack['stage']} · {pack['stage']} · run {run['run_id']}" + (f" · round {pack['round']}" if pack.get("round", 1) > 1 else ""),
+             "", pack.get("summary", "")]
+    if pack.get("gate") in NEXT_STEP and not pack.get("skipped"):
+        lines += ["", f"To review: {NEXT_STEP[pack['gate']]}"]
+    if pack.get("artifact_dir"):
+        lines += [f"Documents: {Path(pack['artifact_dir']).parent / 'docs'} · artifacts: {pack['artifact_dir']}"]
+    if pack.get("cost_usd") and "Tokens and cost" not in pack.get("summary", ""):
+        lines += [f"Cost of this stage: ${pack['cost_usd']:.2f}"]
+    return "\n".join(lines) + f"\n\n{TAG_START}{json.dumps(tag)}{TAG_END}"
+
+
+def read_pack(text: str) -> dict[str, Any]:
+    """The pack from the previous node: the tag line of pack_text() (run settings from the run store), or plain JSON."""
+    text = text or ""
+    if TAG_START in text:
+        tag = json.loads(text.rsplit(TAG_START, 1)[1].split(TAG_END, 1)[0])
+        from platform_core.runstore import RunStore
+
+        store = RunStore(Path(tag["runs_dir"]), tag["run_id"])
+        run = {**store.load_state().get("run_settings", {}), "run_id": tag["run_id"], "runs_dir": tag["runs_dir"]}
+        pack = {"run": run, **{k: v for k, v in tag.items() if k not in ("run_id", "runs_dir")}}
+        if pack.get("gate") and pack.get("stage"):
+            req = store.path / "approvals" / f"{pack['gate']}-request-r{pack.get('round', 1)}.json"
+            if req.exists():
+                pack["artifacts"] = json.loads(req.read_text(encoding="utf-8")).get("artifacts", {})
+        return pack
+    try:
+        pack = json.loads(text or "{}")
+    except ValueError as exc:
+        raise ValueError("expected the output of the previous agentic node") from exc
+    if "run" not in pack:
+        raise ValueError("the input is not an agentic pack; connect this node after Run Settings or a gate")
+    return pack
+
+
+def store_for(run: dict[str, Any]):
+    from platform_core.runstore import RunStore
+
+    root = Path(run.get("runs_dir") or DEFAULT_RUNS)
+    if (root / run["run_id"]).exists():
+        return RunStore(root, run["run_id"])
+    return RunStore.create(root, run["run_id"], need=run["need"], work_type=run["work_type"], topic_branch=run.get("topic", ""))
+
+
+def has(store, artifact: str) -> bool:
+    return (store.path / "artifacts" / f"{artifact}.json").exists()
+
+
+def injected_decision(graph, gate_node: str) -> dict[str, Any]:
+    decisions = getattr(graph, "human_input_decisions", None) if graph is not None else None
+    if not isinstance(decisions, dict):
+        return {}
+    return decisions.get(f"{gate_node}:{getattr(graph, 'run_id', '') or ''}") or {}
+
+
+def auto_approve(graph, gate_node: str) -> None:
+    """Let an already-approved stage pass its gate without pausing (when the flow is run again to continue)."""
+    if graph is None:
+        return
+    if not isinstance(getattr(graph, "human_input_decisions", None), dict):
+        graph.human_input_decisions = {}
+    graph.human_input_decisions[f"{gate_node}:{getattr(graph, 'run_id', '') or ''}"] = {"action_id": "approve", "auto": True}
+
+
+def caller():
+    from platform_core.llm import default_gateway
+    from platform_core.stages.callers import GatewayCaller
+
+    return GatewayCaller(default_gateway())
+
+
+def bugfix_for(store, run: dict[str, Any], llm=None):
+    from platform_core.phases import worktree_root_default
+    from platform_core.stages.bugfix import BugFix
+
+    return BugFix(llm or caller(), store, run["repo"], run["need"], hint=run["work_type"], worktree_root=worktree_root_default(run["repo"]))
+
+
+def finalize(stage: str, store, run: dict[str, Any], decision, llm=None) -> None:
+    """The step the scheduler runs when a stage's gate is approved."""
+    from platform_core import overrides
+    from platform_core.stages import architecture, intake, plan, requirements, urs
+
+    hooks = {"S1": intake.finalize_on_approval, "S2": lambda st: urs.finalize_on_approval(st, allow_unanswered=True),
+             "S3": requirements.finalize_on_approval, "S3b": overrides.finalize_on_approval,
+             "S4": architecture.finalize_on_approval, "S5": plan.finalize_on_approval}
+    if run.get("work_type") in ("bug_fix", "hot_fix") and stage in ("S1", "S2b", "S7b"):
+        bugfix_for(store, run, llm).on_stage_approved(stage, decision)
+        if stage == "S7b":
+            store.write_artifact("fix_approved", {"approved_by": decision.reviewer})
+        return
+    hooks[stage](store)(stage, decision)
+
+
+def record_previous(pack: dict[str, Any], graph, llm=None) -> None:
+    """Coming out of a gate's Approve branch: write the decision record and run the previous stage's finalize step."""
+    from platform_core.gates import GateDecision
+
+    prev = pack.get("stage")
+    if not prev or pack.get("skipped"):
+        return
+    run, store = pack["run"], store_for(pack["run"])
+    gate, node = (STAGES[prev][0], STAGES[prev][1]) if prev in STAGES else (PHASES[prev][0], PHASES[prev][1])
+    if not gate:
+        return
+    round_ = pack.get("round", 1)
+    approvals = store.path / "approvals" / f"{gate}-decision-r{round_}.json"
+    if approvals.exists():  # this round was already decided and finalized; a reworked stage comes back with round + 1
+        return
+    raw = injected_decision(graph, node)
+    decision = GateDecision("approve", reviewer=str(raw.get("reviewer") or "langflow"), comment=str(raw.get("comment") or ""),
+                            data={k: v for k, v in raw.items() if k not in ("action_id", "reviewer", "comment", "auto")})
+    store.write_gate_decision(gate, round_, {"decision": "approve", "reviewer": decision.reviewer, "comment": decision.comment,
+                                             "artifacts": pack.get("artifacts", {}), "data": decision.data, "via": "langflow"})
+    if prev in STAGES:
+        finalize(prev, store, run, decision, llm)
+    store.append_event({"event": "gate_decided", "gate": gate, "stage": prev, "decision": "approve", "via": "langflow"})
+
+
+EXPECTED_CALLS = {"S1": 2, "S2": 4, "S3": 3, "S3b": 1, "S4": 5, "S5": 1, "S2b": 2, "S7b": 1}  # agent calls in one clean attempt
+
+# ---- tokens and cost (from the gateway's ledger, runs/ledger.jsonl) ---------------------------------
+
+AGENT_STAGE = {"a11-intake": "S1", "a13-context": "S1", "a01-urs-author": "S2", "a02-urs-validator": "S2", "a03-requirements": "S3",
+               "a18-architect": "S4", "a00-planner": "S5", "a14-bug-investigator": "S2b", "a04-ux": "build", "a05-backend": "build",
+               "a06-middleware": "build", "a07-ui": "build", "a09-test": "build", "a19-integration": "build", "a08-code-review": "deliver",
+               "a10-devops": "deliver", "a17-local-runner": "deliver", "a20-security": "deliver", "a21-performance": "deliver",
+               "w5-infra": "release", "w6-cicd": "release"}
+
+
+def read_ledger(runs_dir: str | Path, run_id: str, since: str | None = None) -> list[dict[str, Any]]:
+    path = Path(runs_dir) / "ledger.jsonl"
+    if not path.exists():
+        return []
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get("run_id") == run_id and (since is None or str(rec.get("ts", "")) >= since):
+            out.append(rec)
+    return out
+
+
+def usage_of(records: list[dict[str, Any]]) -> dict[str, Any]:
+    u = {"calls": len(records), "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "cost": 0.0}
+    for r in records:
+        use = r.get("usage") or {}
+        u["input"] += int(use.get("input_tokens") or 0)
+        u["output"] += int(use.get("output_tokens") or 0)
+        u["cache_read"] += int(use.get("cache_read_tokens") or 0)
+        u["cache_write"] += int(use.get("cache_write_tokens") or 0)
+        u["cost"] += float(r.get("cost_usd") or 0)
+    u["cost"] = round(u["cost"], 4)
+    return u
+
+
+def fmt_usage(u: dict[str, Any]) -> str:
+    return (f"{u['calls']} agent calls · {u['input']:,} input + {u['output']:,} output tokens"
+            + (f" (cache {u['cache_read']:,} read / {u['cache_write']:,} written)" if u["cache_read"] or u["cache_write"] else "")
+            + f" · ${u['cost']:.2f}")
+
+
+def usage_table(store, kind: str = "delivery") -> str:
+    """Tokens and cost per stage for the whole run (every round and retry), with the total."""
+    records = read_ledger(store.path.parent, store.run_id)
+    if not records:
+        return "**Tokens and cost**: no agent calls yet."
+    stage_of = dict(AGENT_STAGE)
+    if kind == "bugfix":
+        stage_of.update({"a05-backend": "S7b", "a07-ui": "S7b"})
+    rows = []
+    for stage in [*PLAN_STAGES[kind], "other"]:
+        mine = [r for r in records if stage_of.get(r.get("agent_id"), "other") == stage]
+        if mine:
+            u = usage_of(mine)
+            rows.append(f"| {stage} {TITLES.get(stage, '')} | {u['calls']} | {u['input']:,} | {u['output']:,} | "
+                        f"{u['cache_read']:,} / {u['cache_write']:,} | ${u['cost']:.2f} |")
+    t = usage_of(records)
+    rows.append(f"| **Total** | **{t['calls']}** | **{t['input']:,}** | **{t['output']:,}** | {t['cache_read']:,} / {t['cache_write']:,} | **${t['cost']:.2f}** |")
+    return ("**Tokens and cost** (all rounds and retries)\n\n| Stage | Calls | Input tokens | Output tokens | Cache read / written | Cost |\n"
+            "|---|---|---|---|---|---|\n" + "\n".join(rows))
+
+
+def bar(done: float, total: float, width: int = 10) -> str:
+    frac = 0 if total <= 0 else max(0.0, min(1.0, done / total))
+    full = round(frac * width)
+    return f"{'▓' * full}{'░' * (width - full)} {round(frac * 100)}%"
+
+
+def overall_progress(store, kind: str, current: str | None = None) -> str:
+    stages = PLAN_STAGES[kind]
+    state = store.load_state()
+    done = sum(1 for s in stages if (has(store, STAGES[s][2]) if s in STAGES else bool(state.get(PHASES[s][2]))))
+    now = f" · now {current} {TITLES.get(current, '')}".rstrip() if current else ""
+    return f"Overall {bar(done, len(stages))} · {done} of {len(stages)} stages done{now}"
+
+
+class ProgressCaller:
+    """Wraps an agent caller: after every agent call, reports (skill, calls so far) so the stage can show its progress."""
+
+    def __init__(self, inner, on_call):
+        self._inner, self._on_call, self.calls = inner, on_call, 0
+
+    async def call(self, agent_id, system, user, schema, run_id):
+        result = await self._inner.call(agent_id, system, user, schema, run_id)
+        self.calls += 1
+        skill = system.split("# Skill: ", 1)[1].split("\n", 1)[0].strip() if "# Skill: " in system else agent_id
+        try:
+            await self._on_call(skill, self.calls)
+        except Exception:  # noqa: BLE001, S110 - progress display must never fail a stage
+            pass
+        return result
+
+
+def stage_progress_line(stage: str, skill: str, calls: int) -> str:
+    expected = EXPECTED_CALLS.get(stage, 1)
+    attempt = (calls - 1) // expected + 1
+    pct_calls = calls - (attempt - 1) * expected
+    return (f"{stage} {TITLES.get(stage, '')} {bar(min(pct_calls, expected) * 0.95, expected)} · {skill} done"
+            + (f" · attempt {attempt} (retrying after the checks)" if attempt > 1 else ""))
+
+
+async def run_stage(stage: str, run: dict[str, Any], llm=None, on_progress=None) -> dict[str, Any]:
+    """Run one stage like the scheduler would: executor, artifacts, gate request. Returns the pack for its gate.
+    on_progress(text): called after every agent call with a progress line for the Playground.
+    The run's Stack & skills edits (runs/<id>/overrides) are active while the stage runs."""
+    from platform_core.skills import reset_overlay, use_overlay
+
+    token = use_overlay(store_for(run).path / "overrides")
+    try:
+        return await _run_stage(stage, run, llm, on_progress)
+    finally:
+        reset_overlay(token)
+
+
+def inbox_url() -> str:
+    import os
+
+    return os.environ.get("AGENTIC_INBOX_URL", "http://127.0.0.1:7870")
+
+
+async def _run_stage(stage: str, run: dict[str, Any], llm=None, on_progress=None) -> dict[str, Any]:
+    from platform_core import overrides
+    from platform_core.scheduler import TaskContext, TaskSpec
+    from platform_core.stages import architecture, intake, plan, requirements, urs
+
+    llm = llm or caller()
+    if on_progress is not None:
+        async def report(skill: str, calls: int) -> None:
+            await on_progress(stage_progress_line(stage, skill, calls))
+        llm = ProgressCaller(llm, report)
+    store = store_for(run)
+    gate = STAGES[stage][0]
+    feedback = store.load_state().get("feedback", {}).get(stage)
+    if stage == "S1":
+        execute = intake.intake_executor(intake.IntakeStage(llm), store, run["need"], run.get("repo") or None, hint=run["work_type"])
+    elif stage == "S2":
+        context = intake.context_text(store.read_artifact("intake_approved")) if has(store, "intake_approved") else ""
+        execute = urs.urs_executor(urs.URSStage(llm), run["need"], context)
+    elif stage == "S3b":
+        execute = overrides.stack_executor(store)
+    elif stage == "S3":
+        execute = requirements.requirements_executor(requirements.RequirementsStage(llm), store)
+    elif stage == "S4":
+        execute = architecture.architecture_executor(architecture.ArchitectureStage(llm), store)
+    elif stage == "S5":
+        execute = plan.plan_executor(plan.PlanStage(llm), store, budget=float(run.get("build_budget") or 10.0))
+    else:
+        fix = bugfix_for(store, run, llm)
+        execute = fix.investigate if stage == "S2b" else fix.fix
+    from datetime import UTC, datetime
+
+    started = datetime.now(UTC).isoformat()
+    outcome = await execute(TaskContext(store.run_id, TaskSpec(stage.lower(), stage, AGENTS[stage]), 1, feedback))
+    usage = usage_of(read_ledger(store.path.parent, store.run_id, since=started))  # this stage, this round (all its retries)
+    hashes = {name: store.write_artifact(name, data) for name, data in outcome.artifacts.items()}
+    round_ = store.gate_rounds(gate) + 1
+    summary = f"{stage} {gate}: {outcome.summary}" + (f"\n(reworked with your comment: {feedback})" if feedback else "")
+    summary += f"\nTokens and cost of this stage: {fmt_usage(usage)}"
+    if stage == "S2" and outcome.artifacts.get("urs", {}).get("open_questions"):
+        n = len(outcome.artifacts["urs"]["open_questions"])
+        summary += (f"\nApprove accepts the URS assumptions for the {n} open question(s) (recorded as not answered). To answer "
+                    "them, send answers in the resume request or use the Approval Inbox.")
+    store.write_gate_request(gate, round_, {"stage": stage, "summary": summary, "artifacts": hashes,
+                                            "allowed": ["approve", "request_changes", "reject"], "data": {}, "via": "langflow"})
+    state = store.load_state()
+    store.update_state(feedback={k: v for k, v in state.get("feedback", {}).items() if k != stage},
+                       spent_usd=round(float(state.get("spent_usd", 0)) + outcome.cost_usd, 6))
+    return {"run": {**run, "topic": store.load_state().get("topic_branch", run.get("topic", ""))}, "stage": stage, "gate": gate,
+            "round": round_, "summary": summary, "artifacts": hashes, "artifact_dir": str(store.path / "artifacts"),
+            "cost_usd": outcome.cost_usd, "usage": usage, "report": stage_report(stage, outcome.artifacts, store)}
+
+
+TITLES = {"S1": "Intake", "S2": "URS", "S3": "Requirements", "S3b": "Stack & skills", "S4": "Architecture", "S5": "Plan", "S2b": "Bug investigation",
+          "S7b": "Scoped fix", "build": "Build phase", "deliver": "Delivery phase", "release": "Release phase"}
+
+
+def stage_report(stage: str, artifacts: dict[str, Any], store, limit: int = 30000) -> str:
+    """The stage's output as readable Markdown for the Playground (the same documents the terminal phases write)."""
+    from platform_core import overrides
+    from platform_core.stages import architecture, intake, plan, requirements, urs
+
+    def read(name):
+        return store.read_artifact(name) if has(store, name) else {}
+
+    try:
+        if stage == "S1" and "intake" in artifacts:
+            text = intake.render_markdown(artifacts["intake"])
+        elif stage == "S2" and "urs" in artifacts:
+            text = urs.render_markdown(artifacts["urs"], artifacts.get("urs_validation"))
+        elif stage == "S3b":
+            text = overrides.review_markdown(store, inbox_url())
+        elif stage == "S3" and "requirements" in artifacts:
+            text = requirements.render_markdown(artifacts["requirements"], read("urs_approved"))
+        elif stage == "S4" and "architecture" in artifacts:
+            text = architecture.render_markdown(artifacts["architecture"], read("urs_approved").get("title", "Architecture"))
+        elif stage == "S5" and "run_plan" in artifacts:
+            text = plan.render_markdown(artifacts["run_plan"], artifacts.get("plan_meta") or read("plan_meta"))
+        elif stage == "S2b" and "bug_investigation" in artifacts:
+            b = artifacts["bug_investigation"]
+            text = (f"# Bug investigation\n\n{b['summary']}\n\n**Root cause:** {b['root_cause']}\n\n**Failing test:** `{b['failing_test']}`\n\n"
+                    "**Fix plan:**\n" + "\n".join(f"1. {s}" for s in b["fix_plan"]) + f"\n\n**Files:** {', '.join(b['fix_files'])}")
+        elif stage == "S7b" and "fix" in artifacts:
+            f = artifacts["fix"]
+            text = f"# Scoped fix\n\n- branch `{f['branch']}`\n- files: {', '.join(f['files'])}\n- failing test now passes; suite {f['suite']}"
+        else:
+            text = json.dumps(artifacts, ensure_ascii=False, indent=1, default=str)
+    except (KeyError, TypeError, ValueError) as exc:  # a report must never fail the stage
+        text = f"(report not available: {exc})"
+    return text if len(text) <= limit else text[:limit] + f"\n\n… (shortened; full document in {store.path / 'artifacts'})"
+
+
+async def post(component, title: str, text: str, usage: dict[str, Any] | None = None) -> None:
+    """Show a step or an output in the Playground chat (Langflow posts only input/output nodes unless asked).
+    The session is set explicitly: left empty, Langflow converts the run's session name to a UUID, which fails for names
+    such as "poc-0001" ("badly formed hexadecimal UUID string")."""
+    from lfx.schema.message import Message
+
+    component._stream_to_playground = True
+    graph = getattr(component, "graph", None)
+    status = getattr(component, "status", None)
+    message = Message(text=text, sender="Machine", sender_name=title, session_id=str(getattr(graph, "session_id", "") or ""))
+    if usage:  # Langflow shows a message's token usage next to it
+        from lfx.schema.properties import Usage
+
+        message.properties.usage = Usage(input_tokens=usage["input"], output_tokens=usage["output"],
+                                         total_tokens=usage["input"] + usage["output"])
+    try:
+        await component.send_message(message)
+    except Exception as exc:  # noqa: BLE001 - the chat display must never fail the run
+        component.log(f"could not post to the Playground: {exc}") if hasattr(component, "log") else None
+    component.status = status  # send_message replaces the node status with the message
+
+
+# ---- run plan and lineage (shown in the Playground) ----------------------------------------------
+
+PLAN_STAGES = {"delivery": ["S1", "S2", "S3", "S3b", "S4", "S5", "build", "deliver", "release"],
+               "bugfix": ["S1", "S2b", "S7b", "deliver"]}
+
+
+def run_plan_table(store, kind: str = "delivery") -> str:
+    """Every stage of the flow with its gate and where the run stands."""
+    state = store.load_state()
+    feedback, paused = state.get("feedback", {}), (state.get("paused_at") or {}).get("stage")
+    rows = []
+    for stage in PLAN_STAGES[kind]:
+        gate = STAGES[stage][0] if stage in STAGES else PHASES[stage][0] or "(gates in the Approval Inbox)"
+        if stage in STAGES:
+            rounds = store.gate_rounds(gate)
+            done = has(store, STAGES[stage][2])
+        else:
+            rounds, done = 0, bool(state.get(PHASES[stage][2]))
+        if stage in feedback:
+            where = f"to rework: {feedback[stage][:60]}"
+        elif stage == paused:
+            where = "stopped here; review again"
+        elif done:
+            where = "approved" + (f" (round {rounds})" if rounds > 1 else "")
+        elif rounds:
+            where = "waiting for review"
+        else:
+            where = "to do"
+        rows.append(f"| {stage} | {TITLES.get(stage, stage)} | {gate} | {where} |")
+    return "**Run plan**\n\n| Stage | Step | Gate | Status |\n|---|---|---|---|\n" + "\n".join(rows)
+
+
+LINEAGE = [  # (stage, approved artifact, built on, field in the artifact naming the parent's fingerprint)
+    ("S1", "intake_approved", None, None),
+    ("S2", "urs_approved", "intake_approved", None),
+    ("S3", "requirements_approved", "urs_approved", "urs_sha256"),
+    ("S3b", "stack_and_skills_approved", "requirements_approved", None),
+    ("S4", "architecture_approved", "requirements_approved", "requirements_sha256"),
+    ("S5", "run_plan_approved", "architecture_approved", None),
+]
+
+
+def lineage_table(store) -> str:
+    """Which approved output came from which stage, what it was built on, and who approved it (round, time)."""
+    rows = []
+    for stage, art, parent, field in LINEAGE:
+        if not has(store, art):
+            continue
+        gate = STAGES[stage][0]
+        decisions = sorted((store.path / "approvals").glob(f"{gate}-decision-r*.json"))
+        last = json.loads(decisions[-1].read_text(encoding="utf-8")) if decisions else {}
+        data = store.read_artifact(art)
+        link = "-"
+        if parent and has(store, parent):
+            expected = store.artifact_hash(parent)
+            claimed = data.get(field) if field else (store.read_artifact("plan_meta").get("architecture_sha256") if stage == "S5" and has(store, "plan_meta") else None)
+            link = f"{parent} `{expected[:10]}`" + ("" if claimed is None else (" ✓" if claimed == expected else " ✗ (changed since)"))
+        rows.append(f"| {stage} | {art} `{store.artifact_hash(art)[:10]}` | {link} | {gate} r{last.get('round', '?')} {last.get('decision', '')} "
+                    f"by {last.get('reviewer', '?')} at {str(last.get('at', ''))[:16]} |")
+    if not rows:
+        return "**Lineage**: nothing approved yet."
+    return ("**Lineage** (✓ = built on the approved version it names)\n\n| Stage | Approved output | Built on | Decision |\n"
+            "|---|---|---|---|\n" + "\n".join(rows))
+
+
+def next_run_id(store) -> str:
+    """For Restart: <run-id>-r2, -r3, ... (a fresh run folder)."""
+    base = store.run_id.split("-r")[0] if store.run_id.rsplit("-r", 1)[-1].isdigit() else store.run_id
+    n = 2
+    while (store.path.parent / f"{base}-r{n}").exists():
+        n += 1
+    return f"{base}-r{n}"
+
+
+async def start_run(run: dict[str, Any], flow_id: str, session_id: str) -> str:
+    """Start the same flow again as a Langflow background job (Rerun / Restart), signed in like the platform scripts."""
+    import os
+
+    from platform_core.envfile import load_env
+    from platform_core.langflow.client import LangflowClient
+
+    load_env()
+    port = os.environ.get("LANGFLOW_PORT", "7860")
+    client = LangflowClient(os.environ.get("LANGFLOW_URL") or f"http://127.0.0.1:{port}")
+    try:
+        settings = {k: run[k] for k in ("run_id", "work_type", "repo", "build_budget", "runs_dir") if k in run}
+        return await client.start(str(flow_id), run["need"], session_id=session_id, tweaks={"settings": settings})
+    finally:
+        await client.aclose()
+
+
+async def run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any]:
+    """Run a whole phase with the run's Stack & skills edits active."""
+    from platform_core.skills import reset_overlay, use_overlay
+
+    token = use_overlay(store_for(run).path / "overrides")
+    try:
+        return await _run_phase(phase, run, llm)
+    finally:
+        reset_overlay(token)
+
+
+async def _run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any]:
+    """Run a whole phase (its own gates go to the Approval Inbox) and commit project memory."""
+    from platform_core.inbox import InboxGates
+    from platform_core.memory import MemoryKeeper
+    from platform_core.phases import run_build_phase, workspace_for, wrap_reviewer
+    from platform_core.settings import Orchestration, SubagentPolicy
+    from platform_core.stages import delivery, release
+
+    if not run.get("repo"):
+        raise ValueError(f"the {phase} phase needs a target repository: set Repository in Run Settings")
+    llm = llm or caller()
+    store = store_for(run)
+    reviewer = wrap_reviewer(InboxGates(store), store)
+    orch = Orchestration.load()
+    ws = workspace_for(store, run["repo"])
+    if phase == "build":
+        result = await run_build_phase(store, ws, llm, reviewer, scheduler_kwargs=orch.scheduler_kwargs("build"),
+                                       subagents=SubagentPolicy.load())
+    elif phase == "deliver":
+        result = await delivery.run_delivery_phase(delivery.Delivery(llm, store, ws), reviewer, store,
+                                                   budget_usd=orch.budget("delivery", 5.0))
+    else:
+        rel = release.Release(llm, store, ws, reviewer)
+        result = await release.run_release_phase(rel, reviewer, store, budget_usd=orch.budget("release", 3.0))
+    MemoryKeeper(store).flush(ws)
+    if result.status != "completed":
+        raise RuntimeError(f"{phase} phase {result.status}: {result.reason}")
+    store.update_state(**{PHASES[phase][2]: True})
+    gate = PHASES[phase][0]
+    return {"run": run, "stage": phase, "gate": gate, "round": (store.gate_rounds(gate) + 1) if gate else 1,
+            "summary": f"{phase} phase completed (${result.spent_usd:.2f}); topic {ws.topic}", "artifacts": {}}
+
+
+OUTCOMES = ("request_changes", "rerun", "restart", "stop", "reject")
+DEFAULT_COMMENTS = {"request_changes": "Changes requested in Langflow", "rerun": "Rerun requested in the Playground",
+                    "restart": "Restart requested in the Playground", "stop": "Stopped in the Playground", "reject": "Rejected"}
+
+
+def record_outcome(pack: dict[str, Any], outcome: str, graph) -> tuple[str, dict[str, Any] | None]:
+    """What a gate's non-approve branch does. Returns (message, run to start now or None).
+
+    request_changes  keep the comment as feedback; the stage is reworked the next time the flow runs with this Run ID
+    rerun            the same, and the flow starts again now (approved stages pass, this stage is reworked)
+    restart          a fresh run (<run-id>-r2) with the same settings starts now, from S1
+    stop             nothing more runs; the next run with this Run ID shows this stage's review again, without redoing it
+    reject           the run is rejected
+    """
+    if outcome not in OUTCOMES:
+        raise ValueError(f"unknown outcome {outcome!r}")
+    run, store = pack["run"], store_for(pack["run"])
+    gate, stage, round_ = pack["gate"], pack["stage"], pack.get("round", 1)
+    node = STAGES[stage][1] if stage in STAGES else PHASES[stage][1]
+    raw = injected_decision(graph, node)
+    comment = str(raw.get("comment") or "").strip() or DEFAULT_COMMENTS[outcome]
+    reviewer = str(raw.get("reviewer") or "langflow")
+    if outcome == "stop":  # no decision on the output: it is reviewed again later at the same round
+        store.update_state(status="stopped", paused_at={"stage": stage, "gate": gate, "round": round_})
+        store.append_event({"event": "gate_deferred", "gate": gate, "stage": stage, "round": round_, "reviewer": reviewer, "via": "langflow"})
+        return ((f"{gate}: stopped by {reviewer}. Nothing more runs. Run the flow again with Run ID {run['run_id']} to review "
+                f"{stage} again (it is not redone)."), None)
+    path = store.path / "approvals" / f"{gate}-decision-r{round_}.json"
+    if not path.exists():
+        store.write_gate_decision(gate, round_, {"decision": "request_changes" if outcome in ("rerun", "request_changes") else outcome,
+                                                 "reviewer": reviewer, "comment": comment, "artifacts": pack.get("artifacts", {}),
+                                                 "via": "langflow", "action": outcome})
+    if outcome in ("request_changes", "rerun"):
+        feedback = {**store.load_state().get("feedback", {}), stage: comment}
+        store.update_state(feedback=feedback, status="changes_requested")
+        if outcome == "rerun":
+            return (f"{gate}: rerunning {stage} now ({comment}). Approved stages pass automatically.", run)
+        return ((f"{gate}: changes requested for {stage} ({comment}). Run the flow again with Run ID {run['run_id']}: approved "
+                f"stages pass automatically and {stage} is reworked with this comment."), None)
+    if outcome == "restart":
+        fresh = {**run, "run_id": next_run_id(store)}
+        store.update_state(status="restarted", reason=f"restarted at {gate} as {fresh['run_id']}")
+        return f"{gate}: restarting from S1 as run {fresh['run_id']} (same need and settings).", fresh
+    store.update_state(status="rejected", reason=f"{gate} rejected: {comment}")
+    return f"{gate}: run {run['run_id']} rejected ({comment}).", None
+
+
+def resume_paused(store, stage: str) -> dict[str, Any] | None:
+    """After Stop: the pack that shows this stage's earlier review again (same round), or None."""
+    paused = store.load_state().get("paused_at") or {}
+    if paused.get("stage") != stage:
+        return None
+    req_path = store.path / "approvals" / f"{paused['gate']}-request-r{paused['round']}.json"
+    if not req_path.exists():
+        return None
+    req = json.loads(req_path.read_text(encoding="utf-8"))
+    store.update_state(paused_at=None, status="executing")
+    return {"stage": stage, "gate": paused["gate"], "round": paused["round"], "summary": req.get("summary", "") + "\n(review again after Stop)",
+            "artifacts": req.get("artifacts", {}), "artifact_dir": str(store.path / "artifacts")}
+
+
+def runs_overview(runs_root: str | Path, limit: int = 20) -> list[dict[str, Any]]:
+    """Progress, stage status and tokens / cost per stage for the most recent runs (the Approval Inbox side bar)."""
+    from platform_core.runstore import RunStore
+
+    root = Path(runs_root)
+    dirs = sorted((d for d in root.iterdir() if (d / "state.json").exists()), key=lambda d: (d / "state.json").stat().st_mtime,
+                  reverse=True)[:limit] if root.exists() else []
+    out = []
+    for d in dirs:
+        store = RunStore(root, d.name)
+        state = store.load_state()
+        kind = "bugfix" if state.get("work_type") in ("bug_fix", "hot_fix") else "delivery"
+        stages = []
+        for stage in PLAN_STAGES[kind]:
+            done = has(store, STAGES[stage][2]) if stage in STAGES else bool(state.get(PHASES[stage][2]))
+            waiting = stage in STAGES and not done and store.gate_rounds(STAGES[stage][0]) > 0
+            stages.append({"stage": stage, "title": TITLES.get(stage, stage), "status": "done" if done else "waiting" if waiting else "todo"})
+        records = read_ledger(root, d.name)
+        stage_of = dict(AGENT_STAGE)
+        if kind == "bugfix":
+            stage_of.update({"a05-backend": "S7b", "a07-ui": "S7b"})
+        per_stage = []
+        for stage in [*PLAN_STAGES[kind], "other"]:
+            mine = [r for r in records if stage_of.get(r.get("agent_id"), "other") == stage]
+            if mine:
+                per_stage.append({"stage": stage, "title": TITLES.get(stage, stage), **usage_of(mine)})
+        out.append({"run_id": d.name, "work_type": state.get("work_type"), "status": state.get("status"), "need": state.get("need", "")[:160],
+                    "done": sum(1 for s in stages if s["status"] == "done"), "total": len(stages), "stages": stages,
+                    "usage": per_stage, "total_usage": usage_of(records)})
+    return out

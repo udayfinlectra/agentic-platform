@@ -36,8 +36,15 @@ class LangflowClient:
 
     async def _auth(self) -> dict[str, str]:
         if self._headers is None:
+            user, password = os.environ.get("LANGFLOW_SUPERUSER"), os.environ.get("LANGFLOW_SUPERUSER_PASSWORD")
             if self._api_key:
                 self._headers = {"x-api-key": self._api_key}
+            elif user and password and os.environ.get("LANGFLOW_AUTO_LOGIN", "true").strip().lower() in ("false", "0", "no"):
+                # Langflow with auto-login off: sign in as the configured superuser (password only from the environment)
+                resp = await self._http.post("/api/v1/login", data={"username": user, "password": password})
+                if resp.status_code >= 400:
+                    raise LangflowError(f"login as {user} failed: {resp.status_code} (check LANGFLOW_SUPERUSER / _PASSWORD in .env)")
+                self._headers = {"Authorization": f"Bearer {resp.json()['access_token']}"}
             else:  # local Langflow with LANGFLOW_AUTO_LOGIN=true
                 resp = await self._http.get("/api/v1/auto_login")
                 self._raise(resp, "auto_login")
@@ -85,7 +92,18 @@ class LangflowClient:
         raise LangflowError(f"no job id in response: {data}")
 
     async def status(self, job_id: str) -> dict[str, Any]:
-        return (await self._request("GET", "/api/v2/workflows", params={"job_id": job_id})).json()
+        resp = await self._http.get("/api/v2/workflows", params={"job_id": job_id}, headers=await self._auth())
+        if resp.status_code == 500:  # Langflow reports a job that failed as HTTP 500 with code JOB_FAILED
+            try:
+                detail = resp.json().get("detail") or {}
+            except ValueError:
+                detail = {}
+            if isinstance(detail, dict) and detail.get("code") == "JOB_FAILED":
+                data = (detail.get("error_detail") or {}).get("data") or {}
+                return {"status": "failed", "job_id": job_id, "error": data.get("text") or detail.get("message", ""),
+                        "failed_node": data.get("sender_name")}
+        self._raise(resp, "GET /api/v2/workflows")
+        return resp.json()
 
     async def pending(self, flow_id: str) -> list[dict[str, Any]]:
         data = (await self._request("GET", "/api/v2/workflows/pending", params={"flow_id": flow_id})).json()

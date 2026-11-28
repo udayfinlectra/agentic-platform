@@ -13,3 +13,5 @@ Produce:
 - **open_questions**: what you would need to ask the requester before signing off scope, each with why the answer matters.
 
 Keep it short. Scope is a frame for the requirements, not a requirements list.
+
+Open questions: ask only what changes what will be built or how it is accepted, and that you cannot settle with a sensible, stated assumption. Keep them few (for a small need, at most about 5 across the whole URS); prefer an assumption the product owner can confirm over a question.

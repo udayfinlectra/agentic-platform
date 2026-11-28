@@ -8,7 +8,7 @@ import pytest
 
 from platform_core.gates import GateRequest, RecordingGates
 from platform_core.langflow import LangflowClient, LangflowError
-from platform_core.langflow.flows import BUDGET_GATE_FLOW, STAGE_GATE_FLOW, TASK_FLOW
+from platform_core.langflow.flows import BUDGET_GATE_FLOW, BUGFIX_FLOW, PIPELINE_FLOW, STAGE_GATE_FLOW, TASK_FLOW
 from platform_core.langflow.gates import review_pack
 from platform_core.langflow.setup import wire
 from platform_core.runstore import RunStore
@@ -40,8 +40,8 @@ async def test_flows_are_installed_once_and_updated_after():
     client = client_for(fake)
     first = (await wire(client)).flow_ids
     second = (await wire(client)).flow_ids
-    assert set(first) == {TASK_FLOW, STAGE_GATE_FLOW, BUDGET_GATE_FLOW} and first == second
-    assert len(fake.flows) == 3
+    assert set(first) == {TASK_FLOW, STAGE_GATE_FLOW, BUDGET_GATE_FLOW, PIPELINE_FLOW, BUGFIX_FLOW} and first == second
+    assert len(fake.flows) == 5
 
 
 async def test_executor_sends_agent_id_in_tweaks_and_parses_output():

@@ -1,0 +1,212 @@
+"""The GUI pipeline nodes (Langflow canvas) driven offline: stage -> gate decision -> next stage, rework, auto-pass."""
+
+import json
+from types import SimpleNamespace
+
+from platform_core import gui_pipeline as N
+from platform_core.langflow.flows import BUGFIX_FLOW, PIPELINE_FLOW, pipeline_flow
+from platform_core.runstore import RunStore
+from platform_core.stages.callers import GatewayCaller
+from tests import test_design_phase as D
+from tests import test_intake_delta as I
+from tests import test_requirements_stage as R
+from tests import test_urs_stage as U
+
+
+def llm():
+    base = D.full_script()
+
+    def script(call):
+        if "# Skill: work-classification" in call.system:
+            return I.classification(work_type="new_development", name="initial setup", affected_modules=[], risks=[])
+        return base(call)
+    return GatewayCaller(R.gateway_with(script))
+
+
+def run_settings(tmp_path, run_id="run-gui"):
+    return {"run_id": run_id, "need": U.NEED, "work_type": "new_development", "repo": "", "build_budget": 10.0,
+            "runs_dir": str(tmp_path / "runs"), "topic": "feature/initial-setup"}
+
+
+def graph(decisions=None, run_id="lf-1"):
+    return SimpleNamespace(run_id=run_id, human_input_decisions=decisions or {})
+
+
+async def test_design_stages_through_their_gates(tmp_path):
+    caller, run = llm(), run_settings(tmp_path)
+    pack = {"run": run}
+    answers = {"OQ-001": "Yes", "OQ-002": "7 years"}
+    for stage, gate_node in (("S1", "gate_s1"), ("S2", "gate_s2"), ("S3", "gate_s3"), ("S4", "gate_s4"), ("S5", "gate_s5")):
+        decision = {"action_id": "approve", "reviewer": "po", "answers": answers} if pack.get("stage") == "S2" else {"action_id": "approve"}
+        prev_node = N.STAGES[pack["stage"]][1] if pack.get("stage") else "none"
+        N.record_previous(pack, graph({f"{prev_node}:lf-1": decision}), caller)
+        pack = await N.run_stage(stage, run, caller)
+        assert pack["gate"] == N.STAGES[stage][0] and pack["round"] == 1
+    N.record_previous(pack, graph({"gate_s5:lf-1": {"action_id": "approve", "reviewer": "tl"}}), caller)
+    store = RunStore(tmp_path / "runs", "run-gui")
+    for artifact in ("intake_approved", "urs_approved", "requirements_approved", "architecture_approved", "run_plan_approved"):
+        assert N.has(store, artifact), artifact
+    assert store.read_artifact("urs_approved")["resolved_questions"]  # answers given in the resume decision were applied
+    decisions = sorted(p.name for p in (store.path / "approvals").glob("*-decision-*.json"))
+    assert decisions == ["G-ARCH-decision-r1.json", "G-INTAKE-decision-r1.json", "G-PLAN-decision-r1.json",
+                         "G-REQ-decision-r1.json", "G-URS-decision-r1.json"]
+    assert json.loads((store.path / "approvals" / "G-PLAN-decision-r1.json").read_text(encoding="utf-8"))["via"] == "langflow"
+
+
+async def test_request_changes_then_rerun_reworks_only_that_stage(tmp_path):
+    caller, run = llm(), run_settings(tmp_path, "run-rework")
+    s1 = await N.run_stage("S1", run, caller)
+    message, start = N.record_outcome(s1, "request_changes", graph({"gate_s1:lf-1": {"action_id": "request_changes", "comment": "call it leave-app"}}))
+    store = RunStore(tmp_path / "runs", "run-rework")
+    assert start is None and "Run the flow again with Run ID run-rework" in message
+    assert store.load_state()["feedback"] == {"S1": "call it leave-app"}
+    again = await N.run_stage("S1", run, caller)
+    assert again["round"] == 2 and "reworked with your comment: call it leave-app" in again["summary"]
+    assert store.load_state()["feedback"] == {}
+    rejected, start = N.record_outcome(again, "reject", graph({"gate_s1:lf-1": {"action_id": "reject", "comment": "out of scope"}}))
+    assert start is None and "rejected (out of scope)" in rejected and store.load_state()["status"] == "rejected"
+
+
+async def test_rerun_restart_and_stop(tmp_path):
+    caller, run = llm(), run_settings(tmp_path, "run-ctl")
+    store = N.store_for(run)
+    store.update_state(run_settings=run)
+    s1 = await N.run_stage("S1", run, caller)
+    message, start = N.record_outcome(s1, "rerun", graph())
+    assert start["run_id"] == "run-ctl" and "rerunning S1 now" in message
+    assert store.load_state()["feedback"] == {"S1": "Rerun requested in the Playground"}
+    again = await N.run_stage("S1", run, caller)
+    message, start = N.record_outcome(again, "restart", graph())
+    assert start["run_id"] == "run-ctl-r2" and start["need"] == run["need"] and "restarting from S1 as run run-ctl-r2" in message
+    (tmp_path / "runs" / "run-ctl-r2").mkdir()
+    assert N.next_run_id(store) == "run-ctl-r3"
+    third = await N.run_stage("S1", run, caller)
+    message, start = N.record_outcome(third, "stop", graph())
+    assert start is None and "review S1 again (it is not redone)" in message
+    assert not (store.path / "approvals" / f"G-INTAKE-decision-r{third['round']}.json").exists()  # no decision on the output
+    resumed = N.resume_paused(store, "S1")
+    assert resumed["round"] == third["round"] and "review again after Stop" in resumed["summary"]
+    assert N.resume_paused(store, "S1") is None  # only once
+
+
+async def test_plan_lineage_usage_and_progress(tmp_path):
+    caller, run = llm(), run_settings(tmp_path, "run-view")
+    store = N.store_for(run)
+    store.update_state(run_settings=run)
+    lines = []
+
+    async def progress(line):
+        lines.append(line)
+
+    s1 = await N.run_stage("S1", run, caller, on_progress=progress)
+    assert lines and lines[-1].startswith("S1 Intake ") and "work-classification done" in lines[-1] and "%" in lines[-1]
+    assert "Tokens and cost of this stage:" in s1["summary"] and "calls" in s1["usage"]  # the scripted LLM writes no ledger
+    plan = N.run_plan_table(store)
+    assert "| S1 | Intake | G-INTAKE | waiting for review |" in plan and "| S2 | URS | G-URS | to do |" in plan
+    N.record_previous(s1, graph({"gate_s1:lf-1": {"action_id": "approve", "reviewer": "po"}}), caller)
+    assert "| S1 | Intake | G-INTAKE | approved |" in N.run_plan_table(store)
+    assert "intake_approved" in N.lineage_table(store) and "r1 approve by po" in N.lineage_table(store)
+    assert N.overall_progress(store, "delivery").startswith("Overall ▓") and "1 of 9 stages done" in N.overall_progress(store, "delivery")
+    assert N.bar(1, 4, width=8) == "▓▓░░░░░░ 25%"
+
+
+def test_usage_table_reads_the_ledger(tmp_path):
+    (tmp_path / "ledger.jsonl").write_text("\n".join(json.dumps(r) for r in [
+        {"run_id": "r1", "agent_id": "a01-urs-author", "cost_usd": 0.10, "usage": {"input_tokens": 1000, "output_tokens": 200}, "ts": "1"},
+        {"run_id": "r1", "agent_id": "a02-urs-validator", "cost_usd": 0.05, "usage": {"input_tokens": 500, "output_tokens": 50}, "ts": "2"},
+        {"run_id": "r1", "agent_id": "a18-architect", "cost_usd": 0.20, "usage": {"input_tokens": 2000, "output_tokens": 900}, "ts": "3"},
+        {"run_id": "other", "agent_id": "a18-architect", "cost_usd": 9, "usage": {}, "ts": "4"}]), encoding="utf-8")
+    store = SimpleNamespace(path=tmp_path / "r1", run_id="r1")
+    table = N.usage_table(store)
+    assert "| S2 URS | 2 | 1,500 | 250 | 0 / 0 | $0.15 |" in table and "| S4 Architecture | 1 | 2,000 | 900 |" in table
+    assert "**$0.35**" in table and "$9" not in table
+    assert N.fmt_usage(N.usage_of(N.read_ledger(tmp_path, "r1", since="2"))) == "2 agent calls · 2,500 input + 950 output tokens · $0.25"
+
+
+def test_approved_stages_pass_their_gate_on_a_rerun():
+    g = SimpleNamespace(run_id="lf-9", human_input_decisions=None)
+    N.auto_approve(g, "gate_s3")
+    assert g.human_input_decisions == {"gate_s3:lf-9": {"action_id": "approve", "auto": True}}
+    assert N.injected_decision(g, "gate_s3")["action_id"] == "approve" and N.injected_decision(None, "x") == {}
+
+
+def test_bad_input_is_explained():
+    import pytest
+
+    with pytest.raises(ValueError, match="agentic pack"):
+        N.read_pack('{"text": "hello"}')
+
+
+def test_flows_have_a_gate_with_both_outcomes_per_gate():
+    flow = pipeline_flow(PIPELINE_FLOW)
+    ids = {n["id"] for n in flow["data"]["nodes"]}
+    for gate in ("gate_s1", "gate_s2", "gate_s3", "gate_s4", "gate_s5", "gate_deliver"):
+        assert {gate, *(f"{gate}_{o}" for o in ("request_changes", "rerun", "restart", "stop", "reject"))} <= ids
+    gate_node = next(n for n in flow["data"]["nodes"] if n["id"] == "gate_s4")
+    assert gate_node["data"]["node"]["template"]["decisions"]["value"] == ["Approve", "Request Changes", "Rerun", "Restart", "Stop", "Reject"]
+    assert {"need", "settings", "s1", "s5", "build", "deliver", "release", "summary", "out"} <= ids
+    assert all("position" in n for n in flow["data"]["nodes"])
+    bug = {n["id"] for n in pipeline_flow(BUGFIX_FLOW)["data"]["nodes"]}
+    assert {"s1", "gate_s2b", "s7b", "gate_s7b", "deliver"} <= bug and "release" not in bug
+
+
+def test_every_connection_is_in_the_editor_format():
+    """The Langflow editor drops a connection whose handle strings differ from what it rebuilds from the fields."""
+    from platform_core.langflow.flows import all_flows, handle_string
+
+    for name, flow in all_flows().items():
+        nodes = {n["id"]: n for n in flow["data"]["nodes"]}
+        assert all(n["type"] == "genericNode" and "position" in n for n in nodes.values()), name
+        for edge in flow["data"]["edges"]:
+            th = edge["data"]["targetHandle"]
+            field = nodes[edge["target"]]["data"]["node"]["template"][th["fieldName"]]
+            rebuilt = handle_string({"type": field.get("type"), "fieldName": th["fieldName"], "id": edge["target"],
+                                     "inputTypes": field.get("input_types")})
+            assert edge["targetHandle"] == rebuilt and "FieldTypes" not in edge["targetHandle"], (name, edge["target"])
+            assert edge["sourceHandle"] == handle_string(edge["data"]["sourceHandle"])
+            assert edge["id"] == f"reactflow__edge-{edge['source']}{edge['sourceHandle']}-{edge['target']}{edge['targetHandle']}"
+
+
+async def test_gate_card_is_readable_and_the_tag_carries_the_run(tmp_path):
+    caller, run = llm(), run_settings(tmp_path, "run-card")
+    store = N.store_for(run)
+    store.update_state(run_settings=run)
+    out = await N.run_stage("S1", run, caller)
+    assert out["report"].startswith("# Intake")  # the stage output posted to the Playground
+    text = N.pack_text(out)
+    first = text.splitlines()[0]
+    assert first.startswith("G-INTAKE · S1 · run run-card") and "To review: Check the work type" in text
+    assert text.count("{") <= 2 and '"need"' not in text  # no raw settings dump, only the short tag
+    back = N.read_pack(text)
+    assert back["run"]["need"] == run["need"] and back["stage"] == "S1" and back["gate"] == "G-INTAKE"
+    assert back["artifacts"] == out["artifacts"]  # hashes read from the gate request record
+    assert N.read_pack(json.dumps({"run": run}))["run"]["run_id"] == "run-card"  # plain JSON still accepted
+
+
+async def test_reworking_an_approved_stage_refreshes_its_approved_output(tmp_path):
+    caller, run = llm(), run_settings(tmp_path, "run-rework2")
+    first = await N.run_stage("S1", run, caller)
+    N.record_previous(first, graph({"gate_s1:lf-1": {"action_id": "approve"}}), caller)
+    store = RunStore(tmp_path / "runs", "run-rework2")
+    assert N.has(store, "intake_approved")
+    store.update_state(feedback={"S1": "call it leave-app"})
+    again = await N.run_stage("S1", run, caller)
+    assert again["round"] == 2
+    store.write_artifact("intake_approved", {"stale": True})
+    N.record_previous(again, graph({"gate_s1:lf-1": {"action_id": "approve"}}), caller)
+    assert "stale" not in store.read_artifact("intake_approved")  # round 2 approval finalized again
+
+
+async def test_runs_overview_for_the_inbox_side_bar(tmp_path):
+    caller, run = llm(), run_settings(tmp_path, "run-side")
+    store = N.store_for(run)
+    s1 = await N.run_stage("S1", run, caller)
+    N.record_previous(s1, graph({"gate_s1:lf-1": {"action_id": "approve"}}), caller)
+    (tmp_path / "runs" / "ledger.jsonl").write_text(json.dumps(
+        {"run_id": "run-side", "agent_id": "a11-intake", "cost_usd": 0.02, "usage": {"input_tokens": 900, "output_tokens": 120}}) + "\n",
+        encoding="utf-8")
+    [ov] = N.runs_overview(tmp_path / "runs")
+    assert ov["run_id"] == "run-side" and ov["done"] == 1 and ov["total"] == 9
+    assert ov["stages"][0] == {"stage": "S1", "title": "Intake", "status": "done"} and ov["stages"][1]["status"] == "todo"
+    assert ov["usage"][0]["stage"] == "S1" and ov["total_usage"]["input"] == 900 and ov["total_usage"]["cost"] == 0.02
+    assert store.run_id == "run-side"

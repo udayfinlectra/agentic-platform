@@ -103,6 +103,9 @@ async def _main(args: argparse.Namespace) -> RunResult:
     store = RunStore(args.runs, args.run_id)
     if not store.path.exists():
         raise SystemExit(f"run {args.run_id} not found under {args.runs}; run the design phase first (python -m platform_core.pipeline)")
+    from .skills import use_overlay
+
+    use_overlay(store.path / "overrides")  # the run's Stack & skills edits (G-STACK) apply to build, delivery and release
     reviewer = wrap_reviewer(reviewer_for(args.gates, store), store)
     ws = workspace_for(store, args.repo)
     keeper = MemoryKeeper(store)
@@ -123,6 +126,9 @@ async def _main(args: argparse.Namespace) -> RunResult:
 
 
 def main() -> None:
+    from .envfile import load_env
+
+    load_env()
     parser = argparse.ArgumentParser(description="Run the build, delivery, release or fix phase")
     parser.add_argument("phase", choices=["build", "deliver", "release", "fix"])
     parser.add_argument("--run-id", required=True)
