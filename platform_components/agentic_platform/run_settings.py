@@ -7,6 +7,8 @@ Picking the application type shows only the groups and options for it (when: {ap
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from lfx.custom import Component
 from lfx.io import DropdownInput, FloatInput, MessageTextInput, MultiselectInput, Output
 from lfx.schema.message import Message
@@ -20,6 +22,7 @@ from platform_core.gui_pipeline import (
     post,
     run_plan_table,
     store_for,
+    target_repo,
     usage_table,
 )
 from platform_core.overrides import APP_TYPE, app_type_of, apply_choices, offered, options, visible
@@ -81,7 +84,8 @@ class AgenticRunSettingsComponent(Component):
         DropdownInput(name="work_type", display_name="Work type", value="new_development",
                       options=["new_development", "enhancement", "bug_fix", "hot_fix"]),
         MessageTextInput(name="repo", display_name="Repository", value="",
-                         info="Target repo, e.g. D:\\GIT\\leave-app (created for new development; needed from Build on)"),
+                         info="Target repo, e.g. D:\\GIT\\leave-app (created for new development). Empty for new development: "
+                              "runs\\<run-id>\\app. Enhancements and fixes need the existing product's folder."),
         FloatInput(name="build_budget", display_name="Build budget (USD)", value=10.0),
         DropdownInput(name="prereq_mode", display_name="Prerequisites setup", value="Check only",
                       options=list(PREREQ_MODES),
@@ -164,8 +168,13 @@ class AgenticRunSettingsComponent(Component):
             run["flow_id"] = str(self.flow_id or "")  # the outputs page opens this flow beside the outputs
         except AttributeError:  # not running inside a Langflow graph (tests)
             run["flow_id"] = ""
+        if not run["repo"] and not (Path(run["runs_dir"]) / run_id).exists():  # a new run: check before any folder or spending
+            target_repo(run)  # raises for enhancements and fixes, which change an existing product
         store = store_for(run)
-        continuing = bool(store.load_state().get("run_settings"))
+        previous = store.load_state().get("run_settings") or {}
+        continuing = bool(previous)
+        typed = run["repo"]
+        run["repo"] = target_repo(run, previous)  # empty: the repository this run already used, else runs/<run-id>/app
         store.update_state(run_settings=run)  # later nodes read the settings from here
         kind = "bugfix" if self.work_type in ("bug_fix", "hot_fix") else "delivery"
         if continuing:
@@ -177,7 +186,9 @@ class AgenticRunSettingsComponent(Component):
                 stack_note += ("\n\n**Experimental choices**: " + "; ".join(applied["experimental"])
                                + ". The agents are instructed for them, but some automated checks or the test run may not cover them yet.")
         text = (f"{'Continuing' if continuing else 'Starting'} run **{run_id}** ({self.work_type}). Run folder: {store.path}"
-                + (f" · repository {run['repo']}" if run["repo"] else "")
+                + f" · repository {run['repo']}"
+                + ("" if typed else " (Repository was empty: " + ("kept from this run" if previous.get("repo") else
+                                                                   "a new folder for this run") + ")")
                 + f"\n\n**All outputs side by side** (diagrams drawn, split with Langflow): "
                   f"{inbox_url()}/outputs?run={run_id}"
                 + f"\n\n{stack_note}\n\n{overall_progress(store, kind)}\n\n{run_plan_table(store, kind)}")

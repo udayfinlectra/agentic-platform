@@ -13,20 +13,17 @@ corrections at G-INTAKE, waivers at G-REVIEW, a required reason for E6 accept). 
 Then run any phase with `--gates inbox`. The right-hand side bar lists the latest runs: overall progress, each stage's status, and tokens (input / output) and cost per stage with the total, read from the gateway's ledger (`runs/ledger.jsonl`). Requests and decisions are files under `runs/<id>/inbox/`; the run's own append-only
 approval records and artifact-hash check are unchanged. The server only listens on 127.0.0.1 and refuses cross-origin posts.
 
-### Run outputs page (side by side with Langflow)
+### Run page: Langflow with a side bar of outputs and approvals
 
 `/outputs?run=<run-id>` (linked as **Outputs →** on each run in the side bar, from Run Settings and from every stage result in
-the Playground) shows every output of a run on one screen:
+the Playground) shows Langflow (the run's flow, from the run's settings or `runs/langflow-flows.json`) with a side bar on the
+right that can be hidden or shown (**Hide side bar** / ✕, the **Outputs · Approvals** edge tab) and resized:
 
-- left: the run's progress, then Overview (run plan, lineage, tokens and cost), P Prerequisites (the report the P node saved to
-  `runs/<id>/docs/prerequisites.md`) and each stage with its status and cost;
-- right: the selected stage's full document, with the Mermaid diagrams drawn (components, data model, build plan) and tables at
-  full width;
-- **Follow the run** jumps to the newest output as stages finish (the page refreshes every 5 seconds); clicking a stage turns it
-  off;
-- **Split with Langflow** puts the Langflow editor of the run's flow on the left (drag the divider to resize), so the canvas and
-  Playground sit next to the outputs. The flow comes from the run's settings (Run Settings records it) or from
-  `runs/langflow-flows.json`, which `python -m platform_core.langflow.setup` writes.
+- **Outputs** tab: the run's progress, then Overview (run plan, lineage, tokens and cost), P Prerequisites (the report the P node
+  saved to `runs/<id>/docs/prerequisites.md`) and each stage with its status and cost; the selected stage's full document with the
+  Mermaid diagrams drawn and tables at full width; **Follow the run** jumps to the newest output;
+- **Approvals** tab (`&tab=approvals`): the run card (progress, stages, tokens and cost) and this run's waiting gates with the
+  same cards as the Inbox (`platform_core/inbox/gate_cards.py`, shared by both pages), posting to `/api/decide`.
 
 The documents come from the agents, so they are sanitised (DOMPurify) before they are shown and Mermaid runs in strict mode. The
 page loads marked, DOMPurify and Mermaid from cdn.jsdelivr.net; without internet it shows the documents as plain text.

@@ -5,7 +5,7 @@
 GET  /                      the page: waiting gates grouped by run, with the inputs each gate needs
 GET  /api/pending           waiting gate requests (JSON)
 GET  /api/artifact?run=&name=   one artifact of a run (JSON), for reviewing before deciding
-GET  /outputs?run=          every output of a run beside its stage list (optionally split with Langflow)
+GET  /outputs?run=          Langflow with a side bar (hide / show): the run's outputs and its approvals
 GET  /api/outputs?run=      the run's overview, prerequisites report and stage documents (Markdown, JSON)
 POST /api/decide            {id, decision, reviewer, comment, data}
 """
@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from .gate_cards import GATE_CARDS_JS
 from .gates import decide, pending
 from .outputs_page import OUTPUTS_PAGE
 
@@ -180,12 +181,7 @@ a{color:var(--accent)}.arts a{margin-right:10px;font-size:13px}.err{color:var(--
 <div class="layout"><main id="list"><p class="empty">Loading…</p></main><aside id="side" aria-label="Runs: progress, tokens and cost"><h2>Runs</h2><p class="empty">Loading…</p></aside></div>
 <script>
 const $ = (t, a = {}, ...kids) => { const e = document.createElement(t); Object.entries(a).forEach(([k, v]) => k === "text" ? e.textContent = v : e.setAttribute(k, v)); kids.forEach(k => e.append(k)); return e; };
-let reviewer = ""; try { reviewer = localStorage.getItem("inbox-reviewer") || ""; } catch (e) {}
-function field(card, label, key, type = "text", opts) {
-  card.append($("label", {text: label}));
-  const el = opts ? $("select", {"data-k": key}, ...opts.map(o => $("option", {value: o, text: o}))) : (type === "area" ? $("textarea", {"data-k": key}) : $("input", {"data-k": key, type}));
-  card.append(el); return el;
-}
+""" + GATE_CARDS_JS + r"""
 function render(items) {
   const list = document.getElementById("list");
   if (document.activeElement && list.contains(document.activeElement)) return;  // do not wipe what you are typing
@@ -194,66 +190,14 @@ function render(items) {
   let run = null;
   for (const it of items) {
     if (it.run_id !== run) { run = it.run_id; list.append($("div", {class: "run", text: `${run} · ${it.topic_branch || ""}`})); }
-    const c = $("div", {class: "card"});
-    c.append($("div", {class: "top"}, $("span", {class: "gate", text: it.gate}), $("span", {class: "meta", text: `${it.stage || "exception"} · round ${it.round} · asked ${it.asked_at}`})));
-    c.append($("pre", {text: it.summary}));
-    if (it.artifacts.length) c.append($("div", {class: "arts"}, ...it.artifacts.map(a => $("a", {href: `/api/artifact?run=${encodeURIComponent(it.run_id)}&name=${encodeURIComponent(a)}`, target: "_blank", rel: "noopener", text: a}))));
-    const d = it.data || {};
-    const r = field(c, "Reviewer", "_reviewer"); r.value = reviewer;
-    field(c, it.gate === "E6" ? "Reason (required to accept)" : "Comment" + (d.waivable ? " (needed to accept a miss or waive)" : ""), "_comment", "area");
-    (d.open_questions || d.missing_answers || []).forEach(q => field(c, `Answer for ${q}`, `answers.${q}`));
-    (d.integrations || []).forEach(id => { ["provider", "data_shared", "cost"].forEach(f => field(c, `${id} ${f}`, `providers.${id}.${f}`)); });
-    if (it.gate === "G-DELIVERY") {
-      field(c, "Scope", "scope", "text", ["both", "infra", "cicd", "skip"]);
-      const dflt = d.default_target || "local", avail = d.available_targets || ["local"];
-      const t = field(c, "Deployment target", "target", "text", [dflt, ...(d.targets || ["local", "cloud"]).filter(x => x !== dflt)]);
-      [...t.options].forEach(o => { if (!avail.includes(o.value)) { o.disabled = true; o.textContent += " (not available yet)"; } });
-      t.value = dflt;
-    }
-    if (it.gate === "G-STACK") c.append($("p", {}, $("a", {href: `/skills?run=${encodeURIComponent(it.run_id)}`, text: "Review and edit the stack and skills →"})));
-    if (it.gate === "G-PLAN") field(c, "New build budget in USD (optional)", "budget_usd", "number");
-    if (it.gate === "G-INTAKE") { field(c, "Correct the work type (optional)", "work_type", "text", ["", "new_development", "enhancement", "bug_fix", "hot_fix", "infra", "cicd"]); field(c, "Correct the branch name (optional)", "name"); }
-    if (d.waivable && it.gate === "G-REVIEW") field(c, 'Waivers as JSON, e.g. {"F-003": "reason"} (major/minor only)', "waivers_json", "area");
-    if (it.allowed.includes("raise_budget")) field(c, "Add how many USD", "amount", "number");
-    const err = $("div", {class: "err"});
-    const btns = $("div", {class: "btns"}, ...it.allowed.map(a => { const b = $("button", {class: a, text: a.replace("_", " ")}); b.onclick = () => send(it, a, c, err); return b; }));
-    c.append(btns, err); list.append(c);
+    list.append(gateCard(it, load));
   }
 }
-async function send(it, decision, card, err) {
-  const data = {}; let comment = "", who = "";
-  for (const el of card.querySelectorAll("[data-k]")) {
-    const k = el.dataset.k, v = el.value.trim();
-    if (k === "_reviewer") { who = v; continue; } if (k === "_comment") { comment = v; continue; } if (!v) continue;
-    if (k === "waivers_json") { try { data.waivers = JSON.parse(v); } catch (e) { err.textContent = "Waivers must be JSON"; return; } continue; }
-    if (k === "budget_usd" || k === "amount") { data[k] = Number(v); continue; }
-    const parts = k.split("."); let o = data; parts.slice(0, -1).forEach(p => o = o[p] = o[p] || {}); o[parts.at(-1)] = v;
-  }
-  try { localStorage.setItem("inbox-reviewer", who); } catch (e) {} reviewer = who;
-  const res = await fetch("/api/decide", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: it.id, decision, reviewer: who, comment, data})});
-  const out = await res.json(); if (!res.ok) { err.textContent = out.error; return; }
-  card.remove(); load();
-}
-const fmt = n => Number(n || 0).toLocaleString();
 function renderRuns(runs) {
   const side = document.getElementById("side");
   side.innerHTML = ""; side.append($("h2", {text: "Runs"}));
   if (!runs.length) { side.append($("p", {class: "empty", text: "No runs yet."})); return; }
-  for (const r of runs) {
-    const c = $("div", {class: "rc"});
-    const pct = r.total ? Math.round(100 * r.done / r.total) : 0;
-    c.append($("div", {class: "id", text: `${r.run_id} · ${r.work_type || ""}`}), $("div", {class: "need", text: r.need}));
-    c.append($("div", {class: "links"}, $("a", {href: `/outputs?run=${encodeURIComponent(r.run_id)}`, text: "Outputs →"}),
-                                       $("a", {href: `/skills?run=${encodeURIComponent(r.run_id)}`, text: "Stack & skills →"})));
-    c.append($("div", {class: "meta", text: `${r.done} of ${r.total} stages done (${pct}%) · ${r.status || ""}`}));
-    const bar = $("div", {class: "pbar", role: "progressbar", "aria-valuenow": String(pct), "aria-valuemin": "0", "aria-valuemax": "100"});
-    const fill = $("i"); fill.style.width = pct + "%"; bar.append(fill); c.append(bar);
-    c.append($("div", {class: "chips"}, ...r.stages.map(s => $("span", {class: "chip " + s.status, title: `${s.title}: ${s.status}`, text: s.stage}))));
-    const t = $("table"); t.append($("tr", {}, ...["Stage", "Calls", "In", "Out", "Cost"].map(h => $("th", {text: h}))));
-    for (const u of r.usage) t.append($("tr", {}, $("td", {text: `${u.stage} ${u.title}`}), $("td", {text: fmt(u.calls)}), $("td", {text: fmt(u.input)}), $("td", {text: fmt(u.output)}), $("td", {text: "$" + u.cost.toFixed(2)})));
-    const T = r.total_usage; const tr = $("tr", {class: "total"}, $("td", {text: "Total"}), $("td", {text: fmt(T.calls)}), $("td", {text: fmt(T.input)}), $("td", {text: fmt(T.output)}), $("td", {text: "$" + T.cost.toFixed(2)}));
-    t.append(tr); c.append(t); side.append(c);
-  }
+  for (const r of runs) side.append(runCard(r));
 }
 async function load() {
   try { render(await (await fetch("/api/pending")).json()); } catch (e) {}

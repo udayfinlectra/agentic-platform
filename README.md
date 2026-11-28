@@ -54,7 +54,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install-tools.ps1
 powershell -ExecutionPolicy Bypass -File scripts\start-langflow.ps1
 ```
 
-**5. Upload the platform flows** (the GUI pipeline, the bug-fix flow and the task/gate flows; once per Langflow database and after the flows change), in a second terminal:
+**5. The platform flows** (the GUI pipeline, the bug-fix flow and the task/gate flows) are JSON files in `workflows\langflow`, which Langflow loads by itself every time it starts (`LANGFLOW_LOAD_FLOWS_PATH` and `LANGFLOW_LOAD_FLOWS_OVERWRITE_ON_NAME_MATCH=True` in `.env`). To update a running Langflow without a restart, upload them in a second terminal:
 
 ```powershell
 .\.venv\Scripts\python.exe -m platform_core.langflow.setup
@@ -66,7 +66,7 @@ powershell -ExecutionPolicy Bypass -File scripts\start-langflow.ps1
 .\.venv\Scripts\python.exe -m platform_core.inbox
 ```
 
-**7. Run the work in the GUI.** In Langflow open **agentic-delivery-pipeline** (or **agentic-bug-fix**), set **Run Settings**, open the **Playground** and type the need; decide at each gate card. To read every output with its diagrams, or to have Langflow and the outputs side by side, open the run's outputs page in the Approval Inbox (http://127.0.0.1:7870/outputs, **Split with Langflow**). See [docs/user-manual.md](docs/user-manual.md#3-run-the-delivery-pipeline-in-langflow) and [docs/gui-pipeline.md](docs/gui-pipeline.md).
+**7. Run the work in the GUI.** In Langflow open **agentic-delivery-pipeline** (or **agentic-bug-fix**), set **Run Settings**, open the **Playground** and type the need; decide at each gate card. For one window with Langflow and a side bar of the run's outputs (diagrams drawn) and its approvals, open the run page in the Approval Inbox (http://127.0.0.1:7870/outputs; **Hide side bar** / **Show side bar**). The flows open locked: click **Unlock flow** on the canvas to change Run Settings. See [docs/user-manual.md](docs/user-manual.md#3-run-the-delivery-pipeline-in-langflow) and [docs/gui-pipeline.md](docs/gui-pipeline.md).
 
 **Or in the terminal.** Design a new product (add `--gates inbox` to use the Inbox):
 

@@ -1,10 +1,15 @@
-"""The Approval Inbox outputs page (/outputs?run=<id>): every output of a run next to the stage list, optionally beside Langflow.
+"""The Approval Inbox run page (/outputs?run=<id>): Langflow with a side bar that can be hidden or shown.
 
-Left: the run's progress and stages (status, cost); right: the selected stage's full document with diagrams drawn (Mermaid) and
-tables at full width. "Split with Langflow" puts the Langflow editor of the run's flow on the left, so the Playground and the
-outputs are on one screen. Markdown comes from the agents, so it is sanitised (DOMPurify) before it is shown and Mermaid runs in
-strict mode; without internet (no CDN) the documents are shown as plain text.
+Langflow (the run's flow: canvas and Playground) fills the window. The side bar on the right has two tabs:
+  Outputs    the run's stages (status, cost) and the selected stage's full document, diagrams drawn (Mermaid), tables full width
+  Approvals  the run's progress, tokens and cost, and every gate of this run waiting for a decision, with its inputs and buttons
+             (the same cards as the Approval Inbox)
+"Hide side bar" (or the tab on the right edge) folds it away and gives Langflow the whole width; the divider resizes it. Both
+are remembered in this browser. Markdown comes from the agents, so it is sanitised (DOMPurify) before it is shown and Mermaid
+runs in strict mode; without internet (no CDN) the documents are shown as plain text.
 """
+
+from .gate_cards import GATE_CARDS_JS
 
 OUTPUTS_PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Run outputs</title>
@@ -13,51 +18,87 @@ OUTPUTS_PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><m
 @media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#20201f;--ink:#ecebe7;--mute:#a3a29c;--line:#34332f;--accent:#86a6ff;--ok:#5fc48f;--warn:#e0a24a;--bad:#ff8a80;--code:#2a2a28}}
 *{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;display:flex;flex-direction:column}
 [hidden]{display:none!important}
-header{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--card)}
+header{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--card)}
 header h1{font-size:17px;margin:0}header .sp{flex:1}header select{padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);font:inherit;max-width:260px}
 header label{font-size:13px;color:var(--mute);display:flex;gap:6px;align-items:center}
-button{border:1px solid var(--line);background:var(--card);color:var(--ink);padding:6px 12px;border-radius:7px;cursor:pointer;font:inherit}button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+button{border:1px solid var(--line);background:var(--card);color:var(--ink);padding:6px 12px;border-radius:7px;cursor:pointer;font:inherit}
 a{color:var(--accent)}
-.layout{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr)}
-.layout.split{grid-template-columns:var(--left,48%) 8px minmax(0,1fr)}
-#lf{min-width:0;border-right:1px solid var(--line)}#lf iframe{width:100%;height:100%;border:0;background:#fff}
+.badge{display:inline-block;min-width:18px;padding:0 5px;margin-left:6px;border-radius:9px;background:var(--warn);color:#fff;font-size:11px;line-height:18px;text-align:center;font-weight:650}
+.layout{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 8px var(--side,44%)}
+.layout.closed{grid-template-columns:minmax(0,1fr)}
+#lf{min-width:0;position:relative}#lf iframe{width:100%;height:100%;border:0;background:#fff}
+#lfmsg{padding:40px 24px;color:var(--mute);max-width:560px}
 #handle{cursor:col-resize;background:var(--line)}#handle:hover,#handle.drag{background:var(--accent)}
 .dragging iframe{pointer-events:none}
-#out{min-width:0;min-height:0;display:grid;grid-template-columns:250px minmax(0,1fr)}
-@media (max-width:760px){#out{grid-template-columns:minmax(0,1fr)}#rail{max-height:200px}}
-#rail{overflow:auto;border-right:1px solid var(--line);padding:12px;background:var(--card)}
+#side{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--bg);container-type:inline-size;border-left:1px solid var(--line)}
+.tabs{display:flex;gap:4px;padding:8px 10px 0;border-bottom:1px solid var(--line);background:var(--card)}
+.tabs [role=tab]{border:1px solid transparent;border-bottom:none;border-radius:7px 7px 0 0;background:none;padding:6px 14px;color:var(--mute)}
+.tabs [role=tab][aria-selected=true]{border-color:var(--line);background:var(--bg);color:var(--ink);font-weight:600;margin-bottom:-1px}
+.tabs .sp{flex:1}.tabs .x{border:none;background:none;color:var(--mute);padding:4px 8px}
+.panel{flex:1;min-height:0}
+#edge{position:fixed;right:0;top:50%;transform:translateY(-50%);writing-mode:vertical-rl;border-radius:8px 0 0 8px;padding:12px 6px;background:var(--accent);border-color:var(--accent);color:#fff;z-index:5}
+#out{display:grid;grid-template-columns:200px minmax(0,1fr);overflow:hidden}#doc,#ap{overflow:auto}
+@container (max-width:620px){#out{display:flex;flex-direction:column}#rail{flex:none;max-height:38%;border-right:none;border-bottom:1px solid var(--line)}#doc{flex:1;min-height:0}}
+#rail{overflow:auto;border-right:1px solid var(--line);padding:10px;background:var(--card)}
 #rail .need{color:var(--mute);font-size:13px;margin:0 0 6px}#rail .meta{font-size:13px;color:var(--mute)}
 .pbar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:6px 0 10px}.pbar>i{display:block;height:100%;background:var(--accent)}
-.st{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:1px solid transparent;background:none;padding:6px 8px;border-radius:7px;margin:1px 0}
+.st{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:1px solid transparent;background:none;padding:5px 8px;border-radius:7px;margin:1px 0}
 .st:hover{background:var(--bg)}.st.sel{border-color:var(--accent);background:var(--bg)}
 .st .dot{width:9px;height:9px;border-radius:50%;background:var(--line);flex:none}.st.done .dot{background:var(--ok)}.st.waiting .dot{background:var(--warn)}
 .st .t{flex:1;font-size:14px}.st .c{font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
-#doc{overflow:auto;padding:18px 24px 60px;min-width:0}
+#doc{padding:16px 20px 60px;min-width:0}
 #doc .head{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;color:var(--mute);font-size:13px;margin-bottom:6px}
-#doc h1{font-size:22px;margin:.2em 0 .5em}#doc h2{font-size:18px;margin:1.4em 0 .5em}#doc h3{font-size:16px}
-#doc table{border-collapse:collapse;margin:8px 0 14px;font-size:13.5px;width:100%}#doc th,#doc td{border:1px solid var(--line);padding:5px 8px;vertical-align:top;text-align:left}
+#doc h1{font-size:21px;margin:.2em 0 .5em}#doc h2{font-size:17px;margin:1.4em 0 .5em}#doc h3{font-size:15px}
+#doc table{border-collapse:collapse;margin:8px 0 14px;font-size:13px;width:100%}#doc th,#doc td{border:1px solid var(--line);padding:5px 8px;vertical-align:top;text-align:left}
 #doc th{background:var(--bg)}#doc code{background:var(--code);padding:1px 4px;border-radius:4px;font-size:13px}
 #doc pre{background:var(--code);padding:10px;border-radius:8px;overflow:auto}#doc pre code{background:none;padding:0}
 #doc .mermaid{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;text-align:center}
 #doc .plain{white-space:pre-wrap;font:13px/1.45 ui-monospace,Consolas,monospace}
-.empty{color:var(--mute);padding:30px 0;text-align:center}
+#ap{padding:12px 14px 60px}#ap h2{font-size:15px;margin:14px 0 6px}
+#ap .rc{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px}
+#ap .rc .id{font-weight:650;font-size:14px}#ap .rc .need{color:var(--mute);margin:2px 0 8px}#ap .rc .meta{color:var(--mute)}
+#ap .chips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}#ap .chip{border:1px solid var(--line);border-radius:999px;padding:1px 7px;font-size:11px;color:var(--mute)}
+#ap .chip.done{border-color:var(--ok);color:var(--ok)}#ap .chip.waiting{border-color:var(--warn);color:var(--warn)}
+#ap .rc table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}#ap .rc td,#ap .rc th{padding:2px 4px;text-align:right;border-top:1px solid var(--line)}
+#ap .rc td:first-child,#ap .rc th:first-child{text-align:left}#ap .rc th{color:var(--mute);font-weight:500}#ap .rc tr.total td{font-weight:650}
+#ap .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:10px 0}
+#ap .top{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}#ap .gate{font-weight:650;font-size:16px}#ap .meta{color:var(--mute);font-size:13px}
+#ap pre{white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px;overflow:auto;max-height:300px}
+#ap label{display:block;font-size:13px;color:var(--mute);margin:10px 0 3px}
+#ap input,#ap select,#ap textarea{width:100%;padding:7px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);font:inherit}#ap textarea{min-height:56px}
+#ap .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}#ap .btns button{padding:7px 13px}
+#ap button.approve,#ap button.accept,#ap button.raise_budget{background:var(--accent);border-color:var(--accent);color:#fff}#ap button.reject,#ap button.stop{color:var(--bad)}
+#ap .arts a{margin-right:10px;font-size:13px}#ap .err{color:var(--bad);font-size:13px;margin-top:6px}
+.empty{color:var(--mute);padding:24px 0;text-align:center}
+@media (max-width:760px){.layout,.layout.closed{grid-template-columns:minmax(0,1fr)}#lf,#handle{display:none}#edge{display:none}}
 </style></head><body>
-<header><h1>Run outputs</h1>
+<header><h1>Run</h1>
 <select id="run" aria-label="Run"></select>
 <label><input type="checkbox" id="follow" checked> Follow the run</label>
 <span class="sp"></span>
-<button id="split" type="button" aria-pressed="false" title="Langflow on the left, outputs on the right">Split with Langflow</button>
+<button id="toggle" type="button" aria-controls="side" aria-expanded="true">Hide side bar</button>
 <a href="/">Approval Inbox</a></header>
 <div class="layout" id="layout">
-  <section id="lf" hidden><iframe id="lfframe" title="Langflow"></iframe></section>
-  <div id="handle" hidden role="separator" aria-orientation="vertical" aria-label="Resize"></div>
-  <section id="out"><nav id="rail" aria-label="Stages"><p class="empty">Loading…</p></nav><article id="doc"></article></section>
+  <section id="lf" aria-label="Langflow"><iframe id="lfframe" title="Langflow" hidden></iframe>
+    <p id="lfmsg">Langflow opens here once the run's flow is known (Run Settings records it, or run <code>python -m platform_core.langflow.setup</code>).</p></section>
+  <div id="handle" role="separator" aria-orientation="vertical" aria-label="Resize the side bar"></div>
+  <aside id="side" aria-label="Outputs and approvals">
+    <div class="tabs" role="tablist">
+      <button role="tab" id="tab-out" aria-controls="out" aria-selected="true" type="button">Outputs</button>
+      <button role="tab" id="tab-ap" aria-controls="ap" aria-selected="false" type="button">Approvals<span class="badge" id="badge" hidden></span></button>
+      <span class="sp"></span><button class="x" id="close" type="button" title="Hide side bar" aria-label="Hide side bar">✕</button>
+    </div>
+    <section class="panel" id="out" role="tabpanel" aria-labelledby="tab-out"><nav id="rail" aria-label="Stages"><p class="empty">Loading…</p></nav><article id="doc"></article></section>
+    <section class="panel" id="ap" role="tabpanel" aria-labelledby="tab-ap" hidden><div id="runcard"></div><h2>Waiting for a decision</h2><div id="gates"><p class="empty">Loading…</p></div></section>
+  </aside>
 </div>
+<button id="edge" type="button" hidden aria-controls="side">Outputs · Approvals<span class="badge" id="edgebadge" hidden></span></button>
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
 <script>
 const $ = (t, a = {}, ...kids) => { const e = document.createElement(t); Object.entries(a).forEach(([k, v]) => k === "text" ? e.textContent = v : e.setAttribute(k, v)); kids.forEach(k => e.append(k)); return e; };
+""" + GATE_CARDS_JS + r"""
 const store = {get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }};
 const params = new URLSearchParams(location.search);
 let run = params.get("run") || "", selected = location.hash.slice(1), data = null, shown = "", lfLoaded = "";
@@ -114,36 +155,66 @@ async function renderDoc() {
     body.className = "plain"; body.textContent = s.markdown; doc.append(body);
   }
 }
-async function refresh() {
+function showLangflow() {
+  if (!data || !data.langflow_url || lfLoaded === data.langflow_url) return;
+  const frame = document.getElementById("lfframe");
+  frame.src = data.langflow_url; frame.hidden = false; document.getElementById("lfmsg").hidden = true; lfLoaded = data.langflow_url;
+}
+async function refreshOutputs() {
   if (!run) { document.getElementById("rail").innerHTML = '<p class="empty">No runs yet.</p>'; return; }
   const res = await fetch(`/api/outputs?run=${encodeURIComponent(run)}`);
   const d = await res.json();
   if (!res.ok) { document.getElementById("rail").textContent = d.error || res.statusText; return; }
   data = d;
   if (follow.checked || !data.sections.some(s => s.id === selected)) selected = follow.checked ? latest() : data.sections[0].id;
-  renderRail(); await renderDoc();
-  if (isSplit() && lfLoaded !== data.langflow_url) { document.getElementById("lfframe").src = data.langflow_url; lfLoaded = data.langflow_url; }
+  renderRail(); await renderDoc(); showLangflow();
 }
-const isSplit = () => document.getElementById("layout").classList.contains("split");
-function setSplit(on) {
-  const layout = document.getElementById("layout"), btn = document.getElementById("split");
-  layout.classList.toggle("split", on); btn.classList.toggle("on", on); btn.setAttribute("aria-pressed", String(on));
-  document.getElementById("lf").hidden = !on; document.getElementById("handle").hidden = !on;
-  store.set("outputs-split", on ? "1" : "0");
-  if (on && data && lfLoaded !== data.langflow_url) { document.getElementById("lfframe").src = data.langflow_url; lfLoaded = data.langflow_url; }
+async function refreshApprovals() {
+  if (!run) return;
+  const [runs, items] = await Promise.all([fetch("/api/runs").then(r => r.json()), fetch("/api/pending").then(r => r.json())]);
+  const mine = items.filter(it => it.run_id === run);
+  for (const id of ["badge", "edgebadge"]) { const b = document.getElementById(id); b.textContent = String(mine.length); b.hidden = !mine.length; }
+  const card = document.getElementById("runcard"), r = runs.find(x => x.run_id === run);
+  card.innerHTML = ""; if (r) card.append(runCard(r, {links: false}), $("p", {}, $("a", {href: `/skills?run=${encodeURIComponent(run)}`, text: "Stack & skills →"})));
+  const gates = document.getElementById("gates");
+  if (document.activeElement && gates.contains(document.activeElement)) return;  // do not wipe what you are typing
+  gates.innerHTML = "";
+  if (!mine.length) { gates.append($("p", {class: "empty", text: "Nothing is waiting for a decision in this run."})); return; }
+  for (const it of mine) gates.append(gateCard(it, refreshApprovals));
 }
-document.getElementById("split").onclick = () => setSplit(!isSplit());
+const refresh = () => Promise.all([refreshOutputs().catch(() => {}), refreshApprovals().catch(() => {})]);
+function selectTab(id) {
+  for (const [tab, panel] of [["tab-out", "out"], ["tab-ap", "ap"]]) {
+    const on = panel === id;
+    document.getElementById(tab).setAttribute("aria-selected", String(on)); document.getElementById(panel).hidden = !on;
+  }
+  store.set("outputs-tab", id);
+}
+document.getElementById("tab-out").onclick = () => selectTab("out");
+document.getElementById("tab-ap").onclick = () => selectTab("ap");
+function setSide(open) {
+  document.getElementById("layout").classList.toggle("closed", !open);
+  document.getElementById("side").hidden = !open; document.getElementById("handle").hidden = !open;
+  document.getElementById("edge").hidden = open;
+  const t = document.getElementById("toggle"); t.textContent = open ? "Hide side bar" : "Show side bar"; t.setAttribute("aria-expanded", String(open));
+  store.set("outputs-side", open ? "1" : "0");
+}
+document.getElementById("toggle").onclick = () => setSide(document.getElementById("side").hidden);
+document.getElementById("close").onclick = () => setSide(false);
+document.getElementById("edge").onclick = () => setSide(true);
 follow.onchange = () => { if (follow.checked && data) { selected = latest(); renderRail(); renderDoc(); } };
 const handle = document.getElementById("handle");
 handle.addEventListener("pointerdown", e => {
   handle.setPointerCapture(e.pointerId); handle.classList.add("drag"); document.body.classList.add("dragging");
-  const move = ev => { const pct = Math.min(80, Math.max(20, 100 * ev.clientX / window.innerWidth)); document.getElementById("layout").style.setProperty("--left", pct + "%"); };
+  const move = ev => { const pct = Math.min(75, Math.max(22, 100 * (window.innerWidth - ev.clientX) / window.innerWidth)); document.getElementById("layout").style.setProperty("--side", pct + "%"); };
   const up = () => { handle.removeEventListener("pointermove", move); handle.classList.remove("drag"); document.body.classList.remove("dragging");
-                     store.set("outputs-left", document.getElementById("layout").style.getPropertyValue("--left")); };
+                     store.set("outputs-side-width", document.getElementById("layout").style.getPropertyValue("--side")); };
   handle.addEventListener("pointermove", move); handle.addEventListener("pointerup", up, {once: true});
 });
-const savedLeft = store.get("outputs-left"); if (savedLeft) document.getElementById("layout").style.setProperty("--left", savedLeft);
+const savedWidth = store.get("outputs-side-width"); if (savedWidth) document.getElementById("layout").style.setProperty("--side", savedWidth);
 if (selected) follow.checked = false;
-(async () => { await loadRuns(); setSplit(store.get("outputs-split") === "1"); await refresh(); setInterval(() => refresh().catch(() => {}), 5000); })();
+selectTab(params.get("tab") === "approvals" || store.get("outputs-tab") === "ap" ? "ap" : "out");
+setSide(store.get("outputs-side") !== "0");
+(async () => { await loadRuns(); await refresh(); setInterval(refresh, 4000); })();
 </script></body></html>
 """

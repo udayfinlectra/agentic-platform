@@ -98,6 +98,26 @@ def read_pack(text: str) -> dict[str, Any]:
     return pack
 
 
+NEW_PRODUCT = ("new_development",)
+
+
+def default_repo(run: dict[str, Any]) -> str:
+    """Where a new product is created when Run Settings leaves Repository empty: a folder of the run's own."""
+    return str(Path(run.get("runs_dir") or DEFAULT_RUNS) / run["run_id"] / "app")
+
+
+def target_repo(run: dict[str, Any], previous: dict[str, Any] | None = None) -> str:
+    """The run's target repository: Run Settings' Repository, else the one this run already used, else (new development)
+    runs/<run-id>/app. Enhancements and fixes change an existing product, so they need it set before anything runs."""
+    repo = str(run.get("repo") or "").strip() or str((previous or {}).get("repo") or "").strip()
+    if repo:
+        return repo
+    if run.get("work_type", "new_development") in NEW_PRODUCT:
+        return default_repo(run)
+    raise ValueError(f"{run.get('work_type')} changes an existing product: set Repository in Run Settings to its folder, then run "
+                     f"the flow again with Run ID {run['run_id']}")
+
+
 def store_for(run: dict[str, Any]):
     from platform_core.runstore import RunStore
 
@@ -529,10 +549,13 @@ async def _run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any
     from platform_core.settings import Orchestration, SubagentPolicy
     from platform_core.stages import delivery, release
 
-    if not run.get("repo"):
-        raise ValueError(f"the {phase} phase needs a target repository: set Repository in Run Settings")
-    llm = llm or caller()
     store = store_for(run)
+    settings = store.load_state().get("run_settings") or {}
+    repo = target_repo(run, settings)  # a run started without a Repository gets runs/<run-id>/app for new development
+    if repo != run.get("repo"):
+        run = {**run, "repo": repo}
+        store.update_state(run_settings={**settings, "repo": repo})
+    llm = llm or caller()
     reviewer = wrap_reviewer(InboxGates(store), store)
     orch = Orchestration.load()
     ws = workspace_for(store, run["repo"])
@@ -551,7 +574,7 @@ async def _run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any
     store.update_state(**{PHASES[phase][2]: True})
     gate = PHASES[phase][0]
     return {"run": run, "stage": phase, "gate": gate, "round": (store.gate_rounds(gate) + 1) if gate else 1,
-            "summary": f"{phase} phase completed (${result.spent_usd:.2f}); topic {ws.topic}", "artifacts": {}}
+            "summary": f"{phase} phase completed (${result.spent_usd:.2f}); topic {ws.topic} in {run['repo']}", "artifacts": {}}
 
 
 OUTCOMES = ("request_changes", "rerun", "restart", "stop", "reject")

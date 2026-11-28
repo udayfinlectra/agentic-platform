@@ -11,6 +11,7 @@ from platform_core.gui_pipeline import (
     TITLES,
     auto_approve,
     fmt_usage,
+    inbox_url,
     overall_progress,
     pack_text,
     post,
@@ -19,6 +20,7 @@ from platform_core.gui_pipeline import (
     record_previous,
     run_phase,
     store_for,
+    target_repo,
     usage_of,
 )
 
@@ -54,9 +56,11 @@ class AgenticPhaseComponent(Component):
         kind = "bugfix" if run.get("work_type") in ("bug_fix", "hot_fix") else "delivery"
         started = datetime.now(UTC).isoformat()
         self.status = f"{self.phase} running; answer its gates in the Approval Inbox"
-        await post(self, title, f"{title}: running. Its stage gates wait in the Approval Inbox: start it with "
-                                "`python -m platform_core.inbox` and open http://127.0.0.1:7870\n\n"
-                                f"{overall_progress(store, kind, self.phase)}")
+        repo = target_repo(run, store.load_state().get("run_settings"))  # raises at once when a fix has no repository
+        page = f"{inbox_url()}/outputs?run={run['run_id']}&tab=approvals"
+        await post(self, title, f"{title}: running in {repo}. Its stage gates wait in the Approval Inbox: {page} (side bar → "
+                                f"Approvals) or {inbox_url()}; start it with `python -m platform_core.inbox` if it is not running."
+                                f"\n\n{overall_progress(store, kind, self.phase)}")
         out = await run_phase(self.phase, run)
         used = fmt_usage(usage_of(read_ledger(store.path.parent, store.run_id, since=started)))
         await post(self, f"{title} result", f"{out['summary']}\n\nTokens and cost of this phase: {used}\n\n{overall_progress(store, kind)}")

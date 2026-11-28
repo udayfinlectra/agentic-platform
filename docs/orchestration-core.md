@@ -39,10 +39,10 @@ The first runnable pieces of the platform, below the Langflow canvas. Everything
 | Piece | What it does |
 |---|---|
 | `client.py` | Async client for Langflow 1.13: signs in as `LANGFLOW_SUPERUSER` when auto-login is off, otherwise auto-login, or uses `LANGFLOW_API_KEY`; create/update flows, v2 workflows (`POST /api/v2/workflows` background, status, `/pending`, `/{job_id}/resume`) |
-| `flows.py` | Builds the flows in code and uploads them: **agentic-task** (Chat Input → LLM Agent → Chat Output), **agentic-stage-gate** (Human Input: Approve / Request Changes / Reject), **agentic-budget-gate** (Raise Budget / Stop), and the GUI pipelines **agentic-delivery-pipeline** and **agentic-bug-fix** ([gui-pipeline.md](gui-pipeline.md)) |
+| `flows.py` | Builds the flows in code and uploads them: **agentic-task** (Chat Input → LLM Agent → Chat Output), **agentic-stage-gate** (Human Input: Approve / Request Changes / Reject), **agentic-budget-gate** (Raise Budget / Stop), and the GUI pipelines **agentic-delivery-pipeline** and **agentic-bug-fix** ([gui-pipeline.md](gui-pipeline.md)); every flow is locked and built in the shape the editor keeps (`_stable_in_editor`); `export_flows()` writes them to `workflows/langflow/*.json`, which Langflow loads on every start |
 | `executor.py` | Scheduler executor: each task is a Langflow background job; `agent_id`, prompts and schema go in as tweaks of the LLM Agent node (never a vendor); the JSON result becomes the task's artifact |
 | `gates.py` | Gate service on the native Human Input node: the gate job pauses (SUSPENDED); a person decides in Langflow's Playground card or through `decide()` (Approval Inbox / CLI, with comment); the branch that ran is the decision |
-| `setup.py` | `python -m platform_core.langflow.setup` uploads the flows; `wire()` returns executor + gates ready for the Scheduler |
+| `setup.py` | `python -m platform_core.langflow.setup` writes the flow files and uploads the flows (`--export-only`: files only); `wire()` returns executor + gates ready for the Scheduler |
 
 **Live result (real Langflow 1.13.2, all profiles on the offline fake vendor):** the 10-task feature plan completed in 13.2 s; all 10 gates (9 stage gates + 1 rework round of G-ARCH) were real SUSPENDED Langflow jobs resumed through the API; up to 4 task jobs ran at once; approvals with artifact hashes landed in the run store.
 
