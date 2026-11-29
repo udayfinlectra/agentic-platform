@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -18,6 +20,28 @@ _SAFE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+# Windows refuses to replace or open a file while another process holds it open without delete sharing (the Approval Inbox,
+# the run page and the Langflow nodes all read state.json every few seconds), with PermissionError "Access is denied".
+# Such a clash lasts milliseconds, so file reads and the final replace of a write are retried for a few seconds.
+RETRY_S, RETRY_STEP_S = 5.0, 0.05
+
+
+def _retry(action):
+    deadline = time.monotonic() + RETRY_S
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(RETRY_STEP_S)
+
+
+def read_text(path: Path) -> str:
+    """A file's text; a read that clashes with a replace by another process is retried."""
+    return _retry(lambda: path.read_text(encoding="utf-8"))
 
 
 def _check(name: str, what: str) -> str:
@@ -53,7 +77,7 @@ class RunStore:
     # -- state --------------------------------------------------------------------------
 
     def load_state(self) -> dict[str, Any]:
-        return json.loads((self.path / "state.json").read_text(encoding="utf-8"))
+        return json.loads(read_text(self.path / "state.json"))
 
     def save_state(self, state: dict[str, Any]) -> None:
         self._atomic_write(self.path / "state.json", json.dumps(state, indent=2, sort_keys=True))
@@ -73,7 +97,7 @@ class RunStore:
         return sha256_of(data)
 
     def read_artifact(self, name: str) -> Any:
-        return json.loads((self.path / "artifacts" / f"{_check(name, 'artifact')}.json").read_text(encoding="utf-8"))
+        return json.loads(read_text(self.path / "artifacts" / f"{_check(name, 'artifact')}.json"))
 
     def artifact_hash(self, name: str) -> str:
         return sha256_of(self.read_artifact(name))
@@ -100,7 +124,7 @@ class RunStore:
         path = self.path / "events.jsonl"
         if not path.exists():
             return []
-        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+        return [json.loads(line) for line in read_text(path).splitlines() if line]
 
     # -- helpers ------------------------------------------------------------------------
 
@@ -113,7 +137,13 @@ class RunStore:
 
     @staticmethod
     def _atomic_write(path: Path, text: str) -> None:
+        """Write to a temporary file of this writer (process and thread), then replace the target in one step; the replace is
+        retried while another process has the target open (Windows)."""
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         tmp.write_text(text, encoding="utf-8")
-        tmp.replace(path)
+        try:
+            _retry(lambda: tmp.replace(path))
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
