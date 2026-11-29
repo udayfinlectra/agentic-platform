@@ -72,10 +72,14 @@ class AgenticPhaseComponent(Component):
         self.status = f"{self.phase} running; answer its gates in the Approval Inbox"
         repo = target_repo(run, store.load_state().get("run_settings"))  # raises at once when a fix has no repository
         page = f"{inbox_url()}/outputs?run={run['run_id']}&tab=approvals"
-        await post(self, title, f"{title}: running in {repo}. Its stage gates wait in the Approval Inbox: {page} (side bar → "
-                                f"Approvals) or {inbox_url()}; start it with `python -m platform_core.inbox` if it is not running."
-                                f"\n\n{overall_progress(store, kind, self.phase)}")
-        out = await run_phase(self.phase, run)
+        await post(self, title, f"{title}: running in {repo}. Its stage gates are announced here as they open and decided in "
+                                f"the run page's Approvals tab: {page} (or the Approval Inbox {inbox_url()}; start it with "
+                                f"`python -m platform_core.inbox` if it is not running).\n\n{overall_progress(store, kind, self.phase)}")
+
+        async def say(gate_title: str, text: str) -> None:  # the phase's gates (G-BE, G-REVIEW, E1, ...) in this chat
+            await post(self, gate_title, text)
+
+        out = await run_phase(self.phase, run, on_gate=say)
         used = phase_usage(store, self.phase, since=started)  # the whole phase, also after a resume
         if out.get("stopped"):
             await post(self, f"{title} stopped", f"{out['summary']}\n\nTokens and cost until the stop: {used}\n\n"

@@ -13,7 +13,9 @@ const fmt = n => Number(n || 0).toLocaleString();
 let reviewer = ""; try { reviewer = localStorage.getItem("inbox-reviewer") || ""; } catch (e) {}
 let fieldSeq = 0;
 const DECISION_LABELS = {approve: "Approve", request_changes: "Request changes", reject: "Reject", raise_budget: "Raise budget", stop: "Stop",
-                         send_back: "Send back to Build"};
+                         send_back: "Send back to Build", accept: "Accept"};
+const SEND_BACK_TO_BUILD = ["G-REVIEW", "G-TESTRUN"];  // E6 sends the Terraform plan back to the infra agent instead
+const decisionLabel = (gate, a) => a === "send_back" && !SEND_BACK_TO_BUILD.includes(gate) ? "Send back (new plan)" : (DECISION_LABELS[a] || a.replace("_", " "));
 function field(card, label, key, type = "text", opts) {
   const id = `gf-${++fieldSeq}`;  // the label names its field for screen readers
   card.append($("label", {text: label, for: id}));
@@ -42,7 +44,7 @@ function gateCard(it, onDone) {
   if (it.gate === "G-INTAKE") { field(c, "Correct the work type (optional)", "work_type", "text", ["", "new_development", "enhancement", "bug_fix", "hot_fix", "infra", "cicd"]); field(c, "Correct the branch name (optional)", "name"); }
   if (d.waivable && it.gate === "G-REVIEW") field(c, 'Waivers as JSON, e.g. {"F-003": "reason"} (major/minor only)', "waivers_json", "area");
   if (it.allowed.includes("raise_budget")) field(c, "Add how many USD", "amount", "number");
-  if (it.allowed.includes("send_back")) {
+  if (it.allowed.includes("send_back") && SEND_BACK_TO_BUILD.includes(it.gate)) {
     const t = field(c, `Build tasks to redo if you send back (comma separated; build tasks: ${(d.build_tasks || []).join(", ") || "see the run plan"})`, "tasks");
     t.value = (d.suggested_tasks || []).join(", ");
     c.append($("p", {class: "meta", text: "Send back to Build rebuilds these components and runs Deliver again (costly). Request changes is cheaper: " +
@@ -50,7 +52,7 @@ function gateCard(it, onDone) {
   }
   if (it.gate === "G-TESTRUN" && !it.allowed.includes("approve")) c.append($("p", {class: "err", text: "Tests still fail, so this gate cannot be approved: request changes (more bug-fix rounds; say what to look at), send back to Build, or reject."}));
   const err = $("div", {class: "err"});
-  const btns = $("div", {class: "btns"}, ...it.allowed.map(a => { const b = $("button", {class: a, type: "button", text: DECISION_LABELS[a] || a.replace("_", " ")}); b.onclick = () => sendDecision(it, a, c, err, onDone); return b; }));
+  const btns = $("div", {class: "btns"}, ...it.allowed.map(a => { const b = $("button", {class: a, type: "button", text: decisionLabel(it.gate, a)}); b.onclick = () => sendDecision(it, a, c, err, onDone); return b; }));
   c.append(btns, err);
   return c;
 }
