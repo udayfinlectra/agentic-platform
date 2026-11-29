@@ -401,6 +401,28 @@
           }
         }
       }
+    },
+    "app_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "module",
+        "object",
+        "component_id"
+      ],
+      "properties": {
+        "module": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$"
+        },
+        "object": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "component_id": {
+          "type": "string"
+        }
+      }
     }
   }
 }

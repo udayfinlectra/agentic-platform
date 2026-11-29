@@ -13,6 +13,15 @@ from .callers import AgentCaller
 class StageFailed(RuntimeError):
     """Retries used up (E2)."""
 
+    retry = True  # the scheduler may run the task again (with this error as feedback)
+
+
+class FinalFailure(StageFailed):
+    """A failure that running the task again unchanged cannot fix (the same tests fail, Docker is not running, the
+    environment is broken): the scheduler does not retry it."""
+
+    retry = False
+
 
 class SkillRunner:
     def __init__(self, caller: AgentCaller, catalog: SkillCatalog | None = None):

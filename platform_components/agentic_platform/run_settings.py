@@ -188,7 +188,7 @@ class AgenticRunSettingsComponent(Component):
         previous = store.load_state().get("run_settings") or {}
         continuing = bool(previous)
         typed = run["repo"]
-        run["repo"] = target_repo(run, previous)  # empty: the repository this run already used, else runs/<run-id>/app
+        run["repo"] = target_repo(run, previous)  # empty: the repository this run already used, else a new folder (default_repo)
         from platform_core.run_control import clear_stop
 
         clear_stop(store)  # starting or continuing the run lifts an earlier Stop

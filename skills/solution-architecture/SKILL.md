@@ -13,6 +13,11 @@ Components are runtime code only, each under the root of its own kind (backend u
 
 Typical small web app: one backend component per business area, one middleware component (auth, errors), one frontend component per screen group. Do not add workers or integrations unless a requirement needs them.
 
+**app_entry**: where the whole backend application starts, so every agent uses the same place: `module` (dotted path, e.g.
+`backend.app.main`), `object` (the ASGI app, e.g. `app`) and `component_id` (the backend component that owns that file; the
+file `<module as path>.py` must be inside its `module_path`, e.g. a core/app component with `backend/app/core/` and
+`backend.app.core.main`). Tests import it, the container runs it, and the owning component writes it.
+
 **decisions** (become ADRs): the 2–5 choices a reviewer must understand (e.g. how approval state is modelled, how roles are enforced), each with a one-paragraph rationale.
 
 **nfr_mapping**: for every NFR id, the approach that meets it and the components involved.

@@ -282,11 +282,26 @@ Every change is logged in `runs/<run-id>/overrides/edits.jsonl`. When you approv
 ### 3.7 From Build on
 
 1. Docker Desktop must be running from Deliver on. The code goes to the **Repository** from Run Settings, or for new
-   development without one to `runs\<run-id>\app` (the Build message says where).
+   development without one to a new folder `D:\GIT\agentic-apps\<run-id>` next to the platform (set `AGENTIC_APPS_DIR` in `.env`
+   to change it; the Build message says where). It is kept outside the platform folder so the application's tests and checks
+   never pick up the platform's own settings; a new application gets its own `pytest.ini`.
 2. Approve G-PLAN. The Build node runs the build tasks in parallel; their own gates (G-UX, G-BE, G-MW, G-UI, G-TESTS …) are
    answered in the run page's side bar (**Approvals**) or the Approval Inbox, not on the canvas.
 3. Deliver reviews, tests, packages and runs the product locally, then prepares the pull request. Its gates are in the Inbox too.
    The GUI never pushes: push the topic branch and open the pull request yourself, or merge the topic branch locally.
+   - **Bug-fix agent.** When the tests fail (S12), or the application does not start or answer in the local run (S14), the
+     bug-fix agent (A14 finds the cause and the files, A5/A7 change only those files) works in up to 3 rounds; a round is kept
+     only if fewer things fail and nothing new breaks. Test fixes are merged when you approve **G-TESTRUN**; a local-run fix
+     is merged as soon as the application runs, and **G-LOCAL** lists it. A busy port or a stopped Docker is reported, not
+     "fixed": free it and **Resume**.
+   - **G-TESTRUN while tests still fail** has no Approve: **Request changes** runs more bug-fix rounds with your comment (say
+     what to look at), **Send back to Build** rebuilds components, **Reject** stops.
+   - **Send back to Build** (G-REVIEW and G-TESTRUN): name the build tasks to redo (the card suggests the ones whose files
+     have the problems). Those tasks run again with your comment and the problems as feedback, their gates (G-BE, …) are asked
+     again, then Deliver starts over. It costs as much as building those components again; at most 2 times per Deliver
+     (`max_send_backs` in `config/orchestration.yaml`).
+   - The same failure is not retried blindly: a task that would fail the same way again (tests, Docker, a critical security
+     finding) fails at once with the reason.
 4. Merge the pull request (or the topic branch) into `development`, then approve **G-MERGE** in the Playground.
 5. Release plans the infrastructure (Terraform, local Docker by default) and the CI/CD pipeline; its gates (G-DELIVERY, G-INFRA,
    G-CICD, G-APPLY) are in the Inbox.
@@ -301,7 +316,7 @@ Every run says where its outputs are: Run Settings, each stage's Document node, 
 | `runs/<run-id>/` | The run's state, hashed artifacts, approvals, gate decisions, logs, and `docs/` (URS, requirements, architecture, plan, stack and skills) |
 | `runs/<run-id>/overrides/` | This run's stack choices (`choices.json`, `stack.yaml`), edited skills and the change log |
 | `runs/ledger.jsonl` | Every LLM call with tokens and cost (the source of the tokens and cost tables). Build, Deliver, Release and Fix log their calls as `<run-id>-build`, `-delivery`, `-release`, `-fix`; the tables count them with the run. |
-| Target repository | The code on a topic branch (`feature/…`, `bug_fix/…`, `hot_fix/…`), the project memory in `.agentic/memory/`, and the approved documents in `docs/` (committed on the topic branch before Build and after Deliver, so they go into the pull request) |
+| Target repository | The code on a topic branch (`feature/…`, `bug_fix/…`, `hot_fix/…`), the project memory in `.agentic/memory/`, and the approved documents in `docs/` (committed on the topic branch before Build and after Deliver, so they go into the pull request; a document the repository already has and the platform did not write is never overwritten, the run's copy goes to `docs/agentic/`) |
 
 ## 5. Bug fixes and hot fixes
 
@@ -440,7 +455,8 @@ first gate and wait for a person.
 | The run stops at P Prerequisites | A design item is missing (Python, `.venv`, `.env`, an LLM key, Git) | Set Prerequisites setup to *Manual steps* (or run `platform_core.prereqs --mode manual`) and follow the steps |
 | A stage fails after its attempts | An automated check kept failing; the message quotes the statement and what would pass | Read the message in the Playground or Logs, fix the input or the skill, then Rerun the stage |
 | Build, Deliver or Release seems to wait forever | Its stage gates are waiting in the Approval Inbox, or a long agent call is still writing (a whole component can take several minutes) | The run page shows the phase **waiting at** a gate (decide it in **Approvals**) or **in progress** with its task count and the last LLM call |
-| The Playground does not update while a run goes on | The run was started by Resume, Start fresh, a gate's Rerun / Restart or a script, not in this Playground | Open the run page's **Live** tab, or pick another session and back |
+| The Playground does not update while a run goes on | The run was started by Resume, Start fresh, a gate's Rerun / Restart or a script, not in this Playground | The run page says so in a bar over Langflow (**N new messages**): **Open Live tab** shows them as they come, **Reload Langflow** then reopening the Playground shows them there |
+| The tests fail in Deliver with `ModuleNotFoundError` for the application | Code and tests disagreed on where the application starts (runs before this fix) | The architecture now names it (`app_entry`, check A12); the backend task that owns it must write it (K10), tests and the Dockerfile use it. Start fresh for an older run |
 | A phase spent more than its budget | Spend is counted from the LLM ledger, failed attempts included; a task that is already running finishes its call | The budget gate **E1** opens before anything new starts: raise the budget or stop |
 | The computer or Langflow was restarted during a run | The Langflow job is gone; the run's records are not | **Resume** on the run page: finished work is skipped |
 | A choice is "not one of … offered for this application type" | The choice belongs to another application type | Pick an option shown for the current application type |

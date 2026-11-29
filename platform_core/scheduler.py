@@ -7,14 +7,21 @@ Rules
   depend on it; other tasks keep running.
 - Gate decisions: approve -> dependents may start; request_changes -> the stage's tasks rerun with
   the reviewer's comment as feedback (up to max_change_rounds); reject -> the run stops.
-- A failing task retries (max_attempts) with the error as feedback; then the run fails.
+- A failing task retries (max_attempts) with the error as feedback; then the run fails. An error with retry = False
+  (e.g. the same tests failing again, Docker not running, a critical security finding) fails at once: running it again
+  unchanged cannot help.
+- gate_options(stage) may narrow a stage gate's decisions and add data for the reviewer (e.g. no approve while tests
+  fail; the build tasks a send_back would reopen).
+- send_back (G-REVIEW, G-TESTRUN): the run ends with status "sent_back" and the decision is kept in the run state
+  (send_back); the caller reopens build tasks and runs the phase again (platform_core.phases.deliver_with_send_back).
 - Each task reserves its budget before starting; if the run budget would be exceeded the
   exception gate E1 opens (raise_budget with data.amount, or stop). What was spent is what the
   LLM ledger recorded for this run (failed attempts included), not only what finished tasks
   reported, so retries and long tasks cannot run past the budget unnoticed.
 - resume=True continues an earlier run of the same plan from its events: finished tasks and
   approved stages are kept (their gates are not asked again), a stage whose tasks are all done
-  asks its gate again, and only unfinished tasks run.
+  asks its gate again, and only unfinished tasks run. A "tasks_reopened" event (send back to Build) makes those tasks
+  pending again with feedback; a "plan_reset" event starts the plan over (finished work is redone, spend is kept).
 - stop_requested() is checked every poll_s seconds; when it returns a reason the run stops at
   once: running tasks are cancelled (they run again on resume) and nothing new starts. A
   cancelled run (e.g. its Langflow job is stopped) cancels its running tasks too.
@@ -137,7 +144,7 @@ Executor = Callable[[TaskContext], Awaitable[TaskOutcome]]
 
 @dataclass
 class RunResult:
-    status: str  # completed | rejected | failed | stopped
+    status: str  # completed | rejected | failed | stopped | sent_back
     reason: str
     spent_usd: float
     budget_usd: float
@@ -151,7 +158,9 @@ class Scheduler:
                  max_parallel: int = 4, max_attempts: int = 2, max_change_rounds: int = 3,
                  on_event: Callable[[dict[str, Any]], None] | None = None,
                  on_stage_approved: Callable[[str, GateDecision | None], Awaitable[None] | None] | None = None,
-                 resume: bool = False, stop_requested: Callable[[], str | None] | None = None, poll_s: float = 2.0):
+                 resume: bool = False, stop_requested: Callable[[], str | None] | None = None, poll_s: float = 2.0,
+                 gate_options: Callable[[str], tuple[tuple[str, ...] | None, dict[str, Any]]] | None = None):
+        self._gate_options = gate_options
         self._on_stage_approved = on_stage_approved
         self._resume = resume
         self._stop_requested = stop_requested
@@ -203,14 +212,30 @@ class Scheduler:
                 stage_status: dict[str, str], rounds: dict[str, int], artifacts: dict[str, dict[str, str]]) -> tuple[float, float]:
         """Rebuild the state of an earlier run of this plan from its events. Returns (cost of finished tasks, budget added at E1)."""
         cost, added = 0.0, 0.0
+        written: dict[str, dict[str, str]] = {}  # task -> the artifacts it wrote
         for e in (self._store.events() if self._store else []):
             if e.get("run_id") != self.plan.run_id:
                 continue
             kind, stage = e.get("event"), e.get("stage")
-            if kind == "task_done" and e.get("task") in status:
+            if kind == "plan_reset":  # start over (send back to Build): finished work is redone, what it cost stays spent
+                for tid in status:
+                    status[tid], feedback[tid] = "pending", e.get("feedback")
+                summaries.clear()
+                for name in stage_status:
+                    stage_status[name] = "open"
+                    artifacts[name].clear()
+            elif kind == "tasks_reopened":
+                for tid in e.get("tasks") or []:
+                    if tid in status:
+                        status[tid], feedback[tid] = "pending", (e.get("feedback") or {}).get(tid) or "Sent back to Build"
+                        stage_status[self._stage_of[tid]] = "open"
+                        for name in written.pop(tid, {}):
+                            artifacts[self._stage_of[tid]].pop(name, None)
+            elif kind == "task_done" and e.get("task") in status:
                 tid = e["task"]
                 status[tid], feedback[tid], summaries[tid] = "done", None, e.get("summary", "")
-                artifacts[self._stage_of[tid]].update(e.get("artifacts") or {})
+                written[tid] = dict(e.get("artifacts") or {})
+                artifacts[self._stage_of[tid]].update(written[tid])
                 cost += float(e.get("cost_usd") or 0)
             elif kind == "gate_opened" and stage in rounds:
                 rounds[stage] = max(rounds[stage], int(e.get("round") or 0))
@@ -219,7 +244,7 @@ class Scheduler:
             elif kind == "gate_decided" and stage in stage_status:
                 if e.get("decision") == "approve":
                     stage_status[stage] = "approved"
-                elif e.get("decision") == "request_changes":
+                elif e.get("decision") in ("request_changes", "send_back"):
                     stage_status[stage] = "open"
                     for tid in self._stage_tasks[stage]:
                         status[tid], feedback[tid] = "pending", "Changes requested at the stage gate"
@@ -284,6 +309,8 @@ class Scheduler:
                 self._store.update_state(status=result_status, reason=reason, spent_usd=round(total, 6))
             return RunResult(result_status, reason, round(total, 6), budget, dict(status), dict(stage_status), peak)
 
+        gate_data: dict[str, dict[str, Any]] = {}  # stage -> data of its open gate request
+
         async def complete_stage(stage: str) -> str | None:
             """Every task of the stage is done: approve a stage without a gate, or ask its gate. Returns an error message."""
             gate = self._stage_specs[stage].gate
@@ -292,11 +319,19 @@ class Scheduler:
                 return await self._approved(stage, None)
             stage_status[stage] = "awaiting_gate"
             rounds[stage] += 1
+            allowed, data = (None, {})
+            if self._gate_options:
+                try:
+                    allowed, data = self._gate_options(stage)
+                except Exception as exc:  # noqa: BLE001 - the gate still opens with the default decisions
+                    data = {"gate_options_error": str(exc)[:300]}
+            gate_data[stage] = data
             open_gate(gate, stage, GateRequest(
                 gate=gate, stage=stage, round=rounds[stage],
                 summary=f"{stage} {self._stage_specs[stage].title}".strip() + f": {len(self._stage_tasks[stage])} task(s) done"
                 + "".join(f"\n- {t}: {summaries[t]}" for t in self._stage_tasks[stage] if summaries.get(t)),
-                artifacts=dict(artifacts[stage])))
+                artifacts=dict(artifacts[stage]), data=data,
+                **({"allowed": tuple(allowed)} if allowed else {})))
             return None
 
         if any(v == "rejected" for v in stage_status.values()):
@@ -361,11 +396,12 @@ class Scheduler:
                             spent += float(getattr(exc, "cost_usd", 0.0) or 0.0)  # failed attempts cost money too
                             self._event("task_failed", task=key, attempt=attempts[key], error=str(exc),
                                         cost_usd=getattr(exc, "cost_usd", None))
-                            if attempts[key] < self._max_attempts:
+                            if attempts[key] < self._max_attempts and getattr(exc, "retry", True):
                                 status[key], feedback[key] = "pending", f"Previous attempt failed: {exc}"
                                 continue
                             status[key] = "failed"
-                            return finish("failed", f"task {key} failed after {attempts[key]} attempts: {exc}")
+                            tried = f"after {attempts[key]} attempts" if attempts[key] > 1 else "(not retried: the same run would fail the same way)"
+                            return finish("failed", f"task {key} failed {tried}: {exc}")
                         spent += outcome.cost_usd
                         summaries[key] = outcome.summary
                         status[key], feedback[key] = "done", None
@@ -399,6 +435,15 @@ class Scheduler:
                             error = await self._approved(stage, decision)
                             if error:
                                 return finish("failed", error)
+                        elif decision.decision == "send_back":
+                            data = gate_data.get(stage, {})
+                            tasks = [t for t in (decision.data.get("tasks") or data.get("suggested_tasks") or []) if t]
+                            back = {"gate": gate, "stage": stage, "tasks": tasks, "comment": decision.comment,
+                                    "reviewer": decision.reviewer, "task_problems": data.get("task_problems", {})}
+                            if self._store:
+                                self._store.update_state(send_back=back)
+                            return finish("sent_back", f"{gate}: sent back to Build ({', '.join(tasks) or 'no tasks named'})"
+                                          + (f": {decision.comment}" if decision.comment else ""))
                         elif decision.decision == "request_changes":
                             if rounds[stage] >= self._max_change_rounds:
                                 return finish("failed", f"{gate}: {rounds[stage]} change rounds used (E2)")

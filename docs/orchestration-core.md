@@ -30,7 +30,12 @@ The first runnable pieces of the platform, below the Langflow canvas. Everything
 - A task starts when its dependencies are done and, for each dependency in another stage, that stage's gate is approved; up to `max_parallel` tasks run at once.
 - When all tasks of a stage are done, its gate opens. It blocks only stages that depend on it: while G-UX waits, backend and middleware continue.
 - **approve** → dependants may start · **request_changes** → the stage's tasks rerun with the reviewer's comment as feedback (max `max_change_rounds`, then E2) · **reject** → the run stops and downstream tasks are cancelled.
-- A failing task retries (`max_attempts`) with the error as feedback, then fails the run.
+- A failing task retries (`max_attempts`) with the error as feedback, then fails the run. An error with `retry = False`
+  (`FinalFailure`: the same tests or Docker failure, a critical security finding) fails at once: the same run would fail the same way.
+- `gate_options(stage)` may narrow a gate's decisions and add data for the reviewer (Deliver: no approve while tests fail;
+  the build tasks a send back would reopen).
+- **send_back** → the run ends `sent_back` with the decision in the run state; `phases.deliver_with_send_back` reopens the build
+  tasks (`tasks_reopened` event: pending again with feedback, their stage gate asked again) and resets Deliver (`plan_reset`).
 - Each task reserves its budget; if the run budget would be exceeded, gate **E1** opens (`raise_budget` with an amount, or `stop`).
   Spent is what the LLM ledger recorded for the run (failed attempts included), not only what finished tasks reported.
 - `resume=True` (every phase) rebuilds an earlier run of the same plan from its events: finished tasks and approved stages are

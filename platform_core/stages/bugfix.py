@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +23,7 @@ from ..gates import GateDecision
 from ..runstore import RunStore
 from ..scheduler import RunPlan, TaskContext, TaskOutcome
 from ..skills import SkillCatalog
-from ..tools import Runner, default_runner, run_pytest
+from ..tools import Runner, default_runner, pytest_command, run_pytest
 from ..workspace import Workspace
 from .base import SkillRunner, StageFailed
 from .callers import AgentCaller
@@ -94,7 +93,7 @@ class BugFix(SkillRunner):
         return picked or [f for f in files if f.endswith(".py")][:40]
 
     def _pytest(self, cwd: Path, target: str) -> tuple[int, str]:
-        res = self.runner([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--import-mode=importlib", target], cwd, 600)
+        res = self.runner(pytest_command(cwd, target), cwd, 600)
         return res.code, (res.stdout + res.stderr)[-3000:]
 
     # -- S2b ------------------------------------------------------------------------------------

@@ -12,6 +12,8 @@ GATE_CARDS_JS = r"""
 const fmt = n => Number(n || 0).toLocaleString();
 let reviewer = ""; try { reviewer = localStorage.getItem("inbox-reviewer") || ""; } catch (e) {}
 let fieldSeq = 0;
+const DECISION_LABELS = {approve: "Approve", request_changes: "Request changes", reject: "Reject", raise_budget: "Raise budget", stop: "Stop",
+                         send_back: "Send back to Build"};
 function field(card, label, key, type = "text", opts) {
   const id = `gf-${++fieldSeq}`;  // the label names its field for screen readers
   card.append($("label", {text: label, for: id}));
@@ -40,8 +42,15 @@ function gateCard(it, onDone) {
   if (it.gate === "G-INTAKE") { field(c, "Correct the work type (optional)", "work_type", "text", ["", "new_development", "enhancement", "bug_fix", "hot_fix", "infra", "cicd"]); field(c, "Correct the branch name (optional)", "name"); }
   if (d.waivable && it.gate === "G-REVIEW") field(c, 'Waivers as JSON, e.g. {"F-003": "reason"} (major/minor only)', "waivers_json", "area");
   if (it.allowed.includes("raise_budget")) field(c, "Add how many USD", "amount", "number");
+  if (it.allowed.includes("send_back")) {
+    const t = field(c, `Build tasks to redo if you send back (comma separated; build tasks: ${(d.build_tasks || []).join(", ") || "see the run plan"})`, "tasks");
+    t.value = (d.suggested_tasks || []).join(", ");
+    c.append($("p", {class: "meta", text: "Send back to Build rebuilds these components and runs Deliver again (costly). Request changes is cheaper: " +
+                                          (it.gate === "G-TESTRUN" ? "the bug-fix agent tries again with your comment." : "the review runs again with your comment.")}));
+  }
+  if (it.gate === "G-TESTRUN" && !it.allowed.includes("approve")) c.append($("p", {class: "err", text: "Tests still fail, so this gate cannot be approved: request changes (more bug-fix rounds; say what to look at), send back to Build, or reject."}));
   const err = $("div", {class: "err"});
-  const btns = $("div", {class: "btns"}, ...it.allowed.map(a => { const b = $("button", {class: a, type: "button", text: a.replace("_", " ")}); b.onclick = () => sendDecision(it, a, c, err, onDone); return b; }));
+  const btns = $("div", {class: "btns"}, ...it.allowed.map(a => { const b = $("button", {class: a, type: "button", text: DECISION_LABELS[a] || a.replace("_", " ")}); b.onclick = () => sendDecision(it, a, c, err, onDone); return b; }));
   c.append(btns, err);
   return c;
 }
@@ -52,6 +61,7 @@ async function sendDecision(it, decision, card, err, onDone) {
     if (k === "_reviewer") { who = v; continue; } if (k === "_comment") { comment = v; continue; } if (!v) continue;
     if (k === "waivers_json") { try { data.waivers = JSON.parse(v); } catch (e) { err.textContent = "Waivers must be JSON"; return; } continue; }
     if (k === "budget_usd" || k === "amount") { data[k] = Number(v); continue; }
+    if (k === "tasks") { if (decision === "send_back") data.tasks = v.split(/[\s,]+/).filter(Boolean); continue; }
     const parts = k.split("."); let o = data; parts.slice(0, -1).forEach(p => o = o[p] = o[p] || {}); o[parts.at(-1)] = v;
   }
   try { localStorage.setItem("inbox-reviewer", who); } catch (e) {} reviewer = who;

@@ -2,3 +2,4 @@ agent: a14-bug-investigator
 skills:
   - {name: reproduce-bug, version: 1.0.0}
   - {name: root-cause-analysis, version: 1.0.0}
+  - {name: failure-triage, version: 1.0.0}

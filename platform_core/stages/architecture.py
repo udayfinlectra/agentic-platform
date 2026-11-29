@@ -95,6 +95,7 @@ class ArchitectureStage(SkillRunner):
             "requirements_sha256": sha256_of(req),
             "stack": self.stack,
             "components": solution["components"],
+            "app_entry": solution["app_entry"],
             "data_model": data["entities"],
             "endpoints": [{"id": f"EP-{i:03d}", **ep} for i, ep in enumerate(api["endpoints"], 1)],
             "threats": [{"id": f"THR-{i:03d}", **t, "test_id": f"SEC-TEST-{i:03d}"} for i, t in enumerate(security["threats"], 1)],

@@ -1,6 +1,6 @@
 """Target-project workspace (blueprint §5.3, §13): A12 Repo Setup, task worktrees, A16 Integrator.
 
-- init_new(): main (README, .gitignore, .agentic/memory/) -> development -> topic branch (feature/initial-setup)
+- init_new(): main (README, .gitignore, pytest.ini, .agentic/memory/) -> development -> topic branch (feature/initial-setup)
 - task_worktree(): one git worktree per task on <topic>--<task-id>, created from the topic branch head
 - commit_files(): write a bundle into a worktree and commit it (type(scope): summary + Run-Id trailer)
 - integrate(): merge task branches into the topic branch one at a time (--no-ff); a conflict aborts and raises
@@ -18,6 +18,7 @@ from governance.git_naming import GitRules, task_branch, work_slug
 
 IDENTITY = {"GIT_AUTHOR_NAME": "agentic-platform", "GIT_AUTHOR_EMAIL": "agentic-platform@localhost",
             "GIT_COMMITTER_NAME": "agentic-platform", "GIT_COMMITTER_EMAIL": "agentic-platform@localhost"}
+APP_PYTEST_INI = Path(__file__).resolve().parents[1] / "config" / "app-pytest.ini"
 GITIGNORE = ".env\n*.env\n!.env.example\n__pycache__/\n*.py[cod]\n.venv/\n.pytest_cache/\nnode_modules/\n"
 
 
@@ -65,6 +66,8 @@ class Workspace:
         self.git("init", "-b", self.rules.production)
         (self.repo / "README.md").write_text(f"# {title}\n\nCreated by agentic-platform.\n", encoding="utf-8")
         (self.repo / ".gitignore").write_text(GITIGNORE, encoding="utf-8")
+        # the application's own pytest settings, so its tests never pick up a configuration from a folder above it
+        (self.repo / "pytest.ini").write_text(APP_PYTEST_INI.read_text(encoding="utf-8"), encoding="utf-8")
         memory = self.repo / ".agentic" / "memory"
         memory.mkdir(parents=True, exist_ok=True)
         (memory / "project.md").write_text(f"# {title}\n\nProject memory (blueprint §13).\n", encoding="utf-8")
@@ -96,6 +99,28 @@ class Workspace:
         self.worktree_root.mkdir(parents=True, exist_ok=True)
         self.git("worktree", "add", "-q", "-b", branch, str(path), base)
         return TaskWorktree(task_id or branch, branch, path)
+
+    def fix_worktree(self, task_id: str) -> TaskWorktree:
+        """A worktree on <topic>--<task-id> that keeps the fixes of earlier rounds: the branch is reused while it still
+        contains the topic's head, else it is recreated from the topic (the topic moved, e.g. after a send back to Build)."""
+        branch = task_branch(self.rules, self.topic, task_id)
+        folder = work_slug(branch).replace("--", "__")
+        if branch not in self.branches() or not self.is_merged(self.topic, branch):
+            return self.branch_worktree(branch, self.topic, task_id, folder)
+        path = self.worktree_root / folder
+        if path.exists():
+            self.git("worktree", "remove", "--force", str(path), check=False)
+            shutil.rmtree(path, ignore_errors=True)
+        self.git("worktree", "prune", check=False)
+        self.worktree_root.mkdir(parents=True, exist_ok=True)
+        self.git("worktree", "add", "-q", str(path), branch)
+        return TaskWorktree(task_id, branch, path)
+
+    def commits_ahead(self, branch: str, of: str | None = None) -> int:
+        """How many commits `branch` has that `of` (default: the topic) does not."""
+        if branch not in self.branches():
+            return 0
+        return int(self.git("rev-list", "--count", f"{of or self.topic}..{branch}") or 0)
 
     def checkout_worktree(self, ref: str, name: str) -> Path:
         """A detached worktree at `ref` (read-only use, e.g. applying a previously approved commit)."""

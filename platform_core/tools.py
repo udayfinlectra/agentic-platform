@@ -165,16 +165,39 @@ def run_scanners(repo: Path, runner: Runner = default_runner) -> list[ScanResult
     return [scanner(repo, runner) for scanner in SCANNERS]
 
 
+APP_PYTEST_INI = Path(__file__).resolve().parents[1] / "config" / "app-pytest.ini"
+PYTEST_CONFIGS = (("pytest.ini", None), ("pyproject.toml", "[tool.pytest.ini_options]"), ("tox.ini", "[pytest]"),
+                  ("setup.cfg", "[tool:pytest]"))
+
+
+def app_pytest_config(repo: Path) -> Path:
+    """The application's own pytest configuration, else the platform's default for applications (config/app-pytest.ini)."""
+    for name, section in PYTEST_CONFIGS:
+        path = Path(repo) / name
+        if path.is_file() and (section is None or section in path.read_text(encoding="utf-8", errors="ignore")):
+            return path
+    return APP_PYTEST_INI
+
+
+def pytest_command(repo: Path, *args: str) -> list[str]:
+    """pytest for the application in `repo`, rooted there and with the application's configuration. Without --rootdir and -c
+    pytest walks up from the tests and takes the first configuration it finds, e.g. the platform's own pyproject.toml when the
+    application sits inside the platform folder. importlib mode: generated test folders are per component (hyphenated names,
+    repeated file names)."""
+    return [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--import-mode=importlib",
+            f"--rootdir={Path(repo).resolve()}", "-c", str(app_pytest_config(repo).resolve()), *args]
+
+
 def run_pytest(repo: Path, runner: Runner = default_runner, timeout: int = 900) -> dict[str, Any]:
-    """Run the project's tests in a separate process; parse the JUnit XML report."""
+    """Run the application's tests in a separate process; parse the JUnit XML report."""
     report = repo / ".pytest-report.xml"
-    # importlib mode: generated test folders are per component (hyphenated names, repeated file names)
-    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--import-mode=importlib", f"--junitxml={report}", "tests"]
+    cmd = pytest_command(repo, f"--junitxml={report}", "tests")
     if importlib.util.find_spec("pytest_cov"):
         cmd += ["--cov=backend", "--cov-report=json:.coverage.json"]
     res = runner(cmd, repo, timeout)
     summary: dict[str, Any] = {"exit_code": res.code, "timed_out": res.timed_out, "tests": 0, "failures": 0, "errors": 0,
-                               "skipped": 0, "failed_tests": [], "coverage_percent": None, "output_tail": (res.stdout + res.stderr)[-2000:]}
+                               "skipped": 0, "failed_tests": [], "failure_details": [], "coverage_percent": None,
+                               "output_tail": (res.stdout + res.stderr)[-4000:]}
     if report.exists():
         import xml.etree.ElementTree as ET
 
@@ -184,8 +207,13 @@ def run_pytest(repo: Path, runner: Runner = default_runner, timeout: int = 900) 
             for key in ("tests", "failures", "errors", "skipped"):
                 summary[key] += int(s.get(key, 0))
             for case in s.iter("testcase"):
-                if case.find("failure") is not None or case.find("error") is not None:
-                    summary["failed_tests"].append(f"{case.get('classname')}::{case.get('name')}")
+                bad = case.find("failure") if case.find("failure") is not None else case.find("error")
+                if bad is not None:
+                    name = f"{case.get('classname')}::{case.get('name')}"
+                    summary["failed_tests"].append(name)
+                    if len(summary["failure_details"]) < 40:  # what the bug-fix agent reads: message and the end of the traceback
+                        text = f"{bad.get('message', '')}\n{(bad.text or '')[-1500:]}"
+                        summary["failure_details"].append({"test": name, "message": text.strip()[:2000]})
         report.unlink()
     cov = repo / ".coverage.json"
     if cov.exists():
