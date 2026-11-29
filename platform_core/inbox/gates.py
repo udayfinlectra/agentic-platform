@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ..gates import GateDecision, GateRequest
-from ..runstore import RunStore
+from ..runstore import RunStore, read_text
 
 _SEQ_LOCK = threading.Lock()
 
@@ -26,10 +26,9 @@ def _now() -> str:
 
 
 def _write(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
-    tmp.replace(path)
+    from ..runstore import RunStore
+
+    RunStore._atomic_write(path, json.dumps(data, indent=2, ensure_ascii=False, default=str))  # retried while being read (Windows)
 
 
 class InboxGates:
@@ -57,7 +56,7 @@ class InboxGates:
                 raise TimeoutError(f"{req.gate}: no decision in the Approval Inbox after {self.timeout_s}s")
             await asyncio.sleep(self.poll_s)
             waited += self.poll_s
-        data = json.loads(answer.read_text(encoding="utf-8"))
+        data = json.loads(read_text(answer))
         return GateDecision(data["decision"], reviewer=data.get("reviewer", "inbox"), comment=data.get("comment", ""), data=data.get("data", {}))
 
 
@@ -69,7 +68,7 @@ def pending(runs_root: str | Path) -> list[dict[str, Any]]:
                 or req.with_name(req.stem + ".superseded.json").exists():  # superseded: left by a stopped run
             continue
         try:
-            item = json.loads(req.read_text(encoding="utf-8"))
+            item = json.loads(read_text(req))
         except ValueError:
             continue
         out.append({**item, "id": f"{req.parent.parent.name}/{req.stem}"})
@@ -84,7 +83,7 @@ def decide(runs_root: str | Path, item_id: str, decision: str, reviewer: str, co
     req_path = Path(runs_root) / run_id / "inbox" / f"{stem}.json"
     if not req_path.exists() or req_path.with_name(req_path.stem + ".superseded.json").exists():
         raise FileNotFoundError(item_id)
-    req = json.loads(req_path.read_text(encoding="utf-8"))
+    req = json.loads(read_text(req_path))
     if decision not in req["allowed"]:
         raise ValueError(f"{decision!r} is not allowed at {req['gate']} (allowed: {', '.join(req['allowed'])})")
     if not reviewer.strip():
