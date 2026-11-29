@@ -1,5 +1,5 @@
 name: test-authoring
-version: 1.0.0
+version: 1.0.1
 output_contract: code_bundle
 tools: [git.commit]   # writes files on its own task branch only
 file_scope: tests/**

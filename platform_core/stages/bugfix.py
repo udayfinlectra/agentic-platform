@@ -237,4 +237,7 @@ async def run_fix_phase(fix: BugFix, reviewer, store: RunStore, *, budget_usd: f
     if gates_wrapper:
         gates = gates_wrapper(gates)
     plan = fix_plan(store.run_id, fix.hint, budget_usd)
-    return await Scheduler(plan, fix.router(), gates, store=store, max_parallel=1, on_stage_approved=fix.on_stage_approved).run()
+    from platform_core.run_control import stop_requested_for
+
+    return await Scheduler(plan, fix.router(), gates, store=store, max_parallel=1, resume=True, stop_requested=stop_requested_for(store), 
+                           on_stage_approved=fix.on_stage_approved).run()

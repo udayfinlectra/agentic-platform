@@ -242,7 +242,7 @@ A new run applies these choices. A run you continue keeps what was chosen or edi
 
 The Playground column is narrow and cannot draw diagrams, so there each diagram is shown as a short list (groups, boxes and
 arrows; tables and their fields) and a wide table as one block per row. Each stage result ends with **Full output with
-diagrams**, which opens the run page: Langflow with the outputs and approvals in a side bar ([6.1](#61-run-page-langflow-with-outputs-and-approvals)).
+diagrams**, which opens the run page: Langflow with the outputs and approvals in a side bar ([6.1](#61-run-page-langflow-with-outputs-approvals-and-live-messages)).
 
 The same tokens, cost and progress per run are in the right-hand side bar of the Approval Inbox. People without editor access
 can follow a run through Langflow's **Share → Shareable Playground**.
@@ -293,12 +293,15 @@ Every change is logged in `runs/<run-id>/overrides/edits.jsonl`. When you approv
 
 ## 4. What the run writes
 
+Every run says where its outputs are: Run Settings, each stage's Document node, the Run Summary and the run page's Overview show a
+**Where the outputs are** table with that run's own paths.
+
 | Where | What |
 |---|---|
 | `runs/<run-id>/` | The run's state, hashed artifacts, approvals, gate decisions, logs, and `docs/` (URS, requirements, architecture, plan, stack and skills) |
 | `runs/<run-id>/overrides/` | This run's stack choices (`choices.json`, `stack.yaml`), edited skills and the change log |
-| `runs/ledger.jsonl` | Every LLM call with tokens and cost (the source of the tokens and cost tables) |
-| Target repository | The code on a topic branch (`feature/…`, `bug_fix/…`, `hot_fix/…`) and the project memory in `.agentic/memory/` |
+| `runs/ledger.jsonl` | Every LLM call with tokens and cost (the source of the tokens and cost tables). Build, Deliver, Release and Fix log their calls as `<run-id>-build`, `-delivery`, `-release`, `-fix`; the tables count them with the run. |
+| Target repository | The code on a topic branch (`feature/…`, `bug_fix/…`, `hot_fix/…`), the project memory in `.agentic/memory/`, and the approved documents in `docs/` (committed on the topic branch before Build and after Deliver, so they go into the pull request) |
 
 ## 5. Bug fixes and hot fixes
 
@@ -320,24 +323,56 @@ stage with the total. `/skills?run=<run-id>` is the Stack & skills editor ([3.6]
 
 The Inbox only listens on 127.0.0.1.
 
-### 6.1 Run page: Langflow with outputs and approvals
+### 6.1 Run page: Langflow with outputs, approvals and live messages
 
 `http://127.0.0.1:7870/outputs?run=<run-id>` (**Outputs →** on each run in the Inbox side bar; also linked from Run Settings and
 every stage result in the Playground) puts everything about a run in one window:
 
 - **Langflow** (the run's flow: canvas and Playground) fills the page. Sign in to Langflow inside it if it asks.
-- A **side bar** on the right with two tabs:
-  - **Outputs**: the run's progress, then **Overview** (run plan, lineage, tokens and cost), **P Prerequisites** and each stage
-    with its status and cost. Click one to read its full document: the diagrams are drawn and tables use the full width. Leave
-    **Follow the run** ticked to jump to each new output as stages finish.
+- A **side bar** on the right with three tabs:
+  - **Outputs**: the run's progress, then **Overview** (run plan, where the outputs are, lineage, tokens and cost),
+    **P Prerequisites** and each stage. A stage shows **in progress** (blue, pulsing) while it runs, **waiting** at its gate,
+    **failed** with the error, **stopped**, or **done**; Build, Deliver and Release also show how many of their tasks are done
+    (for example "12 of 13 tasks, waiting at G-TESTS"). Click a stage to read its full document: the diagrams are drawn and
+    tables use the full width. Leave **Follow the run** ticked to jump to each new output as stages finish.
   - **Approvals**: the run's progress, stages, tokens and cost, and every gate of this run waiting for a decision, with the same
     inputs and buttons as the Approval Inbox. A number on the tab shows how many are waiting.
+  - **Live**: the run's Playground messages, updated every few seconds and scrolled to the newest. Use it when the run was
+    started by **Resume**, **Start fresh**, a gate's Rerun / Restart or a script: the Playground itself only updates live for
+    runs started in it.
+- **Stop**, **Resume** and **Start fresh** in the header ([6.2](#62-stop-resume-or-start-fresh-at-any-time)).
 - **Hide side bar** (top right, or ✕ in the side bar) gives Langflow the whole width; **Show side bar** or the
   **Outputs · Approvals** tab on the right edge brings it back. Drag the divider to resize it. Both are remembered in this browser.
-- Open `…/outputs?run=<run-id>&tab=approvals` to start on the Approvals tab (the Build, Deliver and Release messages link there).
+- `…/outputs?run=<run-id>&tab=approvals` (or `&tab=live`) opens on that tab; the Build, Deliver and Release messages link to the
+  Approvals tab.
 
 The page refreshes every 4 seconds. It needs internet for its Markdown and diagram libraries (cdn.jsdelivr.net); without it the
 documents are shown as plain text.
+
+### 6.2 Stop, resume or start fresh at any time
+
+On the run page header, on each run card in the Approval Inbox side bar, or from a terminal:
+
+| Action | What happens |
+|---|---|
+| **Stop** | The run stops now. A running phase (Build, Deliver, Release, Fix) cancels its running tasks and starts nothing new; a design stage stops before it starts; the Langflow job is cancelled. Nothing is approved or rejected, and finished tasks, approvals and spend are kept. |
+| **Resume** | The flow runs again with the same Run ID, in the same Playground session. Approved stages pass through; a phase skips the tasks it finished and the stage gates already approved, and runs only what is left. Gates the stopped run left waiting in the Inbox are replaced by the resumed run's own requests. Resume refuses while the run is still running (stop it first, or decide the gate it waits at). |
+| **Start fresh** | A new run `<run-id>-r2` (then `-r3`, …) from S1 with the same need, settings, and Stack & skills choices; new development gets its own app folder. |
+
+```powershell
+.\.venv\Scripts\python.exe -m platform_core.run_control stop --run-id poc-0003 --by me
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m platform_core.run_control resume --run-id poc-0003 --by me
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m platform_core.run_control fresh --run-id poc-0003 --by me
+```
+
+Resume also works after Langflow or the computer was restarted: everything a phase finished is in the run's records, so it is
+not done (or paid for) again.
 
 ## 7. Command-line equivalents
 
@@ -363,7 +398,8 @@ Add `--push` to `deliver` or `release` only when you want branches pushed and pu
 | Langflow **Logs** (the pulse-line icon in the editor's left toolbar) | Each node's output or error for the runs of this flow. |
 | The canvas | Nodes light up one by one only for runs started from the editor or the Playground. Runs started through the API (scripts, agents) leave the canvas plain; follow them in the Playground session or the Logs. |
 | Approval Inbox side bar | Progress, tokens and cost for every run. |
-| Approval Inbox run page | Langflow with a side bar: every output of the run with the diagrams drawn, and its gates waiting for a decision ([6.1](#61-run-page-langflow-with-outputs-and-approvals)). |
+| Approval Inbox run page | Langflow with a side bar: every output with the diagrams drawn, the gates waiting for a decision, and the live Playground messages ([6.1](#61-run-page-langflow-with-outputs-approvals-and-live-messages)). |
+| **Document** nodes on the canvas | One above Run Settings and above every stage and phase: select it (or click 🔍 next to its output) to read that stage's full document and where the application's outputs are, inside the flow page. Diagrams show as lists there; they are drawn on the run page. |
 | `runs/<run-id>/` | The records and documents of the run ([4](#4-what-the-run-writes)). |
 
 **MCP Server tab.** Each Langflow project has an MCP Server tab that can expose flows as tools to an MCP client such as Claude.
@@ -403,7 +439,10 @@ first gate and wait for a person.
 | A gate card has only "✓ Approve" and clicking does nothing | The gate was already decided; the card is the record | Nothing to do; a waiting gate shows all its buttons |
 | The run stops at P Prerequisites | A design item is missing (Python, `.venv`, `.env`, an LLM key, Git) | Set Prerequisites setup to *Manual steps* (or run `platform_core.prereqs --mode manual`) and follow the steps |
 | A stage fails after its attempts | An automated check kept failing; the message quotes the statement and what would pass | Read the message in the Playground or Logs, fix the input or the skill, then Rerun the stage |
-| Build, Deliver or Release seems to wait forever | Its stage gates are waiting in the Approval Inbox | Decide them in the run page's side bar (**Approvals** tab) or at http://127.0.0.1:7870 |
+| Build, Deliver or Release seems to wait forever | Its stage gates are waiting in the Approval Inbox, or a long agent call is still writing (a whole component can take several minutes) | The run page shows the phase **waiting at** a gate (decide it in **Approvals**) or **in progress** with its task count and the last LLM call |
+| The Playground does not update while a run goes on | The run was started by Resume, Start fresh, a gate's Rerun / Restart or a script, not in this Playground | Open the run page's **Live** tab, or pick another session and back |
+| A phase spent more than its budget | Spend is counted from the LLM ledger, failed attempts included; a task that is already running finishes its call | The budget gate **E1** opens before anything new starts: raise the budget or stop |
+| The computer or Langflow was restarted during a run | The Langflow job is gone; the run's records are not | **Resume** on the run page: finished work is skipped |
 | A choice is "not one of … offered for this application type" | The choice belongs to another application type | Pick an option shown for the current application type |
 | Langflow does not start because `LANGFLOW_LOAD_FLOWS_PATH` (in `.env`) points to a missing folder | The `workflows\langflow` folder is missing | Restore it from the repository (`git checkout -- workflows/langflow`) |
 

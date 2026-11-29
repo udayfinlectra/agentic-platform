@@ -34,9 +34,13 @@ class AgenticRunSummaryComponent(Component):
         state = store.load_state()
         kind = "bugfix" if state.get("work_type") in ("bug_fix", "hot_fix") else "delivery"
         docs = sorted(p.name for p in (store.path / "docs").glob("*.md")) if (store.path / "docs").exists() else []
-        text = (f"**Run {store.run_id}** ({state.get('work_type')}) finished at {pack.get('stage')}. Spent ${state.get('spent_usd', 0)}.\n\n"
+        from platform_core.gui_pipeline import output_map, read_ledger, usage_of
+
+        spent = usage_of(read_ledger(store.path.parent, store.run_id))["cost"]  # every phase included, failed attempts too
+        text = (f"**Run {store.run_id}** ({state.get('work_type')}) finished at {pack.get('stage')}. Spent ${spent:.2f}.\n\n"
                 f"{overall_progress(store, kind)}\n\n{run_plan_table(store, kind)}\n\n{lineage_table(store)}\n\n"
                 f"{usage_table(store, kind)}\n\n"
+                f"{output_map(store)}\n\n"
                 f"- Topic branch: {state.get('topic_branch') or '-'}\n- Documents in {store.path / 'docs'}: {', '.join(docs) or '-'}")
         self.status = text
         return Message(text=text)

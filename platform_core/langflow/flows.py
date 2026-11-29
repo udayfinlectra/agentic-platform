@@ -172,6 +172,7 @@ def pipeline_flow(name: str = PIPELINE_FLOW) -> dict[str, Any]:
     from lfx.graph import Graph
     from lfx.io import Output
 
+    from platform_components.agentic_platform.document import AgenticDocumentComponent
     from platform_components.agentic_platform.gate_outcome import AgenticGateOutcomeComponent
     from platform_components.agentic_platform.phase import AgenticPhaseComponent
     from platform_components.agentic_platform.prerequisites import AgenticPrerequisitesComponent
@@ -188,6 +189,14 @@ def pipeline_flow(name: str = PIPELINE_FLOW) -> dict[str, Any]:
         graph.add_component(comp)
         positions[comp._id] = pos
     graph.add_component_edge("need", ("message", "need"), "settings")
+
+    def document_node(source: str, x_pos: int) -> None:  # the source's full document, readable on the canvas
+        doc = AgenticDocumentComponent(_id=f"{source}_doc")
+        graph.add_component(doc)
+        positions[doc._id] = (x_pos, -380)
+        graph.add_component_edge(source, ("document", "document"), doc._id)
+
+    document_node("settings", 420)
     prev, prev_out, x = "settings", "run", 840
     for kind, nid, setting in PIPELINES[name]:
         if kind == "gate":
@@ -222,6 +231,7 @@ def pipeline_flow(name: str = PIPELINE_FLOW) -> dict[str, Any]:
             graph.add_component(node)
             positions[nid] = (x, 200)
             graph.add_component_edge(prev, (prev_out, "pack"), nid)
+            document_node(nid, x)
             prev, prev_out = nid, "review" if kind == "stage" else "result"
         x += 420
     summary, out = AgenticRunSummaryComponent(_id="summary"), ChatOutput(_id="out")

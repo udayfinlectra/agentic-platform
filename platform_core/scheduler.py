@@ -9,7 +9,15 @@ Rules
   the reviewer's comment as feedback (up to max_change_rounds); reject -> the run stops.
 - A failing task retries (max_attempts) with the error as feedback; then the run fails.
 - Each task reserves its budget before starting; if the run budget would be exceeded the
-  exception gate E1 opens (raise_budget with data.amount, or stop).
+  exception gate E1 opens (raise_budget with data.amount, or stop). What was spent is what the
+  LLM ledger recorded for this run (failed attempts included), not only what finished tasks
+  reported, so retries and long tasks cannot run past the budget unnoticed.
+- resume=True continues an earlier run of the same plan from its events: finished tasks and
+  approved stages are kept (their gates are not asked again), a stage whose tasks are all done
+  asks its gate again, and only unfinished tasks run.
+- stop_requested() is checked every poll_s seconds; when it returns a reason the run stops at
+  once: running tasks are cancelled (they run again on resume) and nothing new starts. A
+  cancelled run (e.g. its Langflow job is stopped) cancels its running tasks too.
 """
 
 from __future__ import annotations
@@ -142,8 +150,12 @@ class Scheduler:
     def __init__(self, plan: RunPlan, executor: Executor, gates: GateService, store: RunStore | None = None,
                  max_parallel: int = 4, max_attempts: int = 2, max_change_rounds: int = 3,
                  on_event: Callable[[dict[str, Any]], None] | None = None,
-                 on_stage_approved: Callable[[str, GateDecision | None], Awaitable[None] | None] | None = None):
+                 on_stage_approved: Callable[[str, GateDecision | None], Awaitable[None] | None] | None = None,
+                 resume: bool = False, stop_requested: Callable[[], str | None] | None = None, poll_s: float = 2.0):
         self._on_stage_approved = on_stage_approved
+        self._resume = resume
+        self._stop_requested = stop_requested
+        self._poll_s = poll_s
         self.plan = plan
         self._execute = executor
         self._gates = gates
@@ -179,6 +191,45 @@ class Scheduler:
         if self._on_event:
             self._on_event(event)
 
+    def _ledger_spent(self) -> float | None:
+        """What the LLM ledger (runs/ledger.jsonl, next to the run folders) recorded for this run; None without a ledger."""
+        if not self._store:
+            return None
+        from .llm.ledger import spent_for
+
+        return spent_for(self._store.path.parent / "ledger.jsonl", self.plan.run_id)
+
+    def _replay(self, status: dict[str, str], feedback: dict[str, str | None], summaries: dict[str, str],
+                stage_status: dict[str, str], rounds: dict[str, int], artifacts: dict[str, dict[str, str]]) -> tuple[float, float]:
+        """Rebuild the state of an earlier run of this plan from its events. Returns (cost of finished tasks, budget added at E1)."""
+        cost, added = 0.0, 0.0
+        for e in (self._store.events() if self._store else []):
+            if e.get("run_id") != self.plan.run_id:
+                continue
+            kind, stage = e.get("event"), e.get("stage")
+            if kind == "task_done" and e.get("task") in status:
+                tid = e["task"]
+                status[tid], feedback[tid], summaries[tid] = "done", None, e.get("summary", "")
+                artifacts[self._stage_of[tid]].update(e.get("artifacts") or {})
+                cost += float(e.get("cost_usd") or 0)
+            elif kind == "gate_opened" and stage in rounds:
+                rounds[stage] = max(rounds[stage], int(e.get("round") or 0))
+            elif kind == "gate_decided" and e.get("gate") == "E1" and e.get("decision") == "raise_budget":
+                added += float(e.get("amount") or 0)
+            elif kind == "gate_decided" and stage in stage_status:
+                if e.get("decision") == "approve":
+                    stage_status[stage] = "approved"
+                elif e.get("decision") == "request_changes":
+                    stage_status[stage] = "open"
+                    for tid in self._stage_tasks[stage]:
+                        status[tid], feedback[tid] = "pending", "Changes requested at the stage gate"
+                    artifacts[stage].clear()
+                elif e.get("decision") == "reject":
+                    stage_status[stage] = "rejected"
+            elif kind == "stage_approved" and stage in stage_status:  # a stage without a gate
+                stage_status[stage] = "approved"
+        return cost, added
+
     async def run(self) -> RunResult:
         status = {tid: "pending" for tid in self._tasks}
         attempts = dict.fromkeys(self._tasks, 0)
@@ -191,6 +242,16 @@ class Scheduler:
         running: dict[asyncio.Task, tuple[str, str]] = {}  # asyncio task -> (kind, key)
         budget_gate_open = False
         peak = 0
+        resumed = False
+        if self._resume:
+            spent, added = self._replay(status, feedback, summaries, stage_status, rounds, artifacts)
+            budget += added
+            resumed = any(s == "done" for s in status.values()) or any(v != "open" for v in stage_status.values())
+
+        def actual_spent() -> float:
+            """The larger of what finished tasks reported and what the LLM ledger recorded for this run."""
+            ledger = self._ledger_spent()
+            return max(spent, ledger) if ledger is not None else spent
 
         def ready(tid: str) -> bool:
             task = self._tasks[tid]
@@ -217,106 +278,141 @@ class Scheduler:
             for tid, st in status.items():
                 if st in ("pending", "running"):
                     status[tid] = "cancelled"
-            self._event("run_finished", status=result_status, reason=reason, spent_usd=round(spent, 6))
+            total = actual_spent()
+            self._event("run_finished", status=result_status, reason=reason, spent_usd=round(total, 6))
             if self._store:
-                self._store.update_state(status=result_status, reason=reason, spent_usd=round(spent, 6))
-            return RunResult(result_status, reason, round(spent, 6), budget, dict(status), dict(stage_status), peak)
+                self._store.update_state(status=result_status, reason=reason, spent_usd=round(total, 6))
+            return RunResult(result_status, reason, round(total, 6), budget, dict(status), dict(stage_status), peak)
 
-        self._event("run_started", tasks=len(self._tasks), budget_usd=budget)
+        async def complete_stage(stage: str) -> str | None:
+            """Every task of the stage is done: approve a stage without a gate, or ask its gate. Returns an error message."""
+            gate = self._stage_specs[stage].gate
+            if gate is None:
+                stage_status[stage] = "approved"
+                return await self._approved(stage, None)
+            stage_status[stage] = "awaiting_gate"
+            rounds[stage] += 1
+            open_gate(gate, stage, GateRequest(
+                gate=gate, stage=stage, round=rounds[stage],
+                summary=f"{stage} {self._stage_specs[stage].title}".strip() + f": {len(self._stage_tasks[stage])} task(s) done"
+                + "".join(f"\n- {t}: {summaries[t]}" for t in self._stage_tasks[stage] if summaries.get(t)),
+                artifacts=dict(artifacts[stage])))
+            return None
+
+        if any(v == "rejected" for v in stage_status.values()):
+            return finish("rejected", "a stage of this run was rejected earlier")
+        self._event("run_resumed" if resumed else "run_started", tasks=len(self._tasks), budget_usd=budget,
+                    **({"done": sorted(t for t, s in status.items() if s == "done"),
+                        "approved": sorted(s for s, v in stage_status.items() if v == "approved")} if resumed else {}))
         if self._store:
             self._store.update_state(status="executing")
+        try:
+            for stage in self._stage_specs:  # finished before a stop or restart: ask its gate again
+                if stage_status[stage] == "open" and all(status[t] == "done" for t in self._stage_tasks[stage]):
+                    error = await complete_stage(stage)
+                    if error:
+                        return finish("failed", error)
 
-        while True:
-            if all(s == "approved" for s in stage_status.values()):
-                return finish("completed", "all stages approved")
+            while True:
+                if all(s == "approved" for s in stage_status.values()):
+                    return finish("completed", "all stages approved")
+                reason = self._stop_requested() if self._stop_requested else None
+                if reason:
+                    return finish("stopped", reason)
 
-            # start ready tasks
-            if not budget_gate_open:
-                for tid in [t for t in self._tasks if ready(t)]:
-                    if running_tasks() >= self._max_parallel:
-                        break
-                    task = self._tasks[tid]
-                    if spent + reserved + task.budget_usd > budget + 1e-9:
-                        budget_gate_open = True
-                        open_gate("E1", None, GateRequest(
-                            gate="E1", stage=None, round=1 + (self._store.gate_rounds("E1") if self._store else 0),
-                            summary=f"Task {tid} needs ${task.budget_usd:.2f}; spent ${spent:.2f}, reserved ${reserved:.2f}, budget ${budget:.2f}",
-                            allowed=("raise_budget", "stop"), data={"task": tid}))
-                        break
-                    status[tid] = "running"
-                    attempts[tid] += 1
-                    reserved += task.budget_usd
-                    ctx = TaskContext(self.plan.run_id, task, attempts[tid], feedback[tid])
-                    running[asyncio.ensure_future(self._execute(ctx))] = ("task", tid)
-                    self._event("task_started", task=tid, stage=task.stage, attempt=attempts[tid])
-                peak = max(peak, running_tasks())
+                # start ready tasks
+                ready_now = [t for t in self._tasks if ready(t)] if not budget_gate_open else []
+                if ready_now:
+                    now_spent = actual_spent()
+                    for tid in ready_now:
+                        if running_tasks() >= self._max_parallel:
+                            break
+                        task = self._tasks[tid]
+                        if now_spent + reserved + task.budget_usd > budget + 1e-9:
+                            budget_gate_open = True
+                            open_gate("E1", None, GateRequest(
+                                gate="E1", stage=None, round=1 + (self._store.gate_rounds("E1") if self._store else 0),
+                                summary=(f"Task {tid} needs ${task.budget_usd:.2f}; spent ${now_spent:.2f} (LLM ledger), "
+                                         f"reserved for running tasks ${reserved:.2f}, budget ${budget:.2f}"),
+                                allowed=("raise_budget", "stop"), data={"task": tid, "spent_usd": round(now_spent, 2)}))
+                            break
+                        status[tid] = "running"
+                        attempts[tid] += 1
+                        reserved += task.budget_usd
+                        ctx = TaskContext(self.plan.run_id, task, attempts[tid], feedback[tid])
+                        running[asyncio.ensure_future(self._execute(ctx))] = ("task", tid)
+                        self._event("task_started", task=tid, stage=task.stage, attempt=attempts[tid])
+                    peak = max(peak, running_tasks())
 
-            if not running:
-                return finish("failed", "deadlock: nothing running, nothing ready")
+                if not running:
+                    return finish("failed", "deadlock: nothing running, nothing ready")
 
-            done, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
-            for fut in done:
-                kind, key = running.pop(fut)
+                done, _ = await asyncio.wait(running, timeout=self._poll_s if self._stop_requested else None,
+                                             return_when=asyncio.FIRST_COMPLETED)
+                for fut in done:
+                    kind, key = running.pop(fut)
 
-                if kind == "task":
-                    task = self._tasks[key]
-                    reserved -= task.budget_usd
-                    try:
-                        outcome: TaskOutcome = fut.result()
-                    except Exception as exc:  # noqa: BLE001 - any executor failure is a task failure
-                        self._event("task_failed", task=key, attempt=attempts[key], error=str(exc))
-                        if attempts[key] < self._max_attempts:
-                            status[key], feedback[key] = "pending", f"Previous attempt failed: {exc}"
-                            continue
-                        status[key] = "failed"
-                        return finish("failed", f"task {key} failed after {attempts[key]} attempts: {exc}")
-                    spent += outcome.cost_usd
-                    summaries[key] = outcome.summary
-                    status[key], feedback[key] = "done", None
-                    for name, data in outcome.artifacts.items():
-                        artifacts[task.stage][name] = self._store.write_artifact(name, data) if self._store else ""
-                    self._event("task_done", task=key, cost_usd=outcome.cost_usd, summary=outcome.summary)
-                    stage = task.stage
-                    if all(status[t] == "done" for t in self._stage_tasks[stage]):
-                        gate = self._stage_specs[stage].gate
-                        if gate is None:
-                            stage_status[stage] = "approved"
-                            error = await self._approved(stage, None)
+                    if kind == "task":
+                        task = self._tasks[key]
+                        reserved -= task.budget_usd
+                        try:
+                            outcome: TaskOutcome = fut.result()
+                        except Exception as exc:  # noqa: BLE001 - any executor failure is a task failure
+                            spent += float(getattr(exc, "cost_usd", 0.0) or 0.0)  # failed attempts cost money too
+                            self._event("task_failed", task=key, attempt=attempts[key], error=str(exc),
+                                        cost_usd=getattr(exc, "cost_usd", None))
+                            if attempts[key] < self._max_attempts:
+                                status[key], feedback[key] = "pending", f"Previous attempt failed: {exc}"
+                                continue
+                            status[key] = "failed"
+                            return finish("failed", f"task {key} failed after {attempts[key]} attempts: {exc}")
+                        spent += outcome.cost_usd
+                        summaries[key] = outcome.summary
+                        status[key], feedback[key] = "done", None
+                        written = {}
+                        for name, data in outcome.artifacts.items():
+                            written[name] = self._store.write_artifact(name, data) if self._store else ""
+                        artifacts[task.stage].update(written)
+                        self._event("task_done", task=key, cost_usd=outcome.cost_usd, summary=outcome.summary, artifacts=written)
+                        stage = task.stage
+                        if all(status[t] == "done" for t in self._stage_tasks[stage]):
+                            error = await complete_stage(stage)
                             if error:
                                 return finish("failed", error)
-                        else:
-                            stage_status[stage] = "awaiting_gate"
-                            rounds[stage] += 1
-                            open_gate(gate, stage, GateRequest(
-                                gate=gate, stage=stage, round=rounds[stage],
-                                summary=f"{stage} {self._stage_specs[stage].title}".strip() + f": {len(self._stage_tasks[stage])} task(s) done"
-                                + "".join(f"\n- {t}: {summaries[t]}" for t in self._stage_tasks[stage] if summaries.get(t)),
-                                artifacts=dict(artifacts[stage])))
 
-                else:  # gate decision
-                    decision: GateDecision = fut.result()
-                    if key == "E1":
-                        budget_gate_open = False
-                        self._event("gate_decided", gate="E1", decision=decision.decision)
-                        if decision.decision == "raise_budget":
-                            budget += float(decision.data.get("amount", 0))
-                            continue
-                        return finish("stopped", f"stopped at E1: {decision.comment or 'budget exceeded'}")
-                    stage = key
-                    gate = self._stage_specs[stage].gate
-                    self._event("gate_decided", gate=gate, stage=stage, decision=decision.decision, round=rounds[stage])
-                    if decision.decision == "approve":
-                        stage_status[stage] = "approved"
-                        error = await self._approved(stage, decision)
-                        if error:
-                            return finish("failed", error)
-                    elif decision.decision == "request_changes":
-                        if rounds[stage] >= self._max_change_rounds:
-                            return finish("failed", f"{gate}: {rounds[stage]} change rounds used (E2)")
-                        stage_status[stage] = "open"
-                        for tid in self._stage_tasks[stage]:
-                            status[tid], feedback[tid], attempts[tid] = "pending", decision.comment or "Changes requested", 0
-                        artifacts[stage].clear()
-                    else:
-                        stage_status[stage] = "rejected"
-                        return finish("rejected", f"{gate} rejected: {decision.comment}")
+                    else:  # gate decision
+                        decision: GateDecision = fut.result()
+                        if key == "E1":
+                            budget_gate_open = False
+                            amount = float(decision.data.get("amount", 0) or 0)
+                            self._event("gate_decided", gate="E1", decision=decision.decision,
+                                        **({"amount": amount} if decision.decision == "raise_budget" else {}))
+                            if decision.decision == "raise_budget":
+                                budget += amount
+                                continue
+                            return finish("stopped", f"stopped at E1: {decision.comment or 'budget exceeded'}")
+                        stage = key
+                        gate = self._stage_specs[stage].gate
+                        self._event("gate_decided", gate=gate, stage=stage, decision=decision.decision, round=rounds[stage])
+                        if decision.decision == "approve":
+                            stage_status[stage] = "approved"
+                            error = await self._approved(stage, decision)
+                            if error:
+                                return finish("failed", error)
+                        elif decision.decision == "request_changes":
+                            if rounds[stage] >= self._max_change_rounds:
+                                return finish("failed", f"{gate}: {rounds[stage]} change rounds used (E2)")
+                            stage_status[stage] = "open"
+                            for tid in self._stage_tasks[stage]:
+                                status[tid], feedback[tid], attempts[tid] = "pending", decision.comment or "Changes requested", 0
+                            artifacts[stage].clear()
+                        else:
+                            stage_status[stage] = "rejected"
+                            return finish("rejected", f"{gate} rejected: {decision.comment}")
+        except asyncio.CancelledError:  # e.g. the Langflow job was stopped: do not leave LLM calls running and spending
+            for fut in running:
+                fut.cancel()
+            self._event("run_finished", status="stopped", reason="cancelled", spent_usd=round(actual_spent(), 6))
+            if self._store:
+                self._store.update_state(status="stopped", reason="cancelled")
+            raise

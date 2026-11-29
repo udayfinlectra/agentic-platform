@@ -113,6 +113,16 @@ class LangflowClient:
         data = (await self._request("GET", "/api/v2/workflows/pending", params={"flow_id": flow_id})).json()
         return data if isinstance(data, list) else data.get("pending") or data.get("items") or []
 
+    async def stop_job(self, job_id: str) -> bool:
+        """Cancel a running job: a background workflow job (v2), else a Playground build (v1). True when one accepted it."""
+        for path, body in (("/api/v2/workflows/stop", {"job_id": job_id}), (f"/api/v1/build/{job_id}/cancel", None)):
+            try:
+                await self._request("POST", path, **({"json": body} if body is not None else {}))
+                return True
+            except LangflowError:
+                continue
+        return False
+
     async def resume(self, job_id: str, request_id: str, action_id: str, comment: str = "") -> None:
         await self._request("POST", f"/api/v2/workflows/{job_id}/resume",
                             json={"request_id": request_id, "decision": {"action_id": action_id, "comment": comment}})

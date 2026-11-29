@@ -95,7 +95,20 @@ class AgenticRunSettingsComponent(Component):
         MessageTextInput(name="runs_dir", display_name="Runs folder", value="", advanced=True,
                          info="Empty: the runs folder in the platform repository"),
     ]
-    outputs = [Output(display_name="Run", name="run", method="start")]
+    outputs = [Output(display_name="Run", name="run", method="start", group_outputs=True),
+               Output(display_name="Document", name="document", method="document_text", group_outputs=True)]
+
+    def document_text(self) -> Message:
+        """The run plan and where the application's outputs will be (shown by the Document node above this one)."""
+        from platform_core.gui_pipeline import output_map
+
+        run_id = getattr(self, "_started_run_id", "") or str(self.run_id or "").strip()
+        if not run_id:
+            return Message(text="Start the run to see its plan and where its outputs go.")
+        store = store_for({"run_id": run_id, "runs_dir": str(self.runs_dir or DEFAULT_RUNS), "need": str(self.need or ""),
+                           "work_type": self.work_type})
+        kind = "bugfix" if self.work_type in ("bug_fix", "hot_fix") else "delivery"
+        return Message(text=f"# Run {run_id}\n\n{run_plan_table(store, kind)}\n\n{output_map(store)}")
 
     def update_build_config(self, build_config, field_value, field_name=None):
         """Show a group's 'describe' text box only while "Other (describe)" is picked in it; when the application type changes,
@@ -171,11 +184,16 @@ class AgenticRunSettingsComponent(Component):
         if not run["repo"] and not (Path(run["runs_dir"]) / run_id).exists():  # a new run: check before any folder or spending
             target_repo(run)  # raises for enhancements and fixes, which change an existing product
         store = store_for(run)
+        self._started_run_id = run_id  # the Document output shows this run
         previous = store.load_state().get("run_settings") or {}
         continuing = bool(previous)
         typed = run["repo"]
         run["repo"] = target_repo(run, previous)  # empty: the repository this run already used, else runs/<run-id>/app
-        store.update_state(run_settings=run)  # later nodes read the settings from here
+        from platform_core.run_control import clear_stop
+
+        clear_stop(store)  # starting or continuing the run lifts an earlier Stop
+        job = str(getattr(getattr(self, "graph", None), "run_id", "") or "")
+        store.update_state(run_settings=run, **({"langflow_job": job} if job else {}))  # later nodes read the settings here
         kind = "bugfix" if self.work_type in ("bug_fix", "hot_fix") else "delivery"
         if continuing:
             stack_note = "Domain and stack: kept as chosen or edited at G-STACK (change them in the Approval Inbox -> Stack & skills)."
@@ -185,13 +203,16 @@ class AgenticRunSettingsComponent(Component):
             if applied["experimental"]:
                 stack_note += ("\n\n**Experimental choices**: " + "; ".join(applied["experimental"])
                                + ". The agents are instructed for them, but some automated checks or the test run may not cover them yet.")
+        from platform_core.gui_pipeline import output_map
+
         text = (f"{'Continuing' if continuing else 'Starting'} run **{run_id}** ({self.work_type}). Run folder: {store.path}"
                 + f" · repository {run['repo']}"
                 + ("" if typed else " (Repository was empty: " + ("kept from this run" if previous.get("repo") else
                                                                    "a new folder for this run") + ")")
-                + f"\n\n**All outputs side by side** (diagrams drawn, split with Langflow): "
+                + f"\n\n**Run page** (Langflow with a side bar: outputs with diagrams drawn, approvals, live messages; "
+                  f"Stop / Resume / Start fresh): "
                   f"{inbox_url()}/outputs?run={run_id}"
-                + f"\n\n{stack_note}\n\n{overall_progress(store, kind)}\n\n{run_plan_table(store, kind)}")
+                + f"\n\n{stack_note}\n\n{overall_progress(store, kind)}\n\n{run_plan_table(store, kind)}\n\n{output_map(store)}")
         if continuing:
             text += f"\n\n{lineage_table(store)}\n\n{usage_table(store, kind)}"
         await post(self, "Run Settings", text)

@@ -47,3 +47,22 @@ def _normalise(entry: dict[str, Any]) -> dict[str, Any]:
     for key, value in entry.items():
         out[key] = asdict(value) if isinstance(value, Usage) else value
     return out
+
+
+def spent_for(path: str | Path, run_id: str) -> float | None:
+    """What the JSONL ledger at `path` recorded for one run id (every call, failed attempts included); None without a ledger."""
+    path = Path(path)
+    if not path.exists():
+        return None
+    total = 0.0
+    with path.open(encoding="utf-8") as fh:
+        for line in fh:
+            if f'"run_id": "{run_id}"' not in line:  # cheap filter before parsing
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if rec.get("run_id") == run_id:
+                total += float(rec.get("cost_usd") or 0)
+    return round(total, 6)

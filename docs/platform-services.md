@@ -23,7 +23,11 @@ right that can be hidden or shown (**Hide side bar** / ✕, the **Outputs · App
   saved to `runs/<id>/docs/prerequisites.md`) and each stage with its status and cost; the selected stage's full document with the
   Mermaid diagrams drawn and tables at full width; **Follow the run** jumps to the newest output;
 - **Approvals** tab (`&tab=approvals`): the run card (progress, stages, tokens and cost) and this run's waiting gates with the
-  same cards as the Inbox (`platform_core/inbox/gate_cards.py`, shared by both pages), posting to `/api/decide`.
+  same cards as the Inbox (`platform_core/inbox/gate_cards.py`, shared by both pages), posting to `/api/decide`;
+- **Live** tab (`&tab=live`): the run's Playground messages from Langflow (`GET /api/messages?run=`, which reads
+  `/api/v1/monitor/messages` with the `.env` sign-in, `platform_core/inbox/live.py`), refreshed every few seconds;
+- **Stop / Resume / Start fresh** (`POST /api/run/stop|resume|fresh`, `platform_core/run_control.py`), also on the Inbox run
+  cards. Stage statuses include **running** (with task counts for the phases), **failed** (with the error) and **stopped**.
 
 The documents come from the agents, so they are sanitised (DOMPurify) before they are shown and Mermaid runs in strict mode. The
 page loads marked, DOMPurify and Mermaid from cdn.jsdelivr.net; without internet it shows the documents as plain text.

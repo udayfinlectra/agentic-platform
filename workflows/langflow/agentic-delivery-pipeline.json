@@ -310,7 +310,7 @@
                 "list": false,
                 "show": true,
                 "multiline": true,
-                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticRunSettingsComponent.\n\nThe application type, domain and stack choices (UI framework, styling, backend, API, database, cache, sign-in, integrations,\ntests, runtime) are built from patterns/stack_options.yaml: a dropdown per single-choice group, a multi-select per checkbox group.\nPicking the application type shows only the groups and options for it (when: {app_type: [...]} in the file).\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom pathlib import Path\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, FloatInput, MessageTextInput, MultiselectInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    DEFAULT_RUNS,\n    inbox_url,\n    lineage_table,\n    overall_progress,\n    pack_text,\n    post,\n    run_plan_table,\n    store_for,\n    target_repo,\n    usage_table,\n)\nfrom platform_core.overrides import APP_TYPE, app_type_of, apply_choices, offered, options, visible\n\nPREREQ_MODES = {\"Check only\": \"check\", \"Auto install\": \"auto\", \"Manual steps\": \"manual\"}\n\n\ndef _label(opt: dict) -> str:\n    return opt[\"label\"] + (\" (experimental)\" if opt.get(\"support\") == \"experimental\" else \"\")\n\n\ndef _other_label(group: dict) -> str:\n    return next(_label(o) for o in group[\"options\"] if o[\"key\"] == \"other\")\n\n\ndef _default_value(group: dict, app: str):\n    \"\"\"The default label(s) of a group among the options shown for this application type.\"\"\"\n    shown = offered(group, app)\n    default = group.get(\"default\")\n    if group[\"type\"] == \"radio\":\n        return next((_label(o) for o in shown if o[\"key\"] == default), _label(shown[0]))\n    return [_label(o) for o in shown if o[\"key\"] in (default or [])]\n\n\ndef _choice_inputs() -> list:\n    \"\"\"A dropdown (one choice) or multi-select (several) per group, each followed by a 'describe' text box that is shown only\n    when \"Other (describe)\" is picked (update_build_config). Groups for another application type start hidden.\"\"\"\n    inputs = []\n    groups = options()[\"groups\"]\n    app = app_type_of({}, groups)  # the default application type\n    for group in groups:\n        labels = [_label(o) for o in offered(group, app)]\n        shown = visible(group, app)\n        value = _default_value(group, app)\n        if group[\"type\"] == \"radio\":\n            inputs.append(DropdownInput(name=f\"stack_{group['key']}\", display_name=group[\"label\"], options=labels, value=value,\n                                        real_time_refresh=True, show=shown,\n                                        info=group.get(\"note\") or \"Applied when the run starts; change it later at G-STACK in the Approval Inbox\"))\n        else:\n            inputs.append(MultiselectInput(name=f\"stack_{group['key']}\", display_name=group[\"label\"], options=labels, value=value,\n                                           real_time_refresh=True, show=shown, info=\"Pick any; applied when the run starts\",\n                                           advanced=False))\n        inputs.append(MessageTextInput(name=f\"stack_{group['key']}_other\", display_name=f\"{group['label']}: describe 'Other'\",\n                                       value=\"\", show=False, info=\"Shown when 'Other (describe)' is picked above\"))\n    return inputs\n\n\nclass AgenticRunSettingsComponent(Component):\n    display_name = \"Run Settings\"\n    description = (\"Starts or continues an agentic run: the need, a Run ID, the work type, the target repository, the business \"\n                   \"domain and compliance, and the stack (UI, backend, API, database, sign-in, integrations, tests).\")\n    icon = \"settings\"\n    name = \"AgenticRunSettings\"\n\n    inputs = [\n        MessageTextInput(name=\"need\", display_name=\"Need\", info=\"What should be built or fixed (connect Chat Input)\"),\n        MessageTextInput(name=\"run_id\", display_name=\"Run ID\", value=\"\",\n                         info=\"Leave empty for a new run; use the same Run ID to continue after Request Changes or Stop\"),\n        DropdownInput(name=\"work_type\", display_name=\"Work type\", value=\"new_development\",\n                      options=[\"new_development\", \"enhancement\", \"bug_fix\", \"hot_fix\"]),\n        MessageTextInput(name=\"repo\", display_name=\"Repository\", value=\"\",\n                         info=\"Target repo, e.g. D:\\\\GIT\\\\leave-app (created for new development). Empty for new development: \"\n                              \"runs\\\\<run-id>\\\\app. Enhancements and fixes need the existing product's folder.\"),\n        FloatInput(name=\"build_budget\", display_name=\"Build budget (USD)\", value=10.0),\n        DropdownInput(name=\"prereq_mode\", display_name=\"Prerequisites setup\", value=\"Check only\",\n                      options=list(PREREQ_MODES),\n                      info=\"Check only: report. Auto install: install what is missing (winget, PyPI, Docker images; secrets, \"\n                           \"accounts and administrator steps stay manual). Manual steps: the PowerShell commands to run.\"),\n        *_choice_inputs(),\n        MessageTextInput(name=\"runs_dir\", display_name=\"Runs folder\", value=\"\", advanced=True,\n                         info=\"Empty: the runs folder in the platform repository\"),\n    ]\n    outputs = [Output(display_name=\"Run\", name=\"run\", method=\"start\")]\n\n    def update_build_config(self, build_config, field_value, field_name=None):\n        \"\"\"Show a group's 'describe' text box only while \"Other (describe)\" is picked in it; when the application type changes,\n        show only the groups and options for that type (a choice that does not exist for it goes back to the default).\"\"\"\n        if not field_name or not field_name.startswith(\"stack_\") or field_name.endswith(\"_other\"):\n            return build_config\n        groups = options()[\"groups\"]\n        group = next((g for g in groups if f\"stack_{g['key']}\" == field_name), None)\n        if group is None:\n            return build_config\n        picked = field_value if isinstance(field_value, list) else [field_value]\n        if f\"{field_name}_other\" in build_config:\n            build_config[f\"{field_name}_other\"][\"show\"] = _other_label(group) in picked\n        if group[\"key\"] == APP_TYPE:\n            by_label = {_label(o): o[\"key\"] for o in group[\"options\"]}\n            app = app_type_of({APP_TYPE: by_label.get(field_value)}, groups)\n            for g in groups:\n                name = f\"stack_{g['key']}\"\n                if g[\"key\"] == APP_TYPE or name not in build_config:\n                    continue\n                field = build_config[name]\n                shown = visible(g, app)\n                labels = [_label(o) for o in offered(g, app)]\n                field[\"show\"] = shown\n                field[\"options\"] = labels\n                current = field.get(\"value\")\n                if g[\"type\"] == \"radio\" and current not in labels:\n                    field[\"value\"] = _default_value(g, app)\n                elif g[\"type\"] == \"checkbox\":\n                    field[\"value\"] = [v for v in (current or []) if v in labels]\n                if f\"{name}_other\" in build_config:\n                    value = field[\"value\"] if isinstance(field[\"value\"], list) else [field[\"value\"]]\n                    build_config[f\"{name}_other\"][\"show\"] = shown and _other_label(g) in value\n        return build_config\n\n    def _choices(self) -> dict:\n        chosen: dict = {\"other\": {}}\n        groups = options()[\"groups\"]\n        app_group = next((g for g in groups if g[\"key\"] == APP_TYPE), None)\n        app_labels = {_label(o): o[\"key\"] for o in app_group[\"options\"]} if app_group else {}\n        app = app_type_of({APP_TYPE: app_labels.get(getattr(self, f\"stack_{APP_TYPE}\", None))}, groups)\n        for group in groups:\n            if not visible(group, app):\n                continue  # not for this application type\n            by_label = {_label(o): o[\"key\"] for o in offered(group, app)}\n            value = getattr(self, f\"stack_{group['key']}\", None)\n            if group[\"type\"] == \"radio\":\n                chosen[group[\"key\"]] = by_label.get(value, group.get(\"default\"))\n            else:\n                chosen[group[\"key\"]] = [by_label[v] for v in (value or []) if v in by_label]\n            picked = chosen[group[\"key\"]] if isinstance(chosen[group[\"key\"]], list) else [chosen[group[\"key\"]]]\n            if \"other\" in picked:\n                chosen[\"other\"][group[\"key\"]] = str(getattr(self, f\"stack_{group['key']}_other\", \"\") or \"\")\n        return chosen\n\n    async def start(self) -> Message:\n        from datetime import UTC, datetime\n\n        from governance.git_naming import GitRules, topic_branch\n\n        need = str(self.need or \"\").strip()\n        if not need:\n            raise ValueError(\"type the need in the chat (or the Need field)\")\n        run_id = str(self.run_id or \"\").strip() or datetime.now(UTC).strftime(\"run-%Y%m%d-%H%M%S\")\n        topic = topic_branch(GitRules.load(), self.work_type, need) if self.work_type not in (\"bug_fix\", \"hot_fix\") else \"\"\n        run = {\"run_id\": run_id, \"need\": need, \"work_type\": self.work_type, \"repo\": str(self.repo or \"\").strip(),\n               \"build_budget\": float(self.build_budget or 10.0), \"runs_dir\": str(self.runs_dir or DEFAULT_RUNS), \"topic\": topic,\n               \"prereq_mode\": PREREQ_MODES.get(getattr(self, \"prereq_mode\", \"Check only\"), \"check\")}\n        try:\n            run[\"flow_id\"] = str(self.flow_id or \"\")  # the outputs page opens this flow beside the outputs\n        except AttributeError:  # not running inside a Langflow graph (tests)\n            run[\"flow_id\"] = \"\"\n        if not run[\"repo\"] and not (Path(run[\"runs_dir\"]) / run_id).exists():  # a new run: check before any folder or spending\n            target_repo(run)  # raises for enhancements and fixes, which change an existing product\n        store = store_for(run)\n        previous = store.load_state().get(\"run_settings\") or {}\n        continuing = bool(previous)\n        typed = run[\"repo\"]\n        run[\"repo\"] = target_repo(run, previous)  # empty: the repository this run already used, else runs/<run-id>/app\n        store.update_state(run_settings=run)  # later nodes read the settings from here\n        kind = \"bugfix\" if self.work_type in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        if continuing:\n            stack_note = \"Domain and stack: kept as chosen or edited at G-STACK (change them in the Approval Inbox -> Stack & skills).\"\n        else:\n            applied = apply_choices(store, self._choices(), reviewer=\"run settings\")\n            stack_note = \"Domain and stack: \" + \"; \".join(applied[\"picked\"])\n            if applied[\"experimental\"]:\n                stack_note += (\"\\n\\n**Experimental choices**: \" + \"; \".join(applied[\"experimental\"])\n                               + \". The agents are instructed for them, but some automated checks or the test run may not cover them yet.\")\n        text = (f\"{'Continuing' if continuing else 'Starting'} run **{run_id}** ({self.work_type}). Run folder: {store.path}\"\n                + f\" · repository {run['repo']}\"\n                + (\"\" if typed else \" (Repository was empty: \" + (\"kept from this run\" if previous.get(\"repo\") else\n                                                                   \"a new folder for this run\") + \")\")\n                + f\"\\n\\n**All outputs side by side** (diagrams drawn, split with Langflow): \"\n                  f\"{inbox_url()}/outputs?run={run_id}\"\n                + f\"\\n\\n{stack_note}\\n\\n{overall_progress(store, kind)}\\n\\n{run_plan_table(store, kind)}\")\n        if continuing:\n            text += f\"\\n\\n{lineage_table(store)}\\n\\n{usage_table(store, kind)}\"\n        await post(self, \"Run Settings\", text)\n        self.status = f\"run {run_id} · {self.work_type} · {store.path}\"\n        return Message(text=pack_text({\"run\": run}))\n",
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticRunSettingsComponent.\n\nThe application type, domain and stack choices (UI framework, styling, backend, API, database, cache, sign-in, integrations,\ntests, runtime) are built from patterns/stack_options.yaml: a dropdown per single-choice group, a multi-select per checkbox group.\nPicking the application type shows only the groups and options for it (when: {app_type: [...]} in the file).\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom pathlib import Path\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, FloatInput, MessageTextInput, MultiselectInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    DEFAULT_RUNS,\n    inbox_url,\n    lineage_table,\n    overall_progress,\n    pack_text,\n    post,\n    run_plan_table,\n    store_for,\n    target_repo,\n    usage_table,\n)\nfrom platform_core.overrides import APP_TYPE, app_type_of, apply_choices, offered, options, visible\n\nPREREQ_MODES = {\"Check only\": \"check\", \"Auto install\": \"auto\", \"Manual steps\": \"manual\"}\n\n\ndef _label(opt: dict) -> str:\n    return opt[\"label\"] + (\" (experimental)\" if opt.get(\"support\") == \"experimental\" else \"\")\n\n\ndef _other_label(group: dict) -> str:\n    return next(_label(o) for o in group[\"options\"] if o[\"key\"] == \"other\")\n\n\ndef _default_value(group: dict, app: str):\n    \"\"\"The default label(s) of a group among the options shown for this application type.\"\"\"\n    shown = offered(group, app)\n    default = group.get(\"default\")\n    if group[\"type\"] == \"radio\":\n        return next((_label(o) for o in shown if o[\"key\"] == default), _label(shown[0]))\n    return [_label(o) for o in shown if o[\"key\"] in (default or [])]\n\n\ndef _choice_inputs() -> list:\n    \"\"\"A dropdown (one choice) or multi-select (several) per group, each followed by a 'describe' text box that is shown only\n    when \"Other (describe)\" is picked (update_build_config). Groups for another application type start hidden.\"\"\"\n    inputs = []\n    groups = options()[\"groups\"]\n    app = app_type_of({}, groups)  # the default application type\n    for group in groups:\n        labels = [_label(o) for o in offered(group, app)]\n        shown = visible(group, app)\n        value = _default_value(group, app)\n        if group[\"type\"] == \"radio\":\n            inputs.append(DropdownInput(name=f\"stack_{group['key']}\", display_name=group[\"label\"], options=labels, value=value,\n                                        real_time_refresh=True, show=shown,\n                                        info=group.get(\"note\") or \"Applied when the run starts; change it later at G-STACK in the Approval Inbox\"))\n        else:\n            inputs.append(MultiselectInput(name=f\"stack_{group['key']}\", display_name=group[\"label\"], options=labels, value=value,\n                                           real_time_refresh=True, show=shown, info=\"Pick any; applied when the run starts\",\n                                           advanced=False))\n        inputs.append(MessageTextInput(name=f\"stack_{group['key']}_other\", display_name=f\"{group['label']}: describe 'Other'\",\n                                       value=\"\", show=False, info=\"Shown when 'Other (describe)' is picked above\"))\n    return inputs\n\n\nclass AgenticRunSettingsComponent(Component):\n    display_name = \"Run Settings\"\n    description = (\"Starts or continues an agentic run: the need, a Run ID, the work type, the target repository, the business \"\n                   \"domain and compliance, and the stack (UI, backend, API, database, sign-in, integrations, tests).\")\n    icon = \"settings\"\n    name = \"AgenticRunSettings\"\n\n    inputs = [\n        MessageTextInput(name=\"need\", display_name=\"Need\", info=\"What should be built or fixed (connect Chat Input)\"),\n        MessageTextInput(name=\"run_id\", display_name=\"Run ID\", value=\"\",\n                         info=\"Leave empty for a new run; use the same Run ID to continue after Request Changes or Stop\"),\n        DropdownInput(name=\"work_type\", display_name=\"Work type\", value=\"new_development\",\n                      options=[\"new_development\", \"enhancement\", \"bug_fix\", \"hot_fix\"]),\n        MessageTextInput(name=\"repo\", display_name=\"Repository\", value=\"\",\n                         info=\"Target repo, e.g. D:\\\\GIT\\\\leave-app (created for new development). Empty for new development: \"\n                              \"runs\\\\<run-id>\\\\app. Enhancements and fixes need the existing product's folder.\"),\n        FloatInput(name=\"build_budget\", display_name=\"Build budget (USD)\", value=10.0),\n        DropdownInput(name=\"prereq_mode\", display_name=\"Prerequisites setup\", value=\"Check only\",\n                      options=list(PREREQ_MODES),\n                      info=\"Check only: report. Auto install: install what is missing (winget, PyPI, Docker images; secrets, \"\n                           \"accounts and administrator steps stay manual). Manual steps: the PowerShell commands to run.\"),\n        *_choice_inputs(),\n        MessageTextInput(name=\"runs_dir\", display_name=\"Runs folder\", value=\"\", advanced=True,\n                         info=\"Empty: the runs folder in the platform repository\"),\n    ]\n    outputs = [Output(display_name=\"Run\", name=\"run\", method=\"start\", group_outputs=True),\n               Output(display_name=\"Document\", name=\"document\", method=\"document_text\", group_outputs=True)]\n\n    def document_text(self) -> Message:\n        \"\"\"The run plan and where the application's outputs will be (shown by the Document node above this one).\"\"\"\n        from platform_core.gui_pipeline import output_map\n\n        run_id = getattr(self, \"_started_run_id\", \"\") or str(self.run_id or \"\").strip()\n        if not run_id:\n            return Message(text=\"Start the run to see its plan and where its outputs go.\")\n        store = store_for({\"run_id\": run_id, \"runs_dir\": str(self.runs_dir or DEFAULT_RUNS), \"need\": str(self.need or \"\"),\n                           \"work_type\": self.work_type})\n        kind = \"bugfix\" if self.work_type in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        return Message(text=f\"# Run {run_id}\\n\\n{run_plan_table(store, kind)}\\n\\n{output_map(store)}\")\n\n    def update_build_config(self, build_config, field_value, field_name=None):\n        \"\"\"Show a group's 'describe' text box only while \"Other (describe)\" is picked in it; when the application type changes,\n        show only the groups and options for that type (a choice that does not exist for it goes back to the default).\"\"\"\n        if not field_name or not field_name.startswith(\"stack_\") or field_name.endswith(\"_other\"):\n            return build_config\n        groups = options()[\"groups\"]\n        group = next((g for g in groups if f\"stack_{g['key']}\" == field_name), None)\n        if group is None:\n            return build_config\n        picked = field_value if isinstance(field_value, list) else [field_value]\n        if f\"{field_name}_other\" in build_config:\n            build_config[f\"{field_name}_other\"][\"show\"] = _other_label(group) in picked\n        if group[\"key\"] == APP_TYPE:\n            by_label = {_label(o): o[\"key\"] for o in group[\"options\"]}\n            app = app_type_of({APP_TYPE: by_label.get(field_value)}, groups)\n            for g in groups:\n                name = f\"stack_{g['key']}\"\n                if g[\"key\"] == APP_TYPE or name not in build_config:\n                    continue\n                field = build_config[name]\n                shown = visible(g, app)\n                labels = [_label(o) for o in offered(g, app)]\n                field[\"show\"] = shown\n                field[\"options\"] = labels\n                current = field.get(\"value\")\n                if g[\"type\"] == \"radio\" and current not in labels:\n                    field[\"value\"] = _default_value(g, app)\n                elif g[\"type\"] == \"checkbox\":\n                    field[\"value\"] = [v for v in (current or []) if v in labels]\n                if f\"{name}_other\" in build_config:\n                    value = field[\"value\"] if isinstance(field[\"value\"], list) else [field[\"value\"]]\n                    build_config[f\"{name}_other\"][\"show\"] = shown and _other_label(g) in value\n        return build_config\n\n    def _choices(self) -> dict:\n        chosen: dict = {\"other\": {}}\n        groups = options()[\"groups\"]\n        app_group = next((g for g in groups if g[\"key\"] == APP_TYPE), None)\n        app_labels = {_label(o): o[\"key\"] for o in app_group[\"options\"]} if app_group else {}\n        app = app_type_of({APP_TYPE: app_labels.get(getattr(self, f\"stack_{APP_TYPE}\", None))}, groups)\n        for group in groups:\n            if not visible(group, app):\n                continue  # not for this application type\n            by_label = {_label(o): o[\"key\"] for o in offered(group, app)}\n            value = getattr(self, f\"stack_{group['key']}\", None)\n            if group[\"type\"] == \"radio\":\n                chosen[group[\"key\"]] = by_label.get(value, group.get(\"default\"))\n            else:\n                chosen[group[\"key\"]] = [by_label[v] for v in (value or []) if v in by_label]\n            picked = chosen[group[\"key\"]] if isinstance(chosen[group[\"key\"]], list) else [chosen[group[\"key\"]]]\n            if \"other\" in picked:\n                chosen[\"other\"][group[\"key\"]] = str(getattr(self, f\"stack_{group['key']}_other\", \"\") or \"\")\n        return chosen\n\n    async def start(self) -> Message:\n        from datetime import UTC, datetime\n\n        from governance.git_naming import GitRules, topic_branch\n\n        need = str(self.need or \"\").strip()\n        if not need:\n            raise ValueError(\"type the need in the chat (or the Need field)\")\n        run_id = str(self.run_id or \"\").strip() or datetime.now(UTC).strftime(\"run-%Y%m%d-%H%M%S\")\n        topic = topic_branch(GitRules.load(), self.work_type, need) if self.work_type not in (\"bug_fix\", \"hot_fix\") else \"\"\n        run = {\"run_id\": run_id, \"need\": need, \"work_type\": self.work_type, \"repo\": str(self.repo or \"\").strip(),\n               \"build_budget\": float(self.build_budget or 10.0), \"runs_dir\": str(self.runs_dir or DEFAULT_RUNS), \"topic\": topic,\n               \"prereq_mode\": PREREQ_MODES.get(getattr(self, \"prereq_mode\", \"Check only\"), \"check\")}\n        try:\n            run[\"flow_id\"] = str(self.flow_id or \"\")  # the outputs page opens this flow beside the outputs\n        except AttributeError:  # not running inside a Langflow graph (tests)\n            run[\"flow_id\"] = \"\"\n        if not run[\"repo\"] and not (Path(run[\"runs_dir\"]) / run_id).exists():  # a new run: check before any folder or spending\n            target_repo(run)  # raises for enhancements and fixes, which change an existing product\n        store = store_for(run)\n        self._started_run_id = run_id  # the Document output shows this run\n        previous = store.load_state().get(\"run_settings\") or {}\n        continuing = bool(previous)\n        typed = run[\"repo\"]\n        run[\"repo\"] = target_repo(run, previous)  # empty: the repository this run already used, else runs/<run-id>/app\n        from platform_core.run_control import clear_stop\n\n        clear_stop(store)  # starting or continuing the run lifts an earlier Stop\n        job = str(getattr(getattr(self, \"graph\", None), \"run_id\", \"\") or \"\")\n        store.update_state(run_settings=run, **({\"langflow_job\": job} if job else {}))  # later nodes read the settings here\n        kind = \"bugfix\" if self.work_type in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        if continuing:\n            stack_note = \"Domain and stack: kept as chosen or edited at G-STACK (change them in the Approval Inbox -> Stack & skills).\"\n        else:\n            applied = apply_choices(store, self._choices(), reviewer=\"run settings\")\n            stack_note = \"Domain and stack: \" + \"; \".join(applied[\"picked\"])\n            if applied[\"experimental\"]:\n                stack_note += (\"\\n\\n**Experimental choices**: \" + \"; \".join(applied[\"experimental\"])\n                               + \". The agents are instructed for them, but some automated checks or the test run may not cover them yet.\")\n        from platform_core.gui_pipeline import output_map\n\n        text = (f\"{'Continuing' if continuing else 'Starting'} run **{run_id}** ({self.work_type}). Run folder: {store.path}\"\n                + f\" · repository {run['repo']}\"\n                + (\"\" if typed else \" (Repository was empty: \" + (\"kept from this run\" if previous.get(\"repo\") else\n                                                                   \"a new folder for this run\") + \")\")\n                + f\"\\n\\n**Run page** (Langflow with a side bar: outputs with diagrams drawn, approvals, live messages; \"\n                  f\"Stop / Resume / Start fresh): \"\n                  f\"{inbox_url()}/outputs?run={run_id}\"\n                + f\"\\n\\n{stack_note}\\n\\n{overall_progress(store, kind)}\\n\\n{run_plan_table(store, kind)}\\n\\n{output_map(store)}\")\n        if continuing:\n            text += f\"\\n\\n{lineage_table(store)}\\n\\n{usage_table(store, kind)}\"\n        await post(self, \"Run Settings\", text)\n        self.status = f\"run {run_id} · {self.work_type} · {store.path}\"\n        return Message(text=pack_text({\"run\": run}))\n",
                 "fileTypes": [],
                 "file_path": "",
                 "password": false,
@@ -1584,7 +1584,21 @@
                 "value": "__UNDEFINED__",
                 "cache": true,
                 "allows_loop": false,
-                "group_outputs": false,
+                "group_outputs": true,
+                "tool_mode": true
+              },
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document",
+                "display_name": "Document",
+                "method": "document_text",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": true,
                 "tool_mode": true
               }
             ],
@@ -1605,6 +1619,105 @@
         "position": {
           "x": 420,
           "y": 200
+        }
+      },
+      {
+        "data": {
+          "node": {
+            "template": {
+              "_type": "Component",
+              "code": {
+                "type": "code",
+                "required": true,
+                "placeholder": "",
+                "list": false,
+                "show": true,
+                "multiline": true,
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline: AgenticDocumentComponent.\n\nOne sits above every stage and phase on the canvas. It receives that node's full document (the same text as the Playground,\nplus where the application's outputs are), so the document can be read inside the flow page: click the 🔍 next to this\nnode's output, or select the node to open Langflow's inspection panel. Langflow only computes an output that is connected,\nwhich is why the document goes through this node instead of a loose output.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import MessageTextInput, Output\nfrom lfx.schema.message import Message\n\n\nclass AgenticDocumentComponent(Component):\n    display_name = \"Document\"\n    description = \"The stage's full document and where the application's outputs are: inspect this node's output to read it.\"\n    icon = \"file-text\"\n    name = \"AgenticDocument\"\n\n    inputs = [MessageTextInput(name=\"document\", display_name=\"Document\", info=\"From a stage or phase node's Document output\")]\n    outputs = [Output(display_name=\"Document\", name=\"document_out\", method=\"show\")]\n\n    def show(self) -> Message:\n        text = str(self.document or \"\")\n        first = next((line.strip(\"# \").strip() for line in text.splitlines() if line.strip()), \"Document\")\n        self.status = first[:120]\n        return Message(text=text)\n",
+                "fileTypes": [],
+                "file_path": "",
+                "password": false,
+                "name": "code",
+                "advanced": true,
+                "api_editable": false,
+                "dynamic": true,
+                "info": "",
+                "load_from_db": false,
+                "title_case": false
+              },
+              "document": {
+                "tool_mode": false,
+                "trace_as_input": true,
+                "trace_as_metadata": true,
+                "load_from_db": false,
+                "list": false,
+                "list_add_label": "Add More",
+                "override_skip": false,
+                "required": false,
+                "placeholder": "",
+                "show": true,
+                "name": "document",
+                "value": "",
+                "display_name": "Document",
+                "advanced": false,
+                "api_editable": false,
+                "input_types": [
+                  "Message"
+                ],
+                "dynamic": false,
+                "info": "From a stage or phase node's Document output",
+                "title_case": false,
+                "track_in_telemetry": false,
+                "type": "str",
+                "_input_type": "MessageTextInput"
+              }
+            },
+            "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it.",
+            "icon": "file-text",
+            "base_classes": [
+              "Message"
+            ],
+            "display_name": "Document",
+            "documentation": "",
+            "minimized": false,
+            "custom_fields": {},
+            "output_types": [],
+            "pinned": false,
+            "conditional_paths": [],
+            "frozen": false,
+            "outputs": [
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document_out",
+                "display_name": "Document",
+                "method": "show",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": false,
+                "tool_mode": true
+              }
+            ],
+            "field_order": [],
+            "beta": false,
+            "legacy": false,
+            "edited": false,
+            "metadata": {},
+            "tool_mode": false
+          },
+          "type": "AgenticDocument",
+          "id": "settings_doc",
+          "display_name": "Document",
+          "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it."
+        },
+        "id": "settings_doc",
+        "type": "genericNode",
+        "position": {
+          "x": 420,
+          "y": -380
         }
       },
       {
@@ -1718,7 +1831,7 @@
                 "list": false,
                 "show": true,
                 "multiline": true,
-                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticStageComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    STAGES,\n    TITLES,\n    auto_approve,\n    bar,\n    has,\n    inbox_url,\n    lineage_table,\n    overall_progress,\n    pack_text,\n    post,\n    read_pack,\n    record_previous,\n    resume_paused,\n    run_stage,\n    store_for,\n)\n\n\nclass AgenticStageComponent(Component):\n    display_name = \"Agentic Stage\"\n    description = \"Runs one stage (its agents and automated checks), shows its output in the Playground and hands the review to its gate.\"\n    icon = \"workflow\"\n    name = \"AgenticStage\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From Run Settings or a gate's Approve branch\"),\n        DropdownInput(name=\"stage\", display_name=\"Stage\", value=\"S2\", options=list(STAGES)),\n    ]\n    outputs = [Output(display_name=\"Review\", name=\"review\", method=\"run\")]\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        prev = pack.get(\"stage\")\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        if prev and not pack.get(\"skipped\"):\n            await post(self, \"Lineage\", lineage_table(store))\n        gate, node, done = STAGES[self.stage]\n        title = f\"{self.stage} {TITLES.get(self.stage, '')}\".strip()\n        resumed = resume_paused(store, self.stage)\n        if resumed:\n            await post(self, title, f\"{title}: stopped earlier at {gate}; showing the same review again (not redone).\")\n            self.status = f\"{gate}: review again after Stop\"\n            return Message(text=pack_text({\"run\": run, **resumed}))\n        if has(store, done) and not store.load_state().get(\"feedback\", {}).get(self.stage):\n            auto_approve(graph, node)\n            self.status = f\"{gate} already approved: passing through\"\n            await post(self, title, f\"{title}: already approved at {gate} in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} already approved at {gate}\"}))\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        await post(self, title, f\"{title}: running (agents and automated checks)...\\n\\n{overall_progress(store, kind, self.stage)}\")\n\n        async def progress(line: str) -> None:\n            self.status = line\n            await post(self, f\"{title} progress\", line)\n\n        out = await run_stage(self.stage, run, on_progress=progress)\n        link = f\"\\n\\n[Full output with diagrams]({inbox_url()}/outputs?run={run['run_id']}#{self.stage})\"\n        await post(self, f\"{title} result\", f\"{title} {bar(1, 1)} · done, waiting at {gate}\\n\\n\" + out.pop(\"report\", out[\"summary\"]) + link,\n                   usage=out.get(\"usage\"))\n        self.status = out[\"summary\"][:300]\n        return Message(text=pack_text(out))\n",
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticStageComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    STAGES,\n    TITLES,\n    auto_approve,\n    bar,\n    has,\n    inbox_url,\n    lineage_table,\n    overall_progress,\n    pack_text,\n    post,\n    read_pack,\n    record_previous,\n    resume_paused,\n    run_stage,\n    store_for,\n)\n\n\nclass AgenticStageComponent(Component):\n    display_name = \"Agentic Stage\"\n    description = \"Runs one stage (its agents and automated checks), shows its output in the Playground and hands the review to its gate.\"\n    icon = \"workflow\"\n    name = \"AgenticStage\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From Run Settings or a gate's Approve branch\"),\n        DropdownInput(name=\"stage\", display_name=\"Stage\", value=\"S2\", options=list(STAGES)),\n    ]\n    outputs = [Output(display_name=\"Review\", name=\"review\", method=\"run\", group_outputs=True),\n               Output(display_name=\"Document\", name=\"document\", method=\"document_text\", group_outputs=True)]\n\n    def document_text(self) -> Message:\n        \"\"\"The stage's full document and where the outputs are (shown by the Document node above this one).\"\"\"\n        from platform_core.gui_pipeline import stage_document\n\n        return Message(text=stage_document(self.stage, store_for(read_pack(str(self.pack))[\"run\"])))\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        prev = pack.get(\"stage\")\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        if prev and not pack.get(\"skipped\"):\n            await post(self, \"Lineage\", lineage_table(store))\n        gate, node, done = STAGES[self.stage]\n        title = f\"{self.stage} {TITLES.get(self.stage, '')}\".strip()\n        from platform_core.run_control import stop_reason\n\n        stopped = stop_reason(store)\n        if stopped and not has(store, done):\n            await post(self, title, f\"{title}: not started, the run was {stopped}. Resume continues from here (run page, \"\n                                    f\"or run the flow again with Run ID {run['run_id']}).\")\n            self.status = f\"{title}: {stopped}\"\n            self.stop(\"review\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} not started: {stopped}\"}))\n        resumed = resume_paused(store, self.stage)\n        if resumed:\n            await post(self, title, f\"{title}: stopped earlier at {gate}; showing the same review again (not redone).\")\n            self.status = f\"{gate}: review again after Stop\"\n            return Message(text=pack_text({\"run\": run, **resumed}))\n        if has(store, done) and not store.load_state().get(\"feedback\", {}).get(self.stage):\n            auto_approve(graph, node)\n            self.status = f\"{gate} already approved: passing through\"\n            await post(self, title, f\"{title}: already approved at {gate} in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} already approved at {gate}\"}))\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        await post(self, title, f\"{title}: running (agents and automated checks)...\\n\\n{overall_progress(store, kind, self.stage)}\")\n\n        async def progress(line: str) -> None:\n            self.status = line\n            await post(self, f\"{title} progress\", line)\n\n        out = await run_stage(self.stage, run, on_progress=progress)\n        link = f\"\\n\\n[Full output with diagrams]({inbox_url()}/outputs?run={run['run_id']}#{self.stage})\"\n        await post(self, f\"{title} result\", f\"{title} {bar(1, 1)} · done, waiting at {gate}\\n\\n\" + out.pop(\"report\", out[\"summary\"]) + link,\n                   usage=out.get(\"usage\"))\n        self.status = out[\"summary\"][:300]\n        return Message(text=pack_text(out))\n",
                 "fileTypes": [],
                 "file_path": "",
                 "password": false,
@@ -1816,7 +1929,21 @@
                 "value": "__UNDEFINED__",
                 "cache": true,
                 "allows_loop": false,
-                "group_outputs": false,
+                "group_outputs": true,
+                "tool_mode": true
+              },
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document",
+                "display_name": "Document",
+                "method": "document_text",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": true,
                 "tool_mode": true
               }
             ],
@@ -1837,6 +1964,105 @@
         "position": {
           "x": 1260,
           "y": 200
+        }
+      },
+      {
+        "data": {
+          "node": {
+            "template": {
+              "_type": "Component",
+              "code": {
+                "type": "code",
+                "required": true,
+                "placeholder": "",
+                "list": false,
+                "show": true,
+                "multiline": true,
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline: AgenticDocumentComponent.\n\nOne sits above every stage and phase on the canvas. It receives that node's full document (the same text as the Playground,\nplus where the application's outputs are), so the document can be read inside the flow page: click the 🔍 next to this\nnode's output, or select the node to open Langflow's inspection panel. Langflow only computes an output that is connected,\nwhich is why the document goes through this node instead of a loose output.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import MessageTextInput, Output\nfrom lfx.schema.message import Message\n\n\nclass AgenticDocumentComponent(Component):\n    display_name = \"Document\"\n    description = \"The stage's full document and where the application's outputs are: inspect this node's output to read it.\"\n    icon = \"file-text\"\n    name = \"AgenticDocument\"\n\n    inputs = [MessageTextInput(name=\"document\", display_name=\"Document\", info=\"From a stage or phase node's Document output\")]\n    outputs = [Output(display_name=\"Document\", name=\"document_out\", method=\"show\")]\n\n    def show(self) -> Message:\n        text = str(self.document or \"\")\n        first = next((line.strip(\"# \").strip() for line in text.splitlines() if line.strip()), \"Document\")\n        self.status = first[:120]\n        return Message(text=text)\n",
+                "fileTypes": [],
+                "file_path": "",
+                "password": false,
+                "name": "code",
+                "advanced": true,
+                "api_editable": false,
+                "dynamic": true,
+                "info": "",
+                "load_from_db": false,
+                "title_case": false
+              },
+              "document": {
+                "tool_mode": false,
+                "trace_as_input": true,
+                "trace_as_metadata": true,
+                "load_from_db": false,
+                "list": false,
+                "list_add_label": "Add More",
+                "override_skip": false,
+                "required": false,
+                "placeholder": "",
+                "show": true,
+                "name": "document",
+                "value": "",
+                "display_name": "Document",
+                "advanced": false,
+                "api_editable": false,
+                "input_types": [
+                  "Message"
+                ],
+                "dynamic": false,
+                "info": "From a stage or phase node's Document output",
+                "title_case": false,
+                "track_in_telemetry": false,
+                "type": "str",
+                "_input_type": "MessageTextInput"
+              }
+            },
+            "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it.",
+            "icon": "file-text",
+            "base_classes": [
+              "Message"
+            ],
+            "display_name": "Document",
+            "documentation": "",
+            "minimized": false,
+            "custom_fields": {},
+            "output_types": [],
+            "pinned": false,
+            "conditional_paths": [],
+            "frozen": false,
+            "outputs": [
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document_out",
+                "display_name": "Document",
+                "method": "show",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": false,
+                "tool_mode": true
+              }
+            ],
+            "field_order": [],
+            "beta": false,
+            "legacy": false,
+            "edited": false,
+            "metadata": {},
+            "tool_mode": false
+          },
+          "type": "AgenticDocument",
+          "id": "s1_doc",
+          "display_name": "Document",
+          "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it."
+        },
+        "id": "s1_doc",
+        "type": "genericNode",
+        "position": {
+          "x": 1260,
+          "y": -380
         }
       },
       {
@@ -2761,7 +2987,7 @@
                 "list": false,
                 "show": true,
                 "multiline": true,
-                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticStageComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    STAGES,\n    TITLES,\n    auto_approve,\n    bar,\n    has,\n    inbox_url,\n    lineage_table,\n    overall_progress,\n    pack_text,\n    post,\n    read_pack,\n    record_previous,\n    resume_paused,\n    run_stage,\n    store_for,\n)\n\n\nclass AgenticStageComponent(Component):\n    display_name = \"Agentic Stage\"\n    description = \"Runs one stage (its agents and automated checks), shows its output in the Playground and hands the review to its gate.\"\n    icon = \"workflow\"\n    name = \"AgenticStage\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From Run Settings or a gate's Approve branch\"),\n        DropdownInput(name=\"stage\", display_name=\"Stage\", value=\"S2\", options=list(STAGES)),\n    ]\n    outputs = [Output(display_name=\"Review\", name=\"review\", method=\"run\")]\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        prev = pack.get(\"stage\")\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        if prev and not pack.get(\"skipped\"):\n            await post(self, \"Lineage\", lineage_table(store))\n        gate, node, done = STAGES[self.stage]\n        title = f\"{self.stage} {TITLES.get(self.stage, '')}\".strip()\n        resumed = resume_paused(store, self.stage)\n        if resumed:\n            await post(self, title, f\"{title}: stopped earlier at {gate}; showing the same review again (not redone).\")\n            self.status = f\"{gate}: review again after Stop\"\n            return Message(text=pack_text({\"run\": run, **resumed}))\n        if has(store, done) and not store.load_state().get(\"feedback\", {}).get(self.stage):\n            auto_approve(graph, node)\n            self.status = f\"{gate} already approved: passing through\"\n            await post(self, title, f\"{title}: already approved at {gate} in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} already approved at {gate}\"}))\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        await post(self, title, f\"{title}: running (agents and automated checks)...\\n\\n{overall_progress(store, kind, self.stage)}\")\n\n        async def progress(line: str) -> None:\n            self.status = line\n            await post(self, f\"{title} progress\", line)\n\n        out = await run_stage(self.stage, run, on_progress=progress)\n        link = f\"\\n\\n[Full output with diagrams]({inbox_url()}/outputs?run={run['run_id']}#{self.stage})\"\n        await post(self, f\"{title} result\", f\"{title} {bar(1, 1)} · done, waiting at {gate}\\n\\n\" + out.pop(\"report\", out[\"summary\"]) + link,\n                   usage=out.get(\"usage\"))\n        self.status = out[\"summary\"][:300]\n        return Message(text=pack_text(out))\n",
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticStageComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    STAGES,\n    TITLES,\n    auto_approve,\n    bar,\n    has,\n    inbox_url,\n    lineage_table,\n    overall_progress,\n    pack_text,\n    post,\n    read_pack,\n    record_previous,\n    resume_paused,\n    run_stage,\n    store_for,\n)\n\n\nclass AgenticStageComponent(Component):\n    display_name = \"Agentic Stage\"\n    description = \"Runs one stage (its agents and automated checks), shows its output in the Playground and hands the review to its gate.\"\n    icon = \"workflow\"\n    name = \"AgenticStage\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From Run Settings or a gate's Approve branch\"),\n        DropdownInput(name=\"stage\", display_name=\"Stage\", value=\"S2\", options=list(STAGES)),\n    ]\n    outputs = [Output(display_name=\"Review\", name=\"review\", method=\"run\", group_outputs=True),\n               Output(display_name=\"Document\", name=\"document\", method=\"document_text\", group_outputs=True)]\n\n    def document_text(self) -> Message:\n        \"\"\"The stage's full document and where the outputs are (shown by the Document node above this one).\"\"\"\n        from platform_core.gui_pipeline import stage_document\n\n        return Message(text=stage_document(self.stage, store_for(read_pack(str(self.pack))[\"run\"])))\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        prev = pack.get(\"stage\")\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        if prev and not pack.get(\"skipped\"):\n            await post(self, \"Lineage\", lineage_table(store))\n        gate, node, done = STAGES[self.stage]\n        title = f\"{self.stage} {TITLES.get(self.stage, '')}\".strip()\n        from platform_core.run_control import stop_reason\n\n        stopped = stop_reason(store)\n        if stopped and not has(store, done):\n            await post(self, title, f\"{title}: not started, the run was {stopped}. Resume continues from here (run page, \"\n                                    f\"or run the flow again with Run ID {run['run_id']}).\")\n            self.status = f\"{title}: {stopped}\"\n            self.stop(\"review\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} not started: {stopped}\"}))\n        resumed = resume_paused(store, self.stage)\n        if resumed:\n            await post(self, title, f\"{title}: stopped earlier at {gate}; showing the same review again (not redone).\")\n            self.status = f\"{gate}: review again after Stop\"\n            return Message(text=pack_text({\"run\": run, **resumed}))\n        if has(store, done) and not store.load_state().get(\"feedback\", {}).get(self.stage):\n            auto_approve(graph, node)\n            self.status = f\"{gate} already approved: passing through\"\n            await post(self, title, f\"{title}: already approved at {gate} in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} already approved at {gate}\"}))\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        await post(self, title, f\"{title}: running (agents and automated checks)...\\n\\n{overall_progress(store, kind, self.stage)}\")\n\n        async def progress(line: str) -> None:\n            self.status = line\n            await post(self, f\"{title} progress\", line)\n\n        out = await run_stage(self.stage, run, on_progress=progress)\n        link = f\"\\n\\n[Full output with diagrams]({inbox_url()}/outputs?run={run['run_id']}#{self.stage})\"\n        await post(self, f\"{title} result\", f\"{title} {bar(1, 1)} · done, waiting at {gate}\\n\\n\" + out.pop(\"report\", out[\"summary\"]) + link,\n                   usage=out.get(\"usage\"))\n        self.status = out[\"summary\"][:300]\n        return Message(text=pack_text(out))\n",
                 "fileTypes": [],
                 "file_path": "",
                 "password": false,
@@ -2859,7 +3085,21 @@
                 "value": "__UNDEFINED__",
                 "cache": true,
                 "allows_loop": false,
-                "group_outputs": false,
+                "group_outputs": true,
+                "tool_mode": true
+              },
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document",
+                "display_name": "Document",
+                "method": "document_text",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": true,
                 "tool_mode": true
               }
             ],
@@ -2880,6 +3120,105 @@
         "position": {
           "x": 2100,
           "y": 200
+        }
+      },
+      {
+        "data": {
+          "node": {
+            "template": {
+              "_type": "Component",
+              "code": {
+                "type": "code",
+                "required": true,
+                "placeholder": "",
+                "list": false,
+                "show": true,
+                "multiline": true,
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline: AgenticDocumentComponent.\n\nOne sits above every stage and phase on the canvas. It receives that node's full document (the same text as the Playground,\nplus where the application's outputs are), so the document can be read inside the flow page: click the 🔍 next to this\nnode's output, or select the node to open Langflow's inspection panel. Langflow only computes an output that is connected,\nwhich is why the document goes through this node instead of a loose output.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import MessageTextInput, Output\nfrom lfx.schema.message import Message\n\n\nclass AgenticDocumentComponent(Component):\n    display_name = \"Document\"\n    description = \"The stage's full document and where the application's outputs are: inspect this node's output to read it.\"\n    icon = \"file-text\"\n    name = \"AgenticDocument\"\n\n    inputs = [MessageTextInput(name=\"document\", display_name=\"Document\", info=\"From a stage or phase node's Document output\")]\n    outputs = [Output(display_name=\"Document\", name=\"document_out\", method=\"show\")]\n\n    def show(self) -> Message:\n        text = str(self.document or \"\")\n        first = next((line.strip(\"# \").strip() for line in text.splitlines() if line.strip()), \"Document\")\n        self.status = first[:120]\n        return Message(text=text)\n",
+                "fileTypes": [],
+                "file_path": "",
+                "password": false,
+                "name": "code",
+                "advanced": true,
+                "api_editable": false,
+                "dynamic": true,
+                "info": "",
+                "load_from_db": false,
+                "title_case": false
+              },
+              "document": {
+                "tool_mode": false,
+                "trace_as_input": true,
+                "trace_as_metadata": true,
+                "load_from_db": false,
+                "list": false,
+                "list_add_label": "Add More",
+                "override_skip": false,
+                "required": false,
+                "placeholder": "",
+                "show": true,
+                "name": "document",
+                "value": "",
+                "display_name": "Document",
+                "advanced": false,
+                "api_editable": false,
+                "input_types": [
+                  "Message"
+                ],
+                "dynamic": false,
+                "info": "From a stage or phase node's Document output",
+                "title_case": false,
+                "track_in_telemetry": false,
+                "type": "str",
+                "_input_type": "MessageTextInput"
+              }
+            },
+            "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it.",
+            "icon": "file-text",
+            "base_classes": [
+              "Message"
+            ],
+            "display_name": "Document",
+            "documentation": "",
+            "minimized": false,
+            "custom_fields": {},
+            "output_types": [],
+            "pinned": false,
+            "conditional_paths": [],
+            "frozen": false,
+            "outputs": [
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document_out",
+                "display_name": "Document",
+                "method": "show",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": false,
+                "tool_mode": true
+              }
+            ],
+            "field_order": [],
+            "beta": false,
+            "legacy": false,
+            "edited": false,
+            "metadata": {},
+            "tool_mode": false
+          },
+          "type": "AgenticDocument",
+          "id": "s2_doc",
+          "display_name": "Document",
+          "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it."
+        },
+        "id": "s2_doc",
+        "type": "genericNode",
+        "position": {
+          "x": 2100,
+          "y": -380
         }
       },
       {
@@ -3804,7 +4143,7 @@
                 "list": false,
                 "show": true,
                 "multiline": true,
-                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticStageComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    STAGES,\n    TITLES,\n    auto_approve,\n    bar,\n    has,\n    inbox_url,\n    lineage_table,\n    overall_progress,\n    pack_text,\n    post,\n    read_pack,\n    record_previous,\n    resume_paused,\n    run_stage,\n    store_for,\n)\n\n\nclass AgenticStageComponent(Component):\n    display_name = \"Agentic Stage\"\n    description = \"Runs one stage (its agents and automated checks), shows its output in the Playground and hands the review to its gate.\"\n    icon = \"workflow\"\n    name = \"AgenticStage\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From Run Settings or a gate's Approve branch\"),\n        DropdownInput(name=\"stage\", display_name=\"Stage\", value=\"S2\", options=list(STAGES)),\n    ]\n    outputs = [Output(display_name=\"Review\", name=\"review\", method=\"run\")]\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        prev = pack.get(\"stage\")\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        if prev and not pack.get(\"skipped\"):\n            await post(self, \"Lineage\", lineage_table(store))\n        gate, node, done = STAGES[self.stage]\n        title = f\"{self.stage} {TITLES.get(self.stage, '')}\".strip()\n        resumed = resume_paused(store, self.stage)\n        if resumed:\n            await post(self, title, f\"{title}: stopped earlier at {gate}; showing the same review again (not redone).\")\n            self.status = f\"{gate}: review again after Stop\"\n            return Message(text=pack_text({\"run\": run, **resumed}))\n        if has(store, done) and not store.load_state().get(\"feedback\", {}).get(self.stage):\n            auto_approve(graph, node)\n            self.status = f\"{gate} already approved: passing through\"\n            await post(self, title, f\"{title}: already approved at {gate} in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} already approved at {gate}\"}))\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        await post(self, title, f\"{title}: running (agents and automated checks)...\\n\\n{overall_progress(store, kind, self.stage)}\")\n\n        async def progress(line: str) -> None:\n            self.status = line\n            await post(self, f\"{title} progress\", line)\n\n        out = await run_stage(self.stage, run, on_progress=progress)\n        link = f\"\\n\\n[Full output with diagrams]({inbox_url()}/outputs?run={run['run_id']}#{self.stage})\"\n        await post(self, f\"{title} result\", f\"{title} {bar(1, 1)} · done, waiting at {gate}\\n\\n\" + out.pop(\"report\", out[\"summary\"]) + link,\n                   usage=out.get(\"usage\"))\n        self.status = out[\"summary\"][:300]\n        return Message(text=pack_text(out))\n",
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticStageComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    STAGES,\n    TITLES,\n    auto_approve,\n    bar,\n    has,\n    inbox_url,\n    lineage_table,\n    overall_progress,\n    pack_text,\n    post,\n    read_pack,\n    record_previous,\n    resume_paused,\n    run_stage,\n    store_for,\n)\n\n\nclass AgenticStageComponent(Component):\n    display_name = \"Agentic Stage\"\n    description = \"Runs one stage (its agents and automated checks), shows its output in the Playground and hands the review to its gate.\"\n    icon = \"workflow\"\n    name = \"AgenticStage\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From Run Settings or a gate's Approve branch\"),\n        DropdownInput(name=\"stage\", display_name=\"Stage\", value=\"S2\", options=list(STAGES)),\n    ]\n    outputs = [Output(display_name=\"Review\", name=\"review\", method=\"run\", group_outputs=True),\n               Output(display_name=\"Document\", name=\"document\", method=\"document_text\", group_outputs=True)]\n\n    def document_text(self) -> Message:\n        \"\"\"The stage's full document and where the outputs are (shown by the Document node above this one).\"\"\"\n        from platform_core.gui_pipeline import stage_document\n\n        return Message(text=stage_document(self.stage, store_for(read_pack(str(self.pack))[\"run\"])))\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        prev = pack.get(\"stage\")\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        if prev and not pack.get(\"skipped\"):\n            await post(self, \"Lineage\", lineage_table(store))\n        gate, node, done = STAGES[self.stage]\n        title = f\"{self.stage} {TITLES.get(self.stage, '')}\".strip()\n        from platform_core.run_control import stop_reason\n\n        stopped = stop_reason(store)\n        if stopped and not has(store, done):\n            await post(self, title, f\"{title}: not started, the run was {stopped}. Resume continues from here (run page, \"\n                                    f\"or run the flow again with Run ID {run['run_id']}).\")\n            self.status = f\"{title}: {stopped}\"\n            self.stop(\"review\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} not started: {stopped}\"}))\n        resumed = resume_paused(store, self.stage)\n        if resumed:\n            await post(self, title, f\"{title}: stopped earlier at {gate}; showing the same review again (not redone).\")\n            self.status = f\"{gate}: review again after Stop\"\n            return Message(text=pack_text({\"run\": run, **resumed}))\n        if has(store, done) and not store.load_state().get(\"feedback\", {}).get(self.stage):\n            auto_approve(graph, node)\n            self.status = f\"{gate} already approved: passing through\"\n            await post(self, title, f\"{title}: already approved at {gate} in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} already approved at {gate}\"}))\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        await post(self, title, f\"{title}: running (agents and automated checks)...\\n\\n{overall_progress(store, kind, self.stage)}\")\n\n        async def progress(line: str) -> None:\n            self.status = line\n            await post(self, f\"{title} progress\", line)\n\n        out = await run_stage(self.stage, run, on_progress=progress)\n        link = f\"\\n\\n[Full output with diagrams]({inbox_url()}/outputs?run={run['run_id']}#{self.stage})\"\n        await post(self, f\"{title} result\", f\"{title} {bar(1, 1)} · done, waiting at {gate}\\n\\n\" + out.pop(\"report\", out[\"summary\"]) + link,\n                   usage=out.get(\"usage\"))\n        self.status = out[\"summary\"][:300]\n        return Message(text=pack_text(out))\n",
                 "fileTypes": [],
                 "file_path": "",
                 "password": false,
@@ -3902,7 +4241,21 @@
                 "value": "__UNDEFINED__",
                 "cache": true,
                 "allows_loop": false,
-                "group_outputs": false,
+                "group_outputs": true,
+                "tool_mode": true
+              },
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document",
+                "display_name": "Document",
+                "method": "document_text",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": true,
                 "tool_mode": true
               }
             ],
@@ -3923,6 +4276,105 @@
         "position": {
           "x": 2940,
           "y": 200
+        }
+      },
+      {
+        "data": {
+          "node": {
+            "template": {
+              "_type": "Component",
+              "code": {
+                "type": "code",
+                "required": true,
+                "placeholder": "",
+                "list": false,
+                "show": true,
+                "multiline": true,
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline: AgenticDocumentComponent.\n\nOne sits above every stage and phase on the canvas. It receives that node's full document (the same text as the Playground,\nplus where the application's outputs are), so the document can be read inside the flow page: click the 🔍 next to this\nnode's output, or select the node to open Langflow's inspection panel. Langflow only computes an output that is connected,\nwhich is why the document goes through this node instead of a loose output.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import MessageTextInput, Output\nfrom lfx.schema.message import Message\n\n\nclass AgenticDocumentComponent(Component):\n    display_name = \"Document\"\n    description = \"The stage's full document and where the application's outputs are: inspect this node's output to read it.\"\n    icon = \"file-text\"\n    name = \"AgenticDocument\"\n\n    inputs = [MessageTextInput(name=\"document\", display_name=\"Document\", info=\"From a stage or phase node's Document output\")]\n    outputs = [Output(display_name=\"Document\", name=\"document_out\", method=\"show\")]\n\n    def show(self) -> Message:\n        text = str(self.document or \"\")\n        first = next((line.strip(\"# \").strip() for line in text.splitlines() if line.strip()), \"Document\")\n        self.status = first[:120]\n        return Message(text=text)\n",
+                "fileTypes": [],
+                "file_path": "",
+                "password": false,
+                "name": "code",
+                "advanced": true,
+                "api_editable": false,
+                "dynamic": true,
+                "info": "",
+                "load_from_db": false,
+                "title_case": false
+              },
+              "document": {
+                "tool_mode": false,
+                "trace_as_input": true,
+                "trace_as_metadata": true,
+                "load_from_db": false,
+                "list": false,
+                "list_add_label": "Add More",
+                "override_skip": false,
+                "required": false,
+                "placeholder": "",
+                "show": true,
+                "name": "document",
+                "value": "",
+                "display_name": "Document",
+                "advanced": false,
+                "api_editable": false,
+                "input_types": [
+                  "Message"
+                ],
+                "dynamic": false,
+                "info": "From a stage or phase node's Document output",
+                "title_case": false,
+                "track_in_telemetry": false,
+                "type": "str",
+                "_input_type": "MessageTextInput"
+              }
+            },
+            "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it.",
+            "icon": "file-text",
+            "base_classes": [
+              "Message"
+            ],
+            "display_name": "Document",
+            "documentation": "",
+            "minimized": false,
+            "custom_fields": {},
+            "output_types": [],
+            "pinned": false,
+            "conditional_paths": [],
+            "frozen": false,
+            "outputs": [
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document_out",
+                "display_name": "Document",
+                "method": "show",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": false,
+                "tool_mode": true
+              }
+            ],
+            "field_order": [],
+            "beta": false,
+            "legacy": false,
+            "edited": false,
+            "metadata": {},
+            "tool_mode": false
+          },
+          "type": "AgenticDocument",
+          "id": "s3_doc",
+          "display_name": "Document",
+          "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it."
+        },
+        "id": "s3_doc",
+        "type": "genericNode",
+        "position": {
+          "x": 2940,
+          "y": -380
         }
       },
       {
@@ -4847,7 +5299,7 @@
                 "list": false,
                 "show": true,
                 "multiline": true,
-                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticStageComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    STAGES,\n    TITLES,\n    auto_approve,\n    bar,\n    has,\n    inbox_url,\n    lineage_table,\n    overall_progress,\n    pack_text,\n    post,\n    read_pack,\n    record_previous,\n    resume_paused,\n    run_stage,\n    store_for,\n)\n\n\nclass AgenticStageComponent(Component):\n    display_name = \"Agentic Stage\"\n    description = \"Runs one stage (its agents and automated checks), shows its output in the Playground and hands the review to its gate.\"\n    icon = \"workflow\"\n    name = \"AgenticStage\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From Run Settings or a gate's Approve branch\"),\n        DropdownInput(name=\"stage\", display_name=\"Stage\", value=\"S2\", options=list(STAGES)),\n    ]\n    outputs = [Output(display_name=\"Review\", name=\"review\", method=\"run\")]\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        prev = pack.get(\"stage\")\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        if prev and not pack.get(\"skipped\"):\n            await post(self, \"Lineage\", lineage_table(store))\n        gate, node, done = STAGES[self.stage]\n        title = f\"{self.stage} {TITLES.get(self.stage, '')}\".strip()\n        resumed = resume_paused(store, self.stage)\n        if resumed:\n            await post(self, title, f\"{title}: stopped earlier at {gate}; showing the same review again (not redone).\")\n            self.status = f\"{gate}: review again after Stop\"\n            return Message(text=pack_text({\"run\": run, **resumed}))\n        if has(store, done) and not store.load_state().get(\"feedback\", {}).get(self.stage):\n            auto_approve(graph, node)\n            self.status = f\"{gate} already approved: passing through\"\n            await post(self, title, f\"{title}: already approved at {gate} in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} already approved at {gate}\"}))\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        await post(self, title, f\"{title}: running (agents and automated checks)...\\n\\n{overall_progress(store, kind, self.stage)}\")\n\n        async def progress(line: str) -> None:\n            self.status = line\n            await post(self, f\"{title} progress\", line)\n\n        out = await run_stage(self.stage, run, on_progress=progress)\n        link = f\"\\n\\n[Full output with diagrams]({inbox_url()}/outputs?run={run['run_id']}#{self.stage})\"\n        await post(self, f\"{title} result\", f\"{title} {bar(1, 1)} · done, waiting at {gate}\\n\\n\" + out.pop(\"report\", out[\"summary\"]) + link,\n                   usage=out.get(\"usage\"))\n        self.status = out[\"summary\"][:300]\n        return Message(text=pack_text(out))\n",
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticStageComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    STAGES,\n    TITLES,\n    auto_approve,\n    bar,\n    has,\n    inbox_url,\n    lineage_table,\n    overall_progress,\n    pack_text,\n    post,\n    read_pack,\n    record_previous,\n    resume_paused,\n    run_stage,\n    store_for,\n)\n\n\nclass AgenticStageComponent(Component):\n    display_name = \"Agentic Stage\"\n    description = \"Runs one stage (its agents and automated checks), shows its output in the Playground and hands the review to its gate.\"\n    icon = \"workflow\"\n    name = \"AgenticStage\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From Run Settings or a gate's Approve branch\"),\n        DropdownInput(name=\"stage\", display_name=\"Stage\", value=\"S2\", options=list(STAGES)),\n    ]\n    outputs = [Output(display_name=\"Review\", name=\"review\", method=\"run\", group_outputs=True),\n               Output(display_name=\"Document\", name=\"document\", method=\"document_text\", group_outputs=True)]\n\n    def document_text(self) -> Message:\n        \"\"\"The stage's full document and where the outputs are (shown by the Document node above this one).\"\"\"\n        from platform_core.gui_pipeline import stage_document\n\n        return Message(text=stage_document(self.stage, store_for(read_pack(str(self.pack))[\"run\"])))\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        prev = pack.get(\"stage\")\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        if prev and not pack.get(\"skipped\"):\n            await post(self, \"Lineage\", lineage_table(store))\n        gate, node, done = STAGES[self.stage]\n        title = f\"{self.stage} {TITLES.get(self.stage, '')}\".strip()\n        from platform_core.run_control import stop_reason\n\n        stopped = stop_reason(store)\n        if stopped and not has(store, done):\n            await post(self, title, f\"{title}: not started, the run was {stopped}. Resume continues from here (run page, \"\n                                    f\"or run the flow again with Run ID {run['run_id']}).\")\n            self.status = f\"{title}: {stopped}\"\n            self.stop(\"review\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} not started: {stopped}\"}))\n        resumed = resume_paused(store, self.stage)\n        if resumed:\n            await post(self, title, f\"{title}: stopped earlier at {gate}; showing the same review again (not redone).\")\n            self.status = f\"{gate}: review again after Stop\"\n            return Message(text=pack_text({\"run\": run, **resumed}))\n        if has(store, done) and not store.load_state().get(\"feedback\", {}).get(self.stage):\n            auto_approve(graph, node)\n            self.status = f\"{gate} already approved: passing through\"\n            await post(self, title, f\"{title}: already approved at {gate} in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} already approved at {gate}\"}))\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        await post(self, title, f\"{title}: running (agents and automated checks)...\\n\\n{overall_progress(store, kind, self.stage)}\")\n\n        async def progress(line: str) -> None:\n            self.status = line\n            await post(self, f\"{title} progress\", line)\n\n        out = await run_stage(self.stage, run, on_progress=progress)\n        link = f\"\\n\\n[Full output with diagrams]({inbox_url()}/outputs?run={run['run_id']}#{self.stage})\"\n        await post(self, f\"{title} result\", f\"{title} {bar(1, 1)} · done, waiting at {gate}\\n\\n\" + out.pop(\"report\", out[\"summary\"]) + link,\n                   usage=out.get(\"usage\"))\n        self.status = out[\"summary\"][:300]\n        return Message(text=pack_text(out))\n",
                 "fileTypes": [],
                 "file_path": "",
                 "password": false,
@@ -4945,7 +5397,21 @@
                 "value": "__UNDEFINED__",
                 "cache": true,
                 "allows_loop": false,
-                "group_outputs": false,
+                "group_outputs": true,
+                "tool_mode": true
+              },
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document",
+                "display_name": "Document",
+                "method": "document_text",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": true,
                 "tool_mode": true
               }
             ],
@@ -4966,6 +5432,105 @@
         "position": {
           "x": 3780,
           "y": 200
+        }
+      },
+      {
+        "data": {
+          "node": {
+            "template": {
+              "_type": "Component",
+              "code": {
+                "type": "code",
+                "required": true,
+                "placeholder": "",
+                "list": false,
+                "show": true,
+                "multiline": true,
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline: AgenticDocumentComponent.\n\nOne sits above every stage and phase on the canvas. It receives that node's full document (the same text as the Playground,\nplus where the application's outputs are), so the document can be read inside the flow page: click the 🔍 next to this\nnode's output, or select the node to open Langflow's inspection panel. Langflow only computes an output that is connected,\nwhich is why the document goes through this node instead of a loose output.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import MessageTextInput, Output\nfrom lfx.schema.message import Message\n\n\nclass AgenticDocumentComponent(Component):\n    display_name = \"Document\"\n    description = \"The stage's full document and where the application's outputs are: inspect this node's output to read it.\"\n    icon = \"file-text\"\n    name = \"AgenticDocument\"\n\n    inputs = [MessageTextInput(name=\"document\", display_name=\"Document\", info=\"From a stage or phase node's Document output\")]\n    outputs = [Output(display_name=\"Document\", name=\"document_out\", method=\"show\")]\n\n    def show(self) -> Message:\n        text = str(self.document or \"\")\n        first = next((line.strip(\"# \").strip() for line in text.splitlines() if line.strip()), \"Document\")\n        self.status = first[:120]\n        return Message(text=text)\n",
+                "fileTypes": [],
+                "file_path": "",
+                "password": false,
+                "name": "code",
+                "advanced": true,
+                "api_editable": false,
+                "dynamic": true,
+                "info": "",
+                "load_from_db": false,
+                "title_case": false
+              },
+              "document": {
+                "tool_mode": false,
+                "trace_as_input": true,
+                "trace_as_metadata": true,
+                "load_from_db": false,
+                "list": false,
+                "list_add_label": "Add More",
+                "override_skip": false,
+                "required": false,
+                "placeholder": "",
+                "show": true,
+                "name": "document",
+                "value": "",
+                "display_name": "Document",
+                "advanced": false,
+                "api_editable": false,
+                "input_types": [
+                  "Message"
+                ],
+                "dynamic": false,
+                "info": "From a stage or phase node's Document output",
+                "title_case": false,
+                "track_in_telemetry": false,
+                "type": "str",
+                "_input_type": "MessageTextInput"
+              }
+            },
+            "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it.",
+            "icon": "file-text",
+            "base_classes": [
+              "Message"
+            ],
+            "display_name": "Document",
+            "documentation": "",
+            "minimized": false,
+            "custom_fields": {},
+            "output_types": [],
+            "pinned": false,
+            "conditional_paths": [],
+            "frozen": false,
+            "outputs": [
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document_out",
+                "display_name": "Document",
+                "method": "show",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": false,
+                "tool_mode": true
+              }
+            ],
+            "field_order": [],
+            "beta": false,
+            "legacy": false,
+            "edited": false,
+            "metadata": {},
+            "tool_mode": false
+          },
+          "type": "AgenticDocument",
+          "id": "s3b_doc",
+          "display_name": "Document",
+          "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it."
+        },
+        "id": "s3b_doc",
+        "type": "genericNode",
+        "position": {
+          "x": 3780,
+          "y": -380
         }
       },
       {
@@ -5890,7 +6455,7 @@
                 "list": false,
                 "show": true,
                 "multiline": true,
-                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticStageComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    STAGES,\n    TITLES,\n    auto_approve,\n    bar,\n    has,\n    inbox_url,\n    lineage_table,\n    overall_progress,\n    pack_text,\n    post,\n    read_pack,\n    record_previous,\n    resume_paused,\n    run_stage,\n    store_for,\n)\n\n\nclass AgenticStageComponent(Component):\n    display_name = \"Agentic Stage\"\n    description = \"Runs one stage (its agents and automated checks), shows its output in the Playground and hands the review to its gate.\"\n    icon = \"workflow\"\n    name = \"AgenticStage\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From Run Settings or a gate's Approve branch\"),\n        DropdownInput(name=\"stage\", display_name=\"Stage\", value=\"S2\", options=list(STAGES)),\n    ]\n    outputs = [Output(display_name=\"Review\", name=\"review\", method=\"run\")]\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        prev = pack.get(\"stage\")\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        if prev and not pack.get(\"skipped\"):\n            await post(self, \"Lineage\", lineage_table(store))\n        gate, node, done = STAGES[self.stage]\n        title = f\"{self.stage} {TITLES.get(self.stage, '')}\".strip()\n        resumed = resume_paused(store, self.stage)\n        if resumed:\n            await post(self, title, f\"{title}: stopped earlier at {gate}; showing the same review again (not redone).\")\n            self.status = f\"{gate}: review again after Stop\"\n            return Message(text=pack_text({\"run\": run, **resumed}))\n        if has(store, done) and not store.load_state().get(\"feedback\", {}).get(self.stage):\n            auto_approve(graph, node)\n            self.status = f\"{gate} already approved: passing through\"\n            await post(self, title, f\"{title}: already approved at {gate} in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} already approved at {gate}\"}))\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        await post(self, title, f\"{title}: running (agents and automated checks)...\\n\\n{overall_progress(store, kind, self.stage)}\")\n\n        async def progress(line: str) -> None:\n            self.status = line\n            await post(self, f\"{title} progress\", line)\n\n        out = await run_stage(self.stage, run, on_progress=progress)\n        link = f\"\\n\\n[Full output with diagrams]({inbox_url()}/outputs?run={run['run_id']}#{self.stage})\"\n        await post(self, f\"{title} result\", f\"{title} {bar(1, 1)} · done, waiting at {gate}\\n\\n\" + out.pop(\"report\", out[\"summary\"]) + link,\n                   usage=out.get(\"usage\"))\n        self.status = out[\"summary\"][:300]\n        return Message(text=pack_text(out))\n",
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticStageComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    STAGES,\n    TITLES,\n    auto_approve,\n    bar,\n    has,\n    inbox_url,\n    lineage_table,\n    overall_progress,\n    pack_text,\n    post,\n    read_pack,\n    record_previous,\n    resume_paused,\n    run_stage,\n    store_for,\n)\n\n\nclass AgenticStageComponent(Component):\n    display_name = \"Agentic Stage\"\n    description = \"Runs one stage (its agents and automated checks), shows its output in the Playground and hands the review to its gate.\"\n    icon = \"workflow\"\n    name = \"AgenticStage\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From Run Settings or a gate's Approve branch\"),\n        DropdownInput(name=\"stage\", display_name=\"Stage\", value=\"S2\", options=list(STAGES)),\n    ]\n    outputs = [Output(display_name=\"Review\", name=\"review\", method=\"run\", group_outputs=True),\n               Output(display_name=\"Document\", name=\"document\", method=\"document_text\", group_outputs=True)]\n\n    def document_text(self) -> Message:\n        \"\"\"The stage's full document and where the outputs are (shown by the Document node above this one).\"\"\"\n        from platform_core.gui_pipeline import stage_document\n\n        return Message(text=stage_document(self.stage, store_for(read_pack(str(self.pack))[\"run\"])))\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        prev = pack.get(\"stage\")\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        if prev and not pack.get(\"skipped\"):\n            await post(self, \"Lineage\", lineage_table(store))\n        gate, node, done = STAGES[self.stage]\n        title = f\"{self.stage} {TITLES.get(self.stage, '')}\".strip()\n        from platform_core.run_control import stop_reason\n\n        stopped = stop_reason(store)\n        if stopped and not has(store, done):\n            await post(self, title, f\"{title}: not started, the run was {stopped}. Resume continues from here (run page, \"\n                                    f\"or run the flow again with Run ID {run['run_id']}).\")\n            self.status = f\"{title}: {stopped}\"\n            self.stop(\"review\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} not started: {stopped}\"}))\n        resumed = resume_paused(store, self.stage)\n        if resumed:\n            await post(self, title, f\"{title}: stopped earlier at {gate}; showing the same review again (not redone).\")\n            self.status = f\"{gate}: review again after Stop\"\n            return Message(text=pack_text({\"run\": run, **resumed}))\n        if has(store, done) and not store.load_state().get(\"feedback\", {}).get(self.stage):\n            auto_approve(graph, node)\n            self.status = f\"{gate} already approved: passing through\"\n            await post(self, title, f\"{title}: already approved at {gate} in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} already approved at {gate}\"}))\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        await post(self, title, f\"{title}: running (agents and automated checks)...\\n\\n{overall_progress(store, kind, self.stage)}\")\n\n        async def progress(line: str) -> None:\n            self.status = line\n            await post(self, f\"{title} progress\", line)\n\n        out = await run_stage(self.stage, run, on_progress=progress)\n        link = f\"\\n\\n[Full output with diagrams]({inbox_url()}/outputs?run={run['run_id']}#{self.stage})\"\n        await post(self, f\"{title} result\", f\"{title} {bar(1, 1)} · done, waiting at {gate}\\n\\n\" + out.pop(\"report\", out[\"summary\"]) + link,\n                   usage=out.get(\"usage\"))\n        self.status = out[\"summary\"][:300]\n        return Message(text=pack_text(out))\n",
                 "fileTypes": [],
                 "file_path": "",
                 "password": false,
@@ -5988,7 +6553,21 @@
                 "value": "__UNDEFINED__",
                 "cache": true,
                 "allows_loop": false,
-                "group_outputs": false,
+                "group_outputs": true,
+                "tool_mode": true
+              },
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document",
+                "display_name": "Document",
+                "method": "document_text",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": true,
                 "tool_mode": true
               }
             ],
@@ -6009,6 +6588,105 @@
         "position": {
           "x": 4620,
           "y": 200
+        }
+      },
+      {
+        "data": {
+          "node": {
+            "template": {
+              "_type": "Component",
+              "code": {
+                "type": "code",
+                "required": true,
+                "placeholder": "",
+                "list": false,
+                "show": true,
+                "multiline": true,
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline: AgenticDocumentComponent.\n\nOne sits above every stage and phase on the canvas. It receives that node's full document (the same text as the Playground,\nplus where the application's outputs are), so the document can be read inside the flow page: click the 🔍 next to this\nnode's output, or select the node to open Langflow's inspection panel. Langflow only computes an output that is connected,\nwhich is why the document goes through this node instead of a loose output.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import MessageTextInput, Output\nfrom lfx.schema.message import Message\n\n\nclass AgenticDocumentComponent(Component):\n    display_name = \"Document\"\n    description = \"The stage's full document and where the application's outputs are: inspect this node's output to read it.\"\n    icon = \"file-text\"\n    name = \"AgenticDocument\"\n\n    inputs = [MessageTextInput(name=\"document\", display_name=\"Document\", info=\"From a stage or phase node's Document output\")]\n    outputs = [Output(display_name=\"Document\", name=\"document_out\", method=\"show\")]\n\n    def show(self) -> Message:\n        text = str(self.document or \"\")\n        first = next((line.strip(\"# \").strip() for line in text.splitlines() if line.strip()), \"Document\")\n        self.status = first[:120]\n        return Message(text=text)\n",
+                "fileTypes": [],
+                "file_path": "",
+                "password": false,
+                "name": "code",
+                "advanced": true,
+                "api_editable": false,
+                "dynamic": true,
+                "info": "",
+                "load_from_db": false,
+                "title_case": false
+              },
+              "document": {
+                "tool_mode": false,
+                "trace_as_input": true,
+                "trace_as_metadata": true,
+                "load_from_db": false,
+                "list": false,
+                "list_add_label": "Add More",
+                "override_skip": false,
+                "required": false,
+                "placeholder": "",
+                "show": true,
+                "name": "document",
+                "value": "",
+                "display_name": "Document",
+                "advanced": false,
+                "api_editable": false,
+                "input_types": [
+                  "Message"
+                ],
+                "dynamic": false,
+                "info": "From a stage or phase node's Document output",
+                "title_case": false,
+                "track_in_telemetry": false,
+                "type": "str",
+                "_input_type": "MessageTextInput"
+              }
+            },
+            "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it.",
+            "icon": "file-text",
+            "base_classes": [
+              "Message"
+            ],
+            "display_name": "Document",
+            "documentation": "",
+            "minimized": false,
+            "custom_fields": {},
+            "output_types": [],
+            "pinned": false,
+            "conditional_paths": [],
+            "frozen": false,
+            "outputs": [
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document_out",
+                "display_name": "Document",
+                "method": "show",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": false,
+                "tool_mode": true
+              }
+            ],
+            "field_order": [],
+            "beta": false,
+            "legacy": false,
+            "edited": false,
+            "metadata": {},
+            "tool_mode": false
+          },
+          "type": "AgenticDocument",
+          "id": "s4_doc",
+          "display_name": "Document",
+          "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it."
+        },
+        "id": "s4_doc",
+        "type": "genericNode",
+        "position": {
+          "x": 4620,
+          "y": -380
         }
       },
       {
@@ -6933,7 +7611,7 @@
                 "list": false,
                 "show": true,
                 "multiline": true,
-                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticStageComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    STAGES,\n    TITLES,\n    auto_approve,\n    bar,\n    has,\n    inbox_url,\n    lineage_table,\n    overall_progress,\n    pack_text,\n    post,\n    read_pack,\n    record_previous,\n    resume_paused,\n    run_stage,\n    store_for,\n)\n\n\nclass AgenticStageComponent(Component):\n    display_name = \"Agentic Stage\"\n    description = \"Runs one stage (its agents and automated checks), shows its output in the Playground and hands the review to its gate.\"\n    icon = \"workflow\"\n    name = \"AgenticStage\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From Run Settings or a gate's Approve branch\"),\n        DropdownInput(name=\"stage\", display_name=\"Stage\", value=\"S2\", options=list(STAGES)),\n    ]\n    outputs = [Output(display_name=\"Review\", name=\"review\", method=\"run\")]\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        prev = pack.get(\"stage\")\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        if prev and not pack.get(\"skipped\"):\n            await post(self, \"Lineage\", lineage_table(store))\n        gate, node, done = STAGES[self.stage]\n        title = f\"{self.stage} {TITLES.get(self.stage, '')}\".strip()\n        resumed = resume_paused(store, self.stage)\n        if resumed:\n            await post(self, title, f\"{title}: stopped earlier at {gate}; showing the same review again (not redone).\")\n            self.status = f\"{gate}: review again after Stop\"\n            return Message(text=pack_text({\"run\": run, **resumed}))\n        if has(store, done) and not store.load_state().get(\"feedback\", {}).get(self.stage):\n            auto_approve(graph, node)\n            self.status = f\"{gate} already approved: passing through\"\n            await post(self, title, f\"{title}: already approved at {gate} in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} already approved at {gate}\"}))\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        await post(self, title, f\"{title}: running (agents and automated checks)...\\n\\n{overall_progress(store, kind, self.stage)}\")\n\n        async def progress(line: str) -> None:\n            self.status = line\n            await post(self, f\"{title} progress\", line)\n\n        out = await run_stage(self.stage, run, on_progress=progress)\n        link = f\"\\n\\n[Full output with diagrams]({inbox_url()}/outputs?run={run['run_id']}#{self.stage})\"\n        await post(self, f\"{title} result\", f\"{title} {bar(1, 1)} · done, waiting at {gate}\\n\\n\" + out.pop(\"report\", out[\"summary\"]) + link,\n                   usage=out.get(\"usage\"))\n        self.status = out[\"summary\"][:300]\n        return Message(text=pack_text(out))\n",
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticStageComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    STAGES,\n    TITLES,\n    auto_approve,\n    bar,\n    has,\n    inbox_url,\n    lineage_table,\n    overall_progress,\n    pack_text,\n    post,\n    read_pack,\n    record_previous,\n    resume_paused,\n    run_stage,\n    store_for,\n)\n\n\nclass AgenticStageComponent(Component):\n    display_name = \"Agentic Stage\"\n    description = \"Runs one stage (its agents and automated checks), shows its output in the Playground and hands the review to its gate.\"\n    icon = \"workflow\"\n    name = \"AgenticStage\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From Run Settings or a gate's Approve branch\"),\n        DropdownInput(name=\"stage\", display_name=\"Stage\", value=\"S2\", options=list(STAGES)),\n    ]\n    outputs = [Output(display_name=\"Review\", name=\"review\", method=\"run\", group_outputs=True),\n               Output(display_name=\"Document\", name=\"document\", method=\"document_text\", group_outputs=True)]\n\n    def document_text(self) -> Message:\n        \"\"\"The stage's full document and where the outputs are (shown by the Document node above this one).\"\"\"\n        from platform_core.gui_pipeline import stage_document\n\n        return Message(text=stage_document(self.stage, store_for(read_pack(str(self.pack))[\"run\"])))\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        prev = pack.get(\"stage\")\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        if prev and not pack.get(\"skipped\"):\n            await post(self, \"Lineage\", lineage_table(store))\n        gate, node, done = STAGES[self.stage]\n        title = f\"{self.stage} {TITLES.get(self.stage, '')}\".strip()\n        from platform_core.run_control import stop_reason\n\n        stopped = stop_reason(store)\n        if stopped and not has(store, done):\n            await post(self, title, f\"{title}: not started, the run was {stopped}. Resume continues from here (run page, \"\n                                    f\"or run the flow again with Run ID {run['run_id']}).\")\n            self.status = f\"{title}: {stopped}\"\n            self.stop(\"review\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} not started: {stopped}\"}))\n        resumed = resume_paused(store, self.stage)\n        if resumed:\n            await post(self, title, f\"{title}: stopped earlier at {gate}; showing the same review again (not redone).\")\n            self.status = f\"{gate}: review again after Stop\"\n            return Message(text=pack_text({\"run\": run, **resumed}))\n        if has(store, done) and not store.load_state().get(\"feedback\", {}).get(self.stage):\n            auto_approve(graph, node)\n            self.status = f\"{gate} already approved: passing through\"\n            await post(self, title, f\"{title}: already approved at {gate} in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.stage, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.stage} already approved at {gate}\"}))\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        await post(self, title, f\"{title}: running (agents and automated checks)...\\n\\n{overall_progress(store, kind, self.stage)}\")\n\n        async def progress(line: str) -> None:\n            self.status = line\n            await post(self, f\"{title} progress\", line)\n\n        out = await run_stage(self.stage, run, on_progress=progress)\n        link = f\"\\n\\n[Full output with diagrams]({inbox_url()}/outputs?run={run['run_id']}#{self.stage})\"\n        await post(self, f\"{title} result\", f\"{title} {bar(1, 1)} · done, waiting at {gate}\\n\\n\" + out.pop(\"report\", out[\"summary\"]) + link,\n                   usage=out.get(\"usage\"))\n        self.status = out[\"summary\"][:300]\n        return Message(text=pack_text(out))\n",
                 "fileTypes": [],
                 "file_path": "",
                 "password": false,
@@ -7031,7 +7709,21 @@
                 "value": "__UNDEFINED__",
                 "cache": true,
                 "allows_loop": false,
-                "group_outputs": false,
+                "group_outputs": true,
+                "tool_mode": true
+              },
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document",
+                "display_name": "Document",
+                "method": "document_text",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": true,
                 "tool_mode": true
               }
             ],
@@ -7052,6 +7744,105 @@
         "position": {
           "x": 5460,
           "y": 200
+        }
+      },
+      {
+        "data": {
+          "node": {
+            "template": {
+              "_type": "Component",
+              "code": {
+                "type": "code",
+                "required": true,
+                "placeholder": "",
+                "list": false,
+                "show": true,
+                "multiline": true,
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline: AgenticDocumentComponent.\n\nOne sits above every stage and phase on the canvas. It receives that node's full document (the same text as the Playground,\nplus where the application's outputs are), so the document can be read inside the flow page: click the 🔍 next to this\nnode's output, or select the node to open Langflow's inspection panel. Langflow only computes an output that is connected,\nwhich is why the document goes through this node instead of a loose output.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import MessageTextInput, Output\nfrom lfx.schema.message import Message\n\n\nclass AgenticDocumentComponent(Component):\n    display_name = \"Document\"\n    description = \"The stage's full document and where the application's outputs are: inspect this node's output to read it.\"\n    icon = \"file-text\"\n    name = \"AgenticDocument\"\n\n    inputs = [MessageTextInput(name=\"document\", display_name=\"Document\", info=\"From a stage or phase node's Document output\")]\n    outputs = [Output(display_name=\"Document\", name=\"document_out\", method=\"show\")]\n\n    def show(self) -> Message:\n        text = str(self.document or \"\")\n        first = next((line.strip(\"# \").strip() for line in text.splitlines() if line.strip()), \"Document\")\n        self.status = first[:120]\n        return Message(text=text)\n",
+                "fileTypes": [],
+                "file_path": "",
+                "password": false,
+                "name": "code",
+                "advanced": true,
+                "api_editable": false,
+                "dynamic": true,
+                "info": "",
+                "load_from_db": false,
+                "title_case": false
+              },
+              "document": {
+                "tool_mode": false,
+                "trace_as_input": true,
+                "trace_as_metadata": true,
+                "load_from_db": false,
+                "list": false,
+                "list_add_label": "Add More",
+                "override_skip": false,
+                "required": false,
+                "placeholder": "",
+                "show": true,
+                "name": "document",
+                "value": "",
+                "display_name": "Document",
+                "advanced": false,
+                "api_editable": false,
+                "input_types": [
+                  "Message"
+                ],
+                "dynamic": false,
+                "info": "From a stage or phase node's Document output",
+                "title_case": false,
+                "track_in_telemetry": false,
+                "type": "str",
+                "_input_type": "MessageTextInput"
+              }
+            },
+            "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it.",
+            "icon": "file-text",
+            "base_classes": [
+              "Message"
+            ],
+            "display_name": "Document",
+            "documentation": "",
+            "minimized": false,
+            "custom_fields": {},
+            "output_types": [],
+            "pinned": false,
+            "conditional_paths": [],
+            "frozen": false,
+            "outputs": [
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document_out",
+                "display_name": "Document",
+                "method": "show",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": false,
+                "tool_mode": true
+              }
+            ],
+            "field_order": [],
+            "beta": false,
+            "legacy": false,
+            "edited": false,
+            "metadata": {},
+            "tool_mode": false
+          },
+          "type": "AgenticDocument",
+          "id": "s5_doc",
+          "display_name": "Document",
+          "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it."
+        },
+        "id": "s5_doc",
+        "type": "genericNode",
+        "position": {
+          "x": 5460,
+          "y": -380
         }
       },
       {
@@ -7976,7 +8767,7 @@
                 "list": false,
                 "show": true,
                 "multiline": true,
-                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticPhaseComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    PHASES,\n    TITLES,\n    auto_approve,\n    fmt_usage,\n    inbox_url,\n    overall_progress,\n    pack_text,\n    post,\n    read_ledger,\n    read_pack,\n    record_previous,\n    run_phase,\n    store_for,\n    target_repo,\n    usage_of,\n)\n\n\nclass AgenticPhaseComponent(Component):\n    display_name = \"Agentic Phase\"\n    description = \"Runs a whole phase (build, deliver or release). Its own stage gates wait in the Approval Inbox (127.0.0.1:7870).\"\n    icon = \"layers\"\n    name = \"AgenticPhase\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From the previous gate's Approve branch\"),\n        DropdownInput(name=\"phase\", display_name=\"Phase\", value=\"build\", options=list(PHASES)),\n    ]\n    outputs = [Output(display_name=\"Result\", name=\"result\", method=\"run\")]\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        gate, node, done = PHASES[self.phase]\n        title = TITLES.get(self.phase, self.phase)\n        if store.load_state().get(done):\n            if node:\n                auto_approve(graph, node)\n            self.status = f\"{self.phase} already done: passing through\"\n            await post(self, title, f\"{title}: already done in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.phase, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.phase} already done\"}))\n        from datetime import UTC, datetime\n\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        started = datetime.now(UTC).isoformat()\n        self.status = f\"{self.phase} running; answer its gates in the Approval Inbox\"\n        repo = target_repo(run, store.load_state().get(\"run_settings\"))  # raises at once when a fix has no repository\n        page = f\"{inbox_url()}/outputs?run={run['run_id']}&tab=approvals\"\n        await post(self, title, f\"{title}: running in {repo}. Its stage gates wait in the Approval Inbox: {page} (side bar → \"\n                                f\"Approvals) or {inbox_url()}; start it with `python -m platform_core.inbox` if it is not running.\"\n                                f\"\\n\\n{overall_progress(store, kind, self.phase)}\")\n        out = await run_phase(self.phase, run)\n        used = fmt_usage(usage_of(read_ledger(store.path.parent, store.run_id, since=started)))\n        await post(self, f\"{title} result\", f\"{out['summary']}\\n\\nTokens and cost of this phase: {used}\\n\\n{overall_progress(store, kind)}\")\n        self.status = out[\"summary\"]\n        return Message(text=pack_text(out))\n",
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticPhaseComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    PHASES,\n    TITLES,\n    auto_approve,\n    fmt_usage,\n    inbox_url,\n    overall_progress,\n    pack_text,\n    post,\n    read_ledger,\n    read_pack,\n    record_previous,\n    run_phase,\n    store_for,\n    target_repo,\n    usage_of,\n)\n\n\nclass AgenticPhaseComponent(Component):\n    display_name = \"Agentic Phase\"\n    description = \"Runs a whole phase (build, deliver or release). Its own stage gates wait in the Approval Inbox (127.0.0.1:7870).\"\n    icon = \"layers\"\n    name = \"AgenticPhase\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From the previous gate's Approve branch\"),\n        DropdownInput(name=\"phase\", display_name=\"Phase\", value=\"build\", options=list(PHASES)),\n    ]\n    outputs = [Output(display_name=\"Result\", name=\"result\", method=\"run\", group_outputs=True),\n               Output(display_name=\"Document\", name=\"document\", method=\"document_text\", group_outputs=True)]\n\n    def document_text(self) -> Message:\n        \"\"\"The phase's status and where the application's outputs are (shown by the Document node above this one).\"\"\"\n        from platform_core.gui_pipeline import stage_document\n\n        return Message(text=stage_document(self.phase, store_for(read_pack(str(self.pack))[\"run\"])))\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        gate, node, done = PHASES[self.phase]\n        title = TITLES.get(self.phase, self.phase)\n        if store.load_state().get(done):\n            if node:\n                auto_approve(graph, node)\n            self.status = f\"{self.phase} already done: passing through\"\n            await post(self, title, f\"{title}: already done in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.phase, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.phase} already done\"}))\n        from datetime import UTC, datetime\n\n        from platform_core.run_control import stop_reason\n\n        stopped = stop_reason(store)\n        if stopped:\n            await post(self, title, f\"{title}: not started, the run was {stopped}. Resume continues from here.\")\n            self.status = f\"{self.phase}: {stopped}\"\n            self.stop(\"result\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.phase, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.phase} not started: {stopped}\"}))\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        started = datetime.now(UTC).isoformat()\n        self.status = f\"{self.phase} running; answer its gates in the Approval Inbox\"\n        repo = target_repo(run, store.load_state().get(\"run_settings\"))  # raises at once when a fix has no repository\n        page = f\"{inbox_url()}/outputs?run={run['run_id']}&tab=approvals\"\n        await post(self, title, f\"{title}: running in {repo}. Its stage gates wait in the Approval Inbox: {page} (side bar → \"\n                                f\"Approvals) or {inbox_url()}; start it with `python -m platform_core.inbox` if it is not running.\"\n                                f\"\\n\\n{overall_progress(store, kind, self.phase)}\")\n        out = await run_phase(self.phase, run)\n        used = fmt_usage(usage_of(read_ledger(store.path.parent, store.run_id, since=started)))\n        if out.get(\"stopped\"):\n            await post(self, f\"{title} stopped\", f\"{out['summary']}\\n\\nTokens and cost until the stop: {used}\\n\\n\"\n                                                 f\"{overall_progress(store, kind)}\")\n            self.status = out[\"summary\"][:300]\n            self.stop(\"result\")  # nothing after this node runs; the run waits for Resume\n            return Message(text=pack_text(out))\n        await post(self, f\"{title} result\", f\"{out['summary']}\\n\\nTokens and cost of this phase: {used}\\n\\n{overall_progress(store, kind)}\")\n        self.status = out[\"summary\"]\n        return Message(text=pack_text(out))\n",
                 "fileTypes": [],
                 "file_path": "",
                 "password": false,
@@ -8069,7 +8860,21 @@
                 "value": "__UNDEFINED__",
                 "cache": true,
                 "allows_loop": false,
-                "group_outputs": false,
+                "group_outputs": true,
+                "tool_mode": true
+              },
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document",
+                "display_name": "Document",
+                "method": "document_text",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": true,
                 "tool_mode": true
               }
             ],
@@ -8104,7 +8909,106 @@
                 "list": false,
                 "show": true,
                 "multiline": true,
-                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticPhaseComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    PHASES,\n    TITLES,\n    auto_approve,\n    fmt_usage,\n    inbox_url,\n    overall_progress,\n    pack_text,\n    post,\n    read_ledger,\n    read_pack,\n    record_previous,\n    run_phase,\n    store_for,\n    target_repo,\n    usage_of,\n)\n\n\nclass AgenticPhaseComponent(Component):\n    display_name = \"Agentic Phase\"\n    description = \"Runs a whole phase (build, deliver or release). Its own stage gates wait in the Approval Inbox (127.0.0.1:7870).\"\n    icon = \"layers\"\n    name = \"AgenticPhase\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From the previous gate's Approve branch\"),\n        DropdownInput(name=\"phase\", display_name=\"Phase\", value=\"build\", options=list(PHASES)),\n    ]\n    outputs = [Output(display_name=\"Result\", name=\"result\", method=\"run\")]\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        gate, node, done = PHASES[self.phase]\n        title = TITLES.get(self.phase, self.phase)\n        if store.load_state().get(done):\n            if node:\n                auto_approve(graph, node)\n            self.status = f\"{self.phase} already done: passing through\"\n            await post(self, title, f\"{title}: already done in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.phase, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.phase} already done\"}))\n        from datetime import UTC, datetime\n\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        started = datetime.now(UTC).isoformat()\n        self.status = f\"{self.phase} running; answer its gates in the Approval Inbox\"\n        repo = target_repo(run, store.load_state().get(\"run_settings\"))  # raises at once when a fix has no repository\n        page = f\"{inbox_url()}/outputs?run={run['run_id']}&tab=approvals\"\n        await post(self, title, f\"{title}: running in {repo}. Its stage gates wait in the Approval Inbox: {page} (side bar → \"\n                                f\"Approvals) or {inbox_url()}; start it with `python -m platform_core.inbox` if it is not running.\"\n                                f\"\\n\\n{overall_progress(store, kind, self.phase)}\")\n        out = await run_phase(self.phase, run)\n        used = fmt_usage(usage_of(read_ledger(store.path.parent, store.run_id, since=started)))\n        await post(self, f\"{title} result\", f\"{out['summary']}\\n\\nTokens and cost of this phase: {used}\\n\\n{overall_progress(store, kind)}\")\n        self.status = out[\"summary\"]\n        return Message(text=pack_text(out))\n",
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline: AgenticDocumentComponent.\n\nOne sits above every stage and phase on the canvas. It receives that node's full document (the same text as the Playground,\nplus where the application's outputs are), so the document can be read inside the flow page: click the 🔍 next to this\nnode's output, or select the node to open Langflow's inspection panel. Langflow only computes an output that is connected,\nwhich is why the document goes through this node instead of a loose output.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import MessageTextInput, Output\nfrom lfx.schema.message import Message\n\n\nclass AgenticDocumentComponent(Component):\n    display_name = \"Document\"\n    description = \"The stage's full document and where the application's outputs are: inspect this node's output to read it.\"\n    icon = \"file-text\"\n    name = \"AgenticDocument\"\n\n    inputs = [MessageTextInput(name=\"document\", display_name=\"Document\", info=\"From a stage or phase node's Document output\")]\n    outputs = [Output(display_name=\"Document\", name=\"document_out\", method=\"show\")]\n\n    def show(self) -> Message:\n        text = str(self.document or \"\")\n        first = next((line.strip(\"# \").strip() for line in text.splitlines() if line.strip()), \"Document\")\n        self.status = first[:120]\n        return Message(text=text)\n",
+                "fileTypes": [],
+                "file_path": "",
+                "password": false,
+                "name": "code",
+                "advanced": true,
+                "api_editable": false,
+                "dynamic": true,
+                "info": "",
+                "load_from_db": false,
+                "title_case": false
+              },
+              "document": {
+                "tool_mode": false,
+                "trace_as_input": true,
+                "trace_as_metadata": true,
+                "load_from_db": false,
+                "list": false,
+                "list_add_label": "Add More",
+                "override_skip": false,
+                "required": false,
+                "placeholder": "",
+                "show": true,
+                "name": "document",
+                "value": "",
+                "display_name": "Document",
+                "advanced": false,
+                "api_editable": false,
+                "input_types": [
+                  "Message"
+                ],
+                "dynamic": false,
+                "info": "From a stage or phase node's Document output",
+                "title_case": false,
+                "track_in_telemetry": false,
+                "type": "str",
+                "_input_type": "MessageTextInput"
+              }
+            },
+            "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it.",
+            "icon": "file-text",
+            "base_classes": [
+              "Message"
+            ],
+            "display_name": "Document",
+            "documentation": "",
+            "minimized": false,
+            "custom_fields": {},
+            "output_types": [],
+            "pinned": false,
+            "conditional_paths": [],
+            "frozen": false,
+            "outputs": [
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document_out",
+                "display_name": "Document",
+                "method": "show",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": false,
+                "tool_mode": true
+              }
+            ],
+            "field_order": [],
+            "beta": false,
+            "legacy": false,
+            "edited": false,
+            "metadata": {},
+            "tool_mode": false
+          },
+          "type": "AgenticDocument",
+          "id": "build_doc",
+          "display_name": "Document",
+          "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it."
+        },
+        "id": "build_doc",
+        "type": "genericNode",
+        "position": {
+          "x": 6300,
+          "y": -380
+        }
+      },
+      {
+        "data": {
+          "node": {
+            "template": {
+              "_type": "Component",
+              "code": {
+                "type": "code",
+                "required": true,
+                "placeholder": "",
+                "list": false,
+                "show": true,
+                "multiline": true,
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticPhaseComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    PHASES,\n    TITLES,\n    auto_approve,\n    fmt_usage,\n    inbox_url,\n    overall_progress,\n    pack_text,\n    post,\n    read_ledger,\n    read_pack,\n    record_previous,\n    run_phase,\n    store_for,\n    target_repo,\n    usage_of,\n)\n\n\nclass AgenticPhaseComponent(Component):\n    display_name = \"Agentic Phase\"\n    description = \"Runs a whole phase (build, deliver or release). Its own stage gates wait in the Approval Inbox (127.0.0.1:7870).\"\n    icon = \"layers\"\n    name = \"AgenticPhase\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From the previous gate's Approve branch\"),\n        DropdownInput(name=\"phase\", display_name=\"Phase\", value=\"build\", options=list(PHASES)),\n    ]\n    outputs = [Output(display_name=\"Result\", name=\"result\", method=\"run\", group_outputs=True),\n               Output(display_name=\"Document\", name=\"document\", method=\"document_text\", group_outputs=True)]\n\n    def document_text(self) -> Message:\n        \"\"\"The phase's status and where the application's outputs are (shown by the Document node above this one).\"\"\"\n        from platform_core.gui_pipeline import stage_document\n\n        return Message(text=stage_document(self.phase, store_for(read_pack(str(self.pack))[\"run\"])))\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        gate, node, done = PHASES[self.phase]\n        title = TITLES.get(self.phase, self.phase)\n        if store.load_state().get(done):\n            if node:\n                auto_approve(graph, node)\n            self.status = f\"{self.phase} already done: passing through\"\n            await post(self, title, f\"{title}: already done in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.phase, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.phase} already done\"}))\n        from datetime import UTC, datetime\n\n        from platform_core.run_control import stop_reason\n\n        stopped = stop_reason(store)\n        if stopped:\n            await post(self, title, f\"{title}: not started, the run was {stopped}. Resume continues from here.\")\n            self.status = f\"{self.phase}: {stopped}\"\n            self.stop(\"result\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.phase, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.phase} not started: {stopped}\"}))\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        started = datetime.now(UTC).isoformat()\n        self.status = f\"{self.phase} running; answer its gates in the Approval Inbox\"\n        repo = target_repo(run, store.load_state().get(\"run_settings\"))  # raises at once when a fix has no repository\n        page = f\"{inbox_url()}/outputs?run={run['run_id']}&tab=approvals\"\n        await post(self, title, f\"{title}: running in {repo}. Its stage gates wait in the Approval Inbox: {page} (side bar → \"\n                                f\"Approvals) or {inbox_url()}; start it with `python -m platform_core.inbox` if it is not running.\"\n                                f\"\\n\\n{overall_progress(store, kind, self.phase)}\")\n        out = await run_phase(self.phase, run)\n        used = fmt_usage(usage_of(read_ledger(store.path.parent, store.run_id, since=started)))\n        if out.get(\"stopped\"):\n            await post(self, f\"{title} stopped\", f\"{out['summary']}\\n\\nTokens and cost until the stop: {used}\\n\\n\"\n                                                 f\"{overall_progress(store, kind)}\")\n            self.status = out[\"summary\"][:300]\n            self.stop(\"result\")  # nothing after this node runs; the run waits for Resume\n            return Message(text=pack_text(out))\n        await post(self, f\"{title} result\", f\"{out['summary']}\\n\\nTokens and cost of this phase: {used}\\n\\n{overall_progress(store, kind)}\")\n        self.status = out[\"summary\"]\n        return Message(text=pack_text(out))\n",
                 "fileTypes": [],
                 "file_path": "",
                 "password": false,
@@ -8197,7 +9101,21 @@
                 "value": "__UNDEFINED__",
                 "cache": true,
                 "allows_loop": false,
-                "group_outputs": false,
+                "group_outputs": true,
+                "tool_mode": true
+              },
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document",
+                "display_name": "Document",
+                "method": "document_text",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": true,
                 "tool_mode": true
               }
             ],
@@ -8218,6 +9136,105 @@
         "position": {
           "x": 6720,
           "y": 200
+        }
+      },
+      {
+        "data": {
+          "node": {
+            "template": {
+              "_type": "Component",
+              "code": {
+                "type": "code",
+                "required": true,
+                "placeholder": "",
+                "list": false,
+                "show": true,
+                "multiline": true,
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline: AgenticDocumentComponent.\n\nOne sits above every stage and phase on the canvas. It receives that node's full document (the same text as the Playground,\nplus where the application's outputs are), so the document can be read inside the flow page: click the 🔍 next to this\nnode's output, or select the node to open Langflow's inspection panel. Langflow only computes an output that is connected,\nwhich is why the document goes through this node instead of a loose output.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import MessageTextInput, Output\nfrom lfx.schema.message import Message\n\n\nclass AgenticDocumentComponent(Component):\n    display_name = \"Document\"\n    description = \"The stage's full document and where the application's outputs are: inspect this node's output to read it.\"\n    icon = \"file-text\"\n    name = \"AgenticDocument\"\n\n    inputs = [MessageTextInput(name=\"document\", display_name=\"Document\", info=\"From a stage or phase node's Document output\")]\n    outputs = [Output(display_name=\"Document\", name=\"document_out\", method=\"show\")]\n\n    def show(self) -> Message:\n        text = str(self.document or \"\")\n        first = next((line.strip(\"# \").strip() for line in text.splitlines() if line.strip()), \"Document\")\n        self.status = first[:120]\n        return Message(text=text)\n",
+                "fileTypes": [],
+                "file_path": "",
+                "password": false,
+                "name": "code",
+                "advanced": true,
+                "api_editable": false,
+                "dynamic": true,
+                "info": "",
+                "load_from_db": false,
+                "title_case": false
+              },
+              "document": {
+                "tool_mode": false,
+                "trace_as_input": true,
+                "trace_as_metadata": true,
+                "load_from_db": false,
+                "list": false,
+                "list_add_label": "Add More",
+                "override_skip": false,
+                "required": false,
+                "placeholder": "",
+                "show": true,
+                "name": "document",
+                "value": "",
+                "display_name": "Document",
+                "advanced": false,
+                "api_editable": false,
+                "input_types": [
+                  "Message"
+                ],
+                "dynamic": false,
+                "info": "From a stage or phase node's Document output",
+                "title_case": false,
+                "track_in_telemetry": false,
+                "type": "str",
+                "_input_type": "MessageTextInput"
+              }
+            },
+            "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it.",
+            "icon": "file-text",
+            "base_classes": [
+              "Message"
+            ],
+            "display_name": "Document",
+            "documentation": "",
+            "minimized": false,
+            "custom_fields": {},
+            "output_types": [],
+            "pinned": false,
+            "conditional_paths": [],
+            "frozen": false,
+            "outputs": [
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document_out",
+                "display_name": "Document",
+                "method": "show",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": false,
+                "tool_mode": true
+              }
+            ],
+            "field_order": [],
+            "beta": false,
+            "legacy": false,
+            "edited": false,
+            "metadata": {},
+            "tool_mode": false
+          },
+          "type": "AgenticDocument",
+          "id": "deliver_doc",
+          "display_name": "Document",
+          "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it."
+        },
+        "id": "deliver_doc",
+        "type": "genericNode",
+        "position": {
+          "x": 6720,
+          "y": -380
         }
       },
       {
@@ -9142,7 +10159,7 @@
                 "list": false,
                 "show": true,
                 "multiline": true,
-                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticPhaseComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    PHASES,\n    TITLES,\n    auto_approve,\n    fmt_usage,\n    inbox_url,\n    overall_progress,\n    pack_text,\n    post,\n    read_ledger,\n    read_pack,\n    record_previous,\n    run_phase,\n    store_for,\n    target_repo,\n    usage_of,\n)\n\n\nclass AgenticPhaseComponent(Component):\n    display_name = \"Agentic Phase\"\n    description = \"Runs a whole phase (build, deliver or release). Its own stage gates wait in the Approval Inbox (127.0.0.1:7870).\"\n    icon = \"layers\"\n    name = \"AgenticPhase\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From the previous gate's Approve branch\"),\n        DropdownInput(name=\"phase\", display_name=\"Phase\", value=\"build\", options=list(PHASES)),\n    ]\n    outputs = [Output(display_name=\"Result\", name=\"result\", method=\"run\")]\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        gate, node, done = PHASES[self.phase]\n        title = TITLES.get(self.phase, self.phase)\n        if store.load_state().get(done):\n            if node:\n                auto_approve(graph, node)\n            self.status = f\"{self.phase} already done: passing through\"\n            await post(self, title, f\"{title}: already done in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.phase, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.phase} already done\"}))\n        from datetime import UTC, datetime\n\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        started = datetime.now(UTC).isoformat()\n        self.status = f\"{self.phase} running; answer its gates in the Approval Inbox\"\n        repo = target_repo(run, store.load_state().get(\"run_settings\"))  # raises at once when a fix has no repository\n        page = f\"{inbox_url()}/outputs?run={run['run_id']}&tab=approvals\"\n        await post(self, title, f\"{title}: running in {repo}. Its stage gates wait in the Approval Inbox: {page} (side bar → \"\n                                f\"Approvals) or {inbox_url()}; start it with `python -m platform_core.inbox` if it is not running.\"\n                                f\"\\n\\n{overall_progress(store, kind, self.phase)}\")\n        out = await run_phase(self.phase, run)\n        used = fmt_usage(usage_of(read_ledger(store.path.parent, store.run_id, since=started)))\n        await post(self, f\"{title} result\", f\"{out['summary']}\\n\\nTokens and cost of this phase: {used}\\n\\n{overall_progress(store, kind)}\")\n        self.status = out[\"summary\"]\n        return Message(text=pack_text(out))\n",
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticPhaseComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import DropdownInput, MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    PHASES,\n    TITLES,\n    auto_approve,\n    fmt_usage,\n    inbox_url,\n    overall_progress,\n    pack_text,\n    post,\n    read_ledger,\n    read_pack,\n    record_previous,\n    run_phase,\n    store_for,\n    target_repo,\n    usage_of,\n)\n\n\nclass AgenticPhaseComponent(Component):\n    display_name = \"Agentic Phase\"\n    description = \"Runs a whole phase (build, deliver or release). Its own stage gates wait in the Approval Inbox (127.0.0.1:7870).\"\n    icon = \"layers\"\n    name = \"AgenticPhase\"\n\n    inputs = [\n        MessageTextInput(name=\"pack\", display_name=\"Input\", info=\"From the previous gate's Approve branch\"),\n        DropdownInput(name=\"phase\", display_name=\"Phase\", value=\"build\", options=list(PHASES)),\n    ]\n    outputs = [Output(display_name=\"Result\", name=\"result\", method=\"run\", group_outputs=True),\n               Output(display_name=\"Document\", name=\"document\", method=\"document_text\", group_outputs=True)]\n\n    def document_text(self) -> Message:\n        \"\"\"The phase's status and where the application's outputs are (shown by the Document node above this one).\"\"\"\n        from platform_core.gui_pipeline import stage_document\n\n        return Message(text=stage_document(self.phase, store_for(read_pack(str(self.pack))[\"run\"])))\n\n    async def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        record_previous(pack, graph)\n        run, store = pack[\"run\"], store_for(pack[\"run\"])\n        gate, node, done = PHASES[self.phase]\n        title = TITLES.get(self.phase, self.phase)\n        if store.load_state().get(done):\n            if node:\n                auto_approve(graph, node)\n            self.status = f\"{self.phase} already done: passing through\"\n            await post(self, title, f\"{title}: already done in this run, passing through.\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.phase, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.phase} already done\"}))\n        from datetime import UTC, datetime\n\n        from platform_core.run_control import stop_reason\n\n        stopped = stop_reason(store)\n        if stopped:\n            await post(self, title, f\"{title}: not started, the run was {stopped}. Resume continues from here.\")\n            self.status = f\"{self.phase}: {stopped}\"\n            self.stop(\"result\")\n            return Message(text=pack_text({\"run\": run, \"stage\": self.phase, \"gate\": gate, \"skipped\": True,\n                                           \"summary\": f\"{self.phase} not started: {stopped}\"}))\n        kind = \"bugfix\" if run.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        started = datetime.now(UTC).isoformat()\n        self.status = f\"{self.phase} running; answer its gates in the Approval Inbox\"\n        repo = target_repo(run, store.load_state().get(\"run_settings\"))  # raises at once when a fix has no repository\n        page = f\"{inbox_url()}/outputs?run={run['run_id']}&tab=approvals\"\n        await post(self, title, f\"{title}: running in {repo}. Its stage gates wait in the Approval Inbox: {page} (side bar → \"\n                                f\"Approvals) or {inbox_url()}; start it with `python -m platform_core.inbox` if it is not running.\"\n                                f\"\\n\\n{overall_progress(store, kind, self.phase)}\")\n        out = await run_phase(self.phase, run)\n        used = fmt_usage(usage_of(read_ledger(store.path.parent, store.run_id, since=started)))\n        if out.get(\"stopped\"):\n            await post(self, f\"{title} stopped\", f\"{out['summary']}\\n\\nTokens and cost until the stop: {used}\\n\\n\"\n                                                 f\"{overall_progress(store, kind)}\")\n            self.status = out[\"summary\"][:300]\n            self.stop(\"result\")  # nothing after this node runs; the run waits for Resume\n            return Message(text=pack_text(out))\n        await post(self, f\"{title} result\", f\"{out['summary']}\\n\\nTokens and cost of this phase: {used}\\n\\n{overall_progress(store, kind)}\")\n        self.status = out[\"summary\"]\n        return Message(text=pack_text(out))\n",
                 "fileTypes": [],
                 "file_path": "",
                 "password": false,
@@ -9235,7 +10252,21 @@
                 "value": "__UNDEFINED__",
                 "cache": true,
                 "allows_loop": false,
-                "group_outputs": false,
+                "group_outputs": true,
+                "tool_mode": true
+              },
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document",
+                "display_name": "Document",
+                "method": "document_text",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": true,
                 "tool_mode": true
               }
             ],
@@ -9270,7 +10301,106 @@
                 "list": false,
                 "show": true,
                 "multiline": true,
-                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticRunSummaryComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    lineage_table,\n    overall_progress,\n    read_pack,\n    record_previous,\n    run_plan_table,\n    store_for,\n    usage_table,\n)\n\n\nclass AgenticRunSummaryComponent(Component):\n    display_name = \"Run Summary\"\n    description = \"Final summary of the run: progress, the run plan, the lineage of approved outputs, where the documents are.\"\n    icon = \"file-text\"\n    name = \"AgenticRunSummary\"\n\n    inputs = [MessageTextInput(name=\"pack\", display_name=\"Input\")]\n    outputs = [Output(display_name=\"Summary\", name=\"summary\", method=\"run\")]\n\n    def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        record_previous(pack, graph)\n        store = store_for(pack[\"run\"])\n        state = store.load_state()\n        kind = \"bugfix\" if state.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        docs = sorted(p.name for p in (store.path / \"docs\").glob(\"*.md\")) if (store.path / \"docs\").exists() else []\n        text = (f\"**Run {store.run_id}** ({state.get('work_type')}) finished at {pack.get('stage')}. Spent ${state.get('spent_usd', 0)}.\\n\\n\"\n                f\"{overall_progress(store, kind)}\\n\\n{run_plan_table(store, kind)}\\n\\n{lineage_table(store)}\\n\\n\"\n                f\"{usage_table(store, kind)}\\n\\n\"\n                f\"- Topic branch: {state.get('topic_branch') or '-'}\\n- Documents in {store.path / 'docs'}: {', '.join(docs) or '-'}\")\n        self.status = text\n        return Message(text=text)\n",
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline: AgenticDocumentComponent.\n\nOne sits above every stage and phase on the canvas. It receives that node's full document (the same text as the Playground,\nplus where the application's outputs are), so the document can be read inside the flow page: click the 🔍 next to this\nnode's output, or select the node to open Langflow's inspection panel. Langflow only computes an output that is connected,\nwhich is why the document goes through this node instead of a loose output.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import MessageTextInput, Output\nfrom lfx.schema.message import Message\n\n\nclass AgenticDocumentComponent(Component):\n    display_name = \"Document\"\n    description = \"The stage's full document and where the application's outputs are: inspect this node's output to read it.\"\n    icon = \"file-text\"\n    name = \"AgenticDocument\"\n\n    inputs = [MessageTextInput(name=\"document\", display_name=\"Document\", info=\"From a stage or phase node's Document output\")]\n    outputs = [Output(display_name=\"Document\", name=\"document_out\", method=\"show\")]\n\n    def show(self) -> Message:\n        text = str(self.document or \"\")\n        first = next((line.strip(\"# \").strip() for line in text.splitlines() if line.strip()), \"Document\")\n        self.status = first[:120]\n        return Message(text=text)\n",
+                "fileTypes": [],
+                "file_path": "",
+                "password": false,
+                "name": "code",
+                "advanced": true,
+                "api_editable": false,
+                "dynamic": true,
+                "info": "",
+                "load_from_db": false,
+                "title_case": false
+              },
+              "document": {
+                "tool_mode": false,
+                "trace_as_input": true,
+                "trace_as_metadata": true,
+                "load_from_db": false,
+                "list": false,
+                "list_add_label": "Add More",
+                "override_skip": false,
+                "required": false,
+                "placeholder": "",
+                "show": true,
+                "name": "document",
+                "value": "",
+                "display_name": "Document",
+                "advanced": false,
+                "api_editable": false,
+                "input_types": [
+                  "Message"
+                ],
+                "dynamic": false,
+                "info": "From a stage or phase node's Document output",
+                "title_case": false,
+                "track_in_telemetry": false,
+                "type": "str",
+                "_input_type": "MessageTextInput"
+              }
+            },
+            "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it.",
+            "icon": "file-text",
+            "base_classes": [
+              "Message"
+            ],
+            "display_name": "Document",
+            "documentation": "",
+            "minimized": false,
+            "custom_fields": {},
+            "output_types": [],
+            "pinned": false,
+            "conditional_paths": [],
+            "frozen": false,
+            "outputs": [
+              {
+                "types": [
+                  "Message"
+                ],
+                "selected": "Message",
+                "name": "document_out",
+                "display_name": "Document",
+                "method": "show",
+                "value": "__UNDEFINED__",
+                "cache": true,
+                "allows_loop": false,
+                "group_outputs": false,
+                "tool_mode": true
+              }
+            ],
+            "field_order": [],
+            "beta": false,
+            "legacy": false,
+            "edited": false,
+            "metadata": {},
+            "tool_mode": false
+          },
+          "type": "AgenticDocument",
+          "id": "release_doc",
+          "display_name": "Document",
+          "description": "The stage's full document and where the application's outputs are: inspect this node's output to read it."
+        },
+        "id": "release_doc",
+        "type": "genericNode",
+        "position": {
+          "x": 7560,
+          "y": -380
+        }
+      },
+      {
+        "data": {
+          "node": {
+            "template": {
+              "_type": "Component",
+              "code": {
+                "type": "code",
+                "required": true,
+                "placeholder": "",
+                "list": false,
+                "show": true,
+                "multiline": true,
+                "value": "\"\"\"Langflow node for the GUI agentic pipeline (logic in platform_core.gui_pipeline): AgenticRunSummaryComponent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom lfx.custom import Component\nfrom lfx.io import MessageTextInput, Output\nfrom lfx.schema.message import Message\n\nfrom platform_core.gui_pipeline import (\n    lineage_table,\n    overall_progress,\n    read_pack,\n    record_previous,\n    run_plan_table,\n    store_for,\n    usage_table,\n)\n\n\nclass AgenticRunSummaryComponent(Component):\n    display_name = \"Run Summary\"\n    description = \"Final summary of the run: progress, the run plan, the lineage of approved outputs, where the documents are.\"\n    icon = \"file-text\"\n    name = \"AgenticRunSummary\"\n\n    inputs = [MessageTextInput(name=\"pack\", display_name=\"Input\")]\n    outputs = [Output(display_name=\"Summary\", name=\"summary\", method=\"run\")]\n\n    def run(self) -> Message:\n        pack = read_pack(str(self.pack))\n        graph = getattr(self, \"graph\", None)\n        record_previous(pack, graph)\n        store = store_for(pack[\"run\"])\n        state = store.load_state()\n        kind = \"bugfix\" if state.get(\"work_type\") in (\"bug_fix\", \"hot_fix\") else \"delivery\"\n        docs = sorted(p.name for p in (store.path / \"docs\").glob(\"*.md\")) if (store.path / \"docs\").exists() else []\n        from platform_core.gui_pipeline import output_map, read_ledger, usage_of\n\n        spent = usage_of(read_ledger(store.path.parent, store.run_id))[\"cost\"]  # every phase included, failed attempts too\n        text = (f\"**Run {store.run_id}** ({state.get('work_type')}) finished at {pack.get('stage')}. Spent ${spent:.2f}.\\n\\n\"\n                f\"{overall_progress(store, kind)}\\n\\n{run_plan_table(store, kind)}\\n\\n{lineage_table(store)}\\n\\n\"\n                f\"{usage_table(store, kind)}\\n\\n\"\n                f\"{output_map(store)}\\n\\n\"\n                f\"- Topic branch: {state.get('topic_branch') or '-'}\\n- Documents in {store.path / 'docs'}: {', '.join(docs) or '-'}\")\n        self.status = text\n        return Message(text=text)\n",
                 "fileTypes": [],
                 "file_path": "",
                 "password": false,
@@ -9663,6 +10793,34 @@
       },
       {
         "source": "settings",
+        "target": "settings_doc",
+        "data": {
+          "sourceHandle": {
+            "dataType": "AgenticRunSettings",
+            "id": "settings",
+            "name": "document",
+            "output_types": [
+              "Message"
+            ]
+          },
+          "targetHandle": {
+            "fieldName": "document",
+            "id": "settings_doc",
+            "inputTypes": [
+              "Message"
+            ],
+            "type": "str"
+          }
+        },
+        "sourceHandle": "{œdataTypeœ:œAgenticRunSettingsœ,œidœ:œsettingsœ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}",
+        "targetHandle": "{œfieldNameœ:œdocumentœ,œidœ:œsettings_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "id": "reactflow__edge-settings{œdataTypeœ:œAgenticRunSettingsœ,œidœ:œsettingsœ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}-settings_doc{œfieldNameœ:œdocumentœ,œidœ:œsettings_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "animated": false,
+        "className": "",
+        "selected": false
+      },
+      {
+        "source": "settings",
         "target": "prereqs",
         "data": {
           "sourceHandle": {
@@ -9713,6 +10871,34 @@
         "sourceHandle": "{œdataTypeœ:œAgenticPrerequisitesœ,œidœ:œprereqsœ,œnameœ:œresultœ,œoutput_typesœ:[œMessageœ]}",
         "targetHandle": "{œfieldNameœ:œpackœ,œidœ:œs1œ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
         "id": "reactflow__edge-prereqs{œdataTypeœ:œAgenticPrerequisitesœ,œidœ:œprereqsœ,œnameœ:œresultœ,œoutput_typesœ:[œMessageœ]}-s1{œfieldNameœ:œpackœ,œidœ:œs1œ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "animated": false,
+        "className": "",
+        "selected": false
+      },
+      {
+        "source": "s1",
+        "target": "s1_doc",
+        "data": {
+          "sourceHandle": {
+            "dataType": "AgenticStage",
+            "id": "s1",
+            "name": "document",
+            "output_types": [
+              "Message"
+            ]
+          },
+          "targetHandle": {
+            "fieldName": "document",
+            "id": "s1_doc",
+            "inputTypes": [
+              "Message"
+            ],
+            "type": "str"
+          }
+        },
+        "sourceHandle": "{œdataTypeœ:œAgenticStageœ,œidœ:œs1œ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}",
+        "targetHandle": "{œfieldNameœ:œdocumentœ,œidœ:œs1_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "id": "reactflow__edge-s1{œdataTypeœ:œAgenticStageœ,œidœ:œs1œ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}-s1_doc{œfieldNameœ:œdocumentœ,œidœ:œs1_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
         "animated": false,
         "className": "",
         "selected": false
@@ -9915,6 +11101,34 @@
       },
       {
         "source": "s2",
+        "target": "s2_doc",
+        "data": {
+          "sourceHandle": {
+            "dataType": "AgenticStage",
+            "id": "s2",
+            "name": "document",
+            "output_types": [
+              "Message"
+            ]
+          },
+          "targetHandle": {
+            "fieldName": "document",
+            "id": "s2_doc",
+            "inputTypes": [
+              "Message"
+            ],
+            "type": "str"
+          }
+        },
+        "sourceHandle": "{œdataTypeœ:œAgenticStageœ,œidœ:œs2œ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}",
+        "targetHandle": "{œfieldNameœ:œdocumentœ,œidœ:œs2_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "id": "reactflow__edge-s2{œdataTypeœ:œAgenticStageœ,œidœ:œs2œ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}-s2_doc{œfieldNameœ:œdocumentœ,œidœ:œs2_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "animated": false,
+        "className": "",
+        "selected": false
+      },
+      {
+        "source": "s2",
         "target": "gate_s2",
         "data": {
           "sourceHandle": {
@@ -10105,6 +11319,34 @@
         "sourceHandle": "{œdataTypeœ:œHumanInputœ,œidœ:œgate_s2œ,œnameœ:œbranch_approveœ,œoutput_typesœ:[œMessageœ]}",
         "targetHandle": "{œfieldNameœ:œpackœ,œidœ:œs3œ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
         "id": "reactflow__edge-gate_s2{œdataTypeœ:œHumanInputœ,œidœ:œgate_s2œ,œnameœ:œbranch_approveœ,œoutput_typesœ:[œMessageœ]}-s3{œfieldNameœ:œpackœ,œidœ:œs3œ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "animated": false,
+        "className": "",
+        "selected": false
+      },
+      {
+        "source": "s3",
+        "target": "s3_doc",
+        "data": {
+          "sourceHandle": {
+            "dataType": "AgenticStage",
+            "id": "s3",
+            "name": "document",
+            "output_types": [
+              "Message"
+            ]
+          },
+          "targetHandle": {
+            "fieldName": "document",
+            "id": "s3_doc",
+            "inputTypes": [
+              "Message"
+            ],
+            "type": "str"
+          }
+        },
+        "sourceHandle": "{œdataTypeœ:œAgenticStageœ,œidœ:œs3œ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}",
+        "targetHandle": "{œfieldNameœ:œdocumentœ,œidœ:œs3_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "id": "reactflow__edge-s3{œdataTypeœ:œAgenticStageœ,œidœ:œs3œ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}-s3_doc{œfieldNameœ:œdocumentœ,œidœ:œs3_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
         "animated": false,
         "className": "",
         "selected": false
@@ -10307,6 +11549,34 @@
       },
       {
         "source": "s3b",
+        "target": "s3b_doc",
+        "data": {
+          "sourceHandle": {
+            "dataType": "AgenticStage",
+            "id": "s3b",
+            "name": "document",
+            "output_types": [
+              "Message"
+            ]
+          },
+          "targetHandle": {
+            "fieldName": "document",
+            "id": "s3b_doc",
+            "inputTypes": [
+              "Message"
+            ],
+            "type": "str"
+          }
+        },
+        "sourceHandle": "{œdataTypeœ:œAgenticStageœ,œidœ:œs3bœ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}",
+        "targetHandle": "{œfieldNameœ:œdocumentœ,œidœ:œs3b_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "id": "reactflow__edge-s3b{œdataTypeœ:œAgenticStageœ,œidœ:œs3bœ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}-s3b_doc{œfieldNameœ:œdocumentœ,œidœ:œs3b_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "animated": false,
+        "className": "",
+        "selected": false
+      },
+      {
+        "source": "s3b",
         "target": "gate_s3b",
         "data": {
           "sourceHandle": {
@@ -10497,6 +11767,34 @@
         "sourceHandle": "{œdataTypeœ:œHumanInputœ,œidœ:œgate_s3bœ,œnameœ:œbranch_approveœ,œoutput_typesœ:[œMessageœ]}",
         "targetHandle": "{œfieldNameœ:œpackœ,œidœ:œs4œ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
         "id": "reactflow__edge-gate_s3b{œdataTypeœ:œHumanInputœ,œidœ:œgate_s3bœ,œnameœ:œbranch_approveœ,œoutput_typesœ:[œMessageœ]}-s4{œfieldNameœ:œpackœ,œidœ:œs4œ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "animated": false,
+        "className": "",
+        "selected": false
+      },
+      {
+        "source": "s4",
+        "target": "s4_doc",
+        "data": {
+          "sourceHandle": {
+            "dataType": "AgenticStage",
+            "id": "s4",
+            "name": "document",
+            "output_types": [
+              "Message"
+            ]
+          },
+          "targetHandle": {
+            "fieldName": "document",
+            "id": "s4_doc",
+            "inputTypes": [
+              "Message"
+            ],
+            "type": "str"
+          }
+        },
+        "sourceHandle": "{œdataTypeœ:œAgenticStageœ,œidœ:œs4œ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}",
+        "targetHandle": "{œfieldNameœ:œdocumentœ,œidœ:œs4_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "id": "reactflow__edge-s4{œdataTypeœ:œAgenticStageœ,œidœ:œs4œ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}-s4_doc{œfieldNameœ:œdocumentœ,œidœ:œs4_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
         "animated": false,
         "className": "",
         "selected": false
@@ -10699,6 +11997,34 @@
       },
       {
         "source": "s5",
+        "target": "s5_doc",
+        "data": {
+          "sourceHandle": {
+            "dataType": "AgenticStage",
+            "id": "s5",
+            "name": "document",
+            "output_types": [
+              "Message"
+            ]
+          },
+          "targetHandle": {
+            "fieldName": "document",
+            "id": "s5_doc",
+            "inputTypes": [
+              "Message"
+            ],
+            "type": "str"
+          }
+        },
+        "sourceHandle": "{œdataTypeœ:œAgenticStageœ,œidœ:œs5œ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}",
+        "targetHandle": "{œfieldNameœ:œdocumentœ,œidœ:œs5_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "id": "reactflow__edge-s5{œdataTypeœ:œAgenticStageœ,œidœ:œs5œ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}-s5_doc{œfieldNameœ:œdocumentœ,œidœ:œs5_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "animated": false,
+        "className": "",
+        "selected": false
+      },
+      {
+        "source": "s5",
         "target": "gate_s5",
         "data": {
           "sourceHandle": {
@@ -10895,6 +12221,34 @@
       },
       {
         "source": "build",
+        "target": "build_doc",
+        "data": {
+          "sourceHandle": {
+            "dataType": "AgenticPhase",
+            "id": "build",
+            "name": "document",
+            "output_types": [
+              "Message"
+            ]
+          },
+          "targetHandle": {
+            "fieldName": "document",
+            "id": "build_doc",
+            "inputTypes": [
+              "Message"
+            ],
+            "type": "str"
+          }
+        },
+        "sourceHandle": "{œdataTypeœ:œAgenticPhaseœ,œidœ:œbuildœ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}",
+        "targetHandle": "{œfieldNameœ:œdocumentœ,œidœ:œbuild_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "id": "reactflow__edge-build{œdataTypeœ:œAgenticPhaseœ,œidœ:œbuildœ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}-build_doc{œfieldNameœ:œdocumentœ,œidœ:œbuild_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "animated": false,
+        "className": "",
+        "selected": false
+      },
+      {
+        "source": "build",
         "target": "deliver",
         "data": {
           "sourceHandle": {
@@ -10917,6 +12271,34 @@
         "sourceHandle": "{œdataTypeœ:œAgenticPhaseœ,œidœ:œbuildœ,œnameœ:œresultœ,œoutput_typesœ:[œMessageœ]}",
         "targetHandle": "{œfieldNameœ:œpackœ,œidœ:œdeliverœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
         "id": "reactflow__edge-build{œdataTypeœ:œAgenticPhaseœ,œidœ:œbuildœ,œnameœ:œresultœ,œoutput_typesœ:[œMessageœ]}-deliver{œfieldNameœ:œpackœ,œidœ:œdeliverœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "animated": false,
+        "className": "",
+        "selected": false
+      },
+      {
+        "source": "deliver",
+        "target": "deliver_doc",
+        "data": {
+          "sourceHandle": {
+            "dataType": "AgenticPhase",
+            "id": "deliver",
+            "name": "document",
+            "output_types": [
+              "Message"
+            ]
+          },
+          "targetHandle": {
+            "fieldName": "document",
+            "id": "deliver_doc",
+            "inputTypes": [
+              "Message"
+            ],
+            "type": "str"
+          }
+        },
+        "sourceHandle": "{œdataTypeœ:œAgenticPhaseœ,œidœ:œdeliverœ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}",
+        "targetHandle": "{œfieldNameœ:œdocumentœ,œidœ:œdeliver_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "id": "reactflow__edge-deliver{œdataTypeœ:œAgenticPhaseœ,œidœ:œdeliverœ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}-deliver_doc{œfieldNameœ:œdocumentœ,œidœ:œdeliver_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
         "animated": false,
         "className": "",
         "selected": false
@@ -11113,6 +12495,34 @@
         "sourceHandle": "{œdataTypeœ:œHumanInputœ,œidœ:œgate_deliverœ,œnameœ:œbranch_approveœ,œoutput_typesœ:[œMessageœ]}",
         "targetHandle": "{œfieldNameœ:œpackœ,œidœ:œreleaseœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
         "id": "reactflow__edge-gate_deliver{œdataTypeœ:œHumanInputœ,œidœ:œgate_deliverœ,œnameœ:œbranch_approveœ,œoutput_typesœ:[œMessageœ]}-release{œfieldNameœ:œpackœ,œidœ:œreleaseœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "animated": false,
+        "className": "",
+        "selected": false
+      },
+      {
+        "source": "release",
+        "target": "release_doc",
+        "data": {
+          "sourceHandle": {
+            "dataType": "AgenticPhase",
+            "id": "release",
+            "name": "document",
+            "output_types": [
+              "Message"
+            ]
+          },
+          "targetHandle": {
+            "fieldName": "document",
+            "id": "release_doc",
+            "inputTypes": [
+              "Message"
+            ],
+            "type": "str"
+          }
+        },
+        "sourceHandle": "{œdataTypeœ:œAgenticPhaseœ,œidœ:œreleaseœ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}",
+        "targetHandle": "{œfieldNameœ:œdocumentœ,œidœ:œrelease_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
+        "id": "reactflow__edge-release{œdataTypeœ:œAgenticPhaseœ,œidœ:œreleaseœ,œnameœ:œdocumentœ,œoutput_typesœ:[œMessageœ]}-release_doc{œfieldNameœ:œdocumentœ,œidœ:œrelease_docœ,œinputTypesœ:[œMessageœ],œtypeœ:œstrœ}",
         "animated": false,
         "className": "",
         "selected": false

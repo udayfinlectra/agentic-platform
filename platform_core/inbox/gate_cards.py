@@ -3,7 +3,9 @@ buttons, and one run card with progress, stages, tokens and cost. Each page defi
 
 gateCard(item, onDone)  a waiting gate: summary, artifacts, reviewer and comment, the inputs that gate needs, its buttons;
                         a decision is POSTed to /api/decide and onDone() runs after it is recorded
-runCard(run, {links})   a run from /api/runs: need, links, progress bar, stage chips, tokens and cost per stage
+runCard(run, {links, controls})   a run from /api/runs: need, links, progress bar, stage chips, tokens and cost per stage,
+                        and (controls) Stop / Resume / Start fresh
+runControl(runId, action, onDone)  POST /api/run/<stop|resume|fresh> after a confirmation
 """
 
 GATE_CARDS_JS = r"""
@@ -57,6 +59,19 @@ async function sendDecision(it, decision, card, err, onDone) {
   const out = await res.json(); if (!res.ok) { err.textContent = out.error; return; }
   card.remove(); onDone && onDone();
 }
+const CONTROL_QUESTIONS = {
+  stop: id => `Stop run ${id} now? Finished tasks and approvals are kept; Resume continues from here.`,
+  resume: id => `Resume run ${id}? Approved stages and finished tasks are skipped.`,
+  fresh: id => `Start a new run from S1 with the same need and settings as ${id}?`,
+};
+async function runControl(runId, action, onDone) {
+  if (!confirm(CONTROL_QUESTIONS[action](runId))) return null;
+  const res = await fetch(`/api/run/${action}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({run: runId, reviewer})});
+  const out = await res.json();
+  if (!res.ok) { alert(out.error || res.statusText); return null; }
+  onDone && onDone(out);
+  return out;
+}
 function runCard(r, opts = {}) {
   const c = $("div", {class: "rc"});
   const pct = r.total ? Math.round(100 * r.done / r.total) : 0;
@@ -64,9 +79,16 @@ function runCard(r, opts = {}) {
   if (opts.links !== false) c.append($("div", {class: "links"}, $("a", {href: `/outputs?run=${encodeURIComponent(r.run_id)}`, text: "Outputs →"}),
                                                             $("a", {href: `/skills?run=${encodeURIComponent(r.run_id)}`, text: "Stack & skills →"})));
   c.append($("div", {class: "meta", text: `${r.done} of ${r.total} stages done (${pct}%) · ${r.status || ""}`}));
+  if (opts.controls) {
+    const mk = (action, label) => { const b = $("button", {type: "button", class: "mini " + action, text: label}); b.onclick = () => runControl(r.run_id, action, opts.onControl); return b; };
+    c.append($("div", {class: "ctl"}, mk("stop", "Stop"), mk("resume", "Resume"), mk("fresh", "Start fresh")));
+  }
   const bar = $("div", {class: "pbar", role: "progressbar", "aria-valuenow": String(pct), "aria-valuemin": "0", "aria-valuemax": "100"});
   const fill = $("i"); fill.style.width = pct + "%"; bar.append(fill); c.append(bar);
-  c.append($("div", {class: "chips"}, ...r.stages.map(s => $("span", {class: "chip " + s.status, title: `${s.title}: ${s.status}`, text: s.stage}))));
+  c.append($("div", {class: "chips"}, ...r.stages.map(s => $("span", {class: "chip " + s.status, title: `${s.title}: ${s.status}${s.detail ? " · " + s.detail : ""}`, text: s.stage}))));
+  const now = r.stages.find(s => ["running", "waiting", "failed", "stopped"].includes(s.status) && s.detail);
+  if (now) c.append($("div", {class: "meta", text: `${now.title}: ${now.detail}`}));
+  if (r.last_activity) c.append($("div", {class: "meta", text: `last LLM call ${r.last_activity.replace("T", " ")} UTC`}));
   const t = $("table"); t.append($("tr", {}, ...["Stage", "Calls", "In", "Out", "Cost"].map(h => $("th", {text: h}))));
   for (const u of r.usage) t.append($("tr", {}, $("td", {text: `${u.stage} ${u.title}`}), $("td", {text: fmt(u.calls)}), $("td", {text: fmt(u.input)}), $("td", {text: fmt(u.output)}), $("td", {text: "$" + u.cost.toFixed(2)})));
   const T = r.total_usage;

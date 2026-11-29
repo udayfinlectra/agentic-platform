@@ -538,5 +538,7 @@ async def run_release_phase(release: Release, reviewer: GateService, store: RunS
     plan = release_plan(store.run_id, state.get("work_type", "new_development"), release.ws.topic, budget_usd)
     gates = RecordingGates(ReleaseGates(reviewer, store, config=release.cfg), store)
     release.gates = gates  # E6 goes through the same recorded gate service
+    from platform_core.run_control import stop_requested_for
+
     return await Scheduler(plan, release.router(), gates, store=store, max_parallel=2, max_attempts=1,  # no second apply after a rollback
-                           on_stage_approved=release.on_stage_approved).run()
+                           resume=True, stop_requested=stop_requested_for(store), on_stage_approved=release.on_stage_approved).run()

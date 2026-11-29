@@ -7,7 +7,9 @@ GET  /api/pending           waiting gate requests (JSON)
 GET  /api/artifact?run=&name=   one artifact of a run (JSON), for reviewing before deciding
 GET  /outputs?run=          Langflow with a side bar (hide / show): the run's outputs and its approvals
 GET  /api/outputs?run=      the run's overview, prerequisites report and stage documents (Markdown, JSON)
+GET  /api/messages?run=     the run's Playground messages from Langflow (the run page's Live tab)
 POST /api/decide            {id, decision, reviewer, comment, data}
+POST /api/run/stop|resume|fresh   {run, reviewer}: stop the run now, resume it, or start it fresh (platform_core.run_control)
 """
 
 from __future__ import annotations
@@ -64,6 +66,14 @@ def make_handler(runs_root: Path):
                 except FileNotFoundError as exc:
                     return self._json(404, {"error": str(exc)})
                 return self._json(200, run_outputs(runs_root, store.run_id))
+            if url.path == "/api/messages":  # the run page's Live tab
+                from .live import run_messages
+
+                try:
+                    store = self._store(parse_qs(url.query).get("run", [""])[0])
+                except FileNotFoundError as exc:
+                    return self._json(404, {"error": str(exc)})
+                return self._json(200, run_messages(runs_root, store.run_id))
             if url.path == "/skills":  # Stack & skills editor (G-STACK)
                 return self._send(200, SKILLS_PAGE.encode("utf-8"), "text/html; charset=utf-8")
             if url.path == "/api/skills":
@@ -95,7 +105,8 @@ def make_handler(runs_root: Path):
 
         def do_POST(self):
             path = urlparse(self.path).path
-            if path not in ("/api/decide", "/api/skills/choices", "/api/skills/save", "/api/skills/revert"):
+            if path not in ("/api/decide", "/api/skills/choices", "/api/skills/save", "/api/skills/revert", "/api/run/stop",
+                            "/api/run/resume", "/api/run/fresh"):
                 return self._json(404, {"error": "not found"})
             if self.headers.get("Origin") not in (None, "null") and not re.match(r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
                                                                                  self.headers.get("Origin", "")):
@@ -106,6 +117,14 @@ def make_handler(runs_root: Path):
                 if path == "/api/decide":
                     record = decide(runs_root, str(body["id"]), str(body["decision"]), str(body.get("reviewer", "")),
                                     str(body.get("comment", "")), body.get("data") if isinstance(body.get("data"), dict) else {})
+                elif path.startswith("/api/run/"):
+                    import asyncio
+
+                    from .. import run_control
+
+                    store = self._store(str(body.get("run", "")))
+                    by = str(body.get("reviewer", "")).strip() or "run page"
+                    record = asyncio.run(run_control.ACTIONS[path.rsplit("/", 1)[1]](runs_root, store.run_id, by))
                 else:
                     from .. import overrides
 
@@ -122,6 +141,8 @@ def make_handler(runs_root: Path):
                 return self._json(HTTPStatus.CONFLICT, {"error": str(exc)})
             except (KeyError, ValueError, FileNotFoundError) as exc:
                 return self._json(400, {"error": str(exc)})
+            except Exception as exc:  # noqa: BLE001 - Langflow down or refusing (run control): say so instead of dropping
+                return self._json(502, {"error": f"{type(exc).__name__}: {str(exc)[:400]}"})
             return self._json(200, record)
 
     return Handler
@@ -166,6 +187,9 @@ aside{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}aside
 .pbar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:4px 0 8px}.pbar>i{display:block;height:100%;background:var(--accent)}
 .chips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}.chip{border:1px solid var(--line);border-radius:999px;padding:1px 7px;font-size:11px;color:var(--mute)}
 .chip.done{border-color:var(--ok);color:var(--ok)}.chip.waiting{border-color:var(--warn);color:var(--warn)}
+.chip.running{border-color:var(--accent);color:var(--accent);font-weight:650}.chip.failed{border-color:var(--bad);color:var(--bad)}
+.chip.stopped{border-style:dashed}
+.rc .ctl{display:flex;gap:6px;margin:6px 0}.rc button.mini{padding:3px 9px;font-size:12px}.rc button.mini.stop{color:var(--bad)}
 .rc table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.rc td,.rc th{padding:2px 4px;text-align:right;border-top:1px solid var(--line)}
 .rc td:first-child,.rc th:first-child{text-align:left}.rc th{color:var(--mute);font-weight:500}.rc tr.total td{font-weight:650}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin:10px 0}
@@ -197,7 +221,7 @@ function renderRuns(runs) {
   const side = document.getElementById("side");
   side.innerHTML = ""; side.append($("h2", {text: "Runs"}));
   if (!runs.length) { side.append($("p", {class: "empty", text: "No runs yet."})); return; }
-  for (const r of runs) side.append(runCard(r));
+  for (const r of runs) side.append(runCard(r, {controls: true, onControl: load}));
 }
 async function load() {
   try { render(await (await fetch("/api/pending")).json()); } catch (e) {}
