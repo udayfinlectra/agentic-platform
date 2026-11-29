@@ -32,6 +32,11 @@ The first runnable pieces of the platform, below the Langflow canvas. Everything
 - **approve** → dependants may start · **request_changes** → the stage's tasks rerun with the reviewer's comment as feedback (max `max_change_rounds`, then E2) · **reject** → the run stops and downstream tasks are cancelled.
 - A failing task retries (`max_attempts`) with the error as feedback, then fails the run.
 - Each task reserves its budget; if the run budget would be exceeded, gate **E1** opens (`raise_budget` with an amount, or `stop`).
+  Spent is what the LLM ledger recorded for the run (failed attempts included), not only what finished tasks reported.
+- `resume=True` (every phase) rebuilds an earlier run of the same plan from its events: finished tasks and approved stages are
+  kept, a stage whose tasks are all done asks its gate again, only unfinished tasks run.
+- `stop_requested()` is polled; a stop (or a cancelled run, e.g. its Langflow job stopped) cancels running tasks, so no LLM
+  call keeps running and spending.
 - Every event, artifact and gate decision is written to the run store; a decision is refused if an artifact changed after the request.
 
 ## Running on Langflow ([`platform_core/langflow/`](../platform_core/langflow))

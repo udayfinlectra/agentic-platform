@@ -80,7 +80,8 @@ async def test_rerun_restart_and_stop(tmp_path):
     again = await N.run_stage("S1", run, caller)
     message, start = N.record_outcome(again, "restart", graph())
     assert start["run_id"] == "run-ctl-r2" and start["need"] == run["need"] and "restarting from S1 as run run-ctl-r2" in message
-    (tmp_path / "runs" / "run-ctl-r2").mkdir()
+    fresh = RunStore(tmp_path / "runs", "run-ctl-r2")  # created with the old run's settings and Stack & skills choices
+    assert fresh.load_state()["run_settings"]["run_id"] == "run-ctl-r2" and fresh.load_state()["fresh_from"] == "run-ctl"
     assert N.next_run_id(store) == "run-ctl-r3"
     third = await N.run_stage("S1", run, caller)
     message, start = N.record_outcome(third, "stop", graph())
@@ -209,7 +210,7 @@ async def test_runs_overview_for_the_inbox_side_bar(tmp_path):
         encoding="utf-8")
     [ov] = N.runs_overview(tmp_path / "runs")
     assert ov["run_id"] == "run-side" and ov["done"] == 1 and ov["total"] == 9
-    assert ov["stages"][0] == {"stage": "S1", "title": "Intake", "status": "done"} and ov["stages"][1]["status"] == "todo"
+    assert ov["stages"][0] == {"stage": "S1", "title": "Intake", "status": "done", "detail": ""} and ov["stages"][1]["status"] == "todo"
     assert ov["usage"][0]["stage"] == "S1" and ov["total_usage"]["input"] == 900 and ov["total_usage"]["cost"] == 0.02
     assert ov["status"] == "in progress"  # not the run store's "created"
     await N.run_stage("S2", run, caller)

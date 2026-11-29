@@ -59,7 +59,9 @@ def pack_text(pack: dict[str, Any]) -> str:
     """What a gate card shows: a readable review, then one short tag line the next node reads. Run settings and artifact
     hashes are not repeated: they live in the run store (state.json, approvals/<gate>-request-r<n>.json)."""
     run = pack["run"]
-    tag = {"run_id": run["run_id"], "runs_dir": run.get("runs_dir") or DEFAULT_RUNS}
+    tag = {"run_id": run["run_id"]}
+    if run.get("runs_dir") and Path(run["runs_dir"]) != Path(DEFAULT_RUNS):
+        tag["runs_dir"] = run["runs_dir"]
     tag.update({k: pack[k] for k in ("stage", "gate", "round", "skipped") if k in pack})
     if "stage" not in pack:  # Run Settings -> first stage
         return f"Run {run['run_id']} · {run['work_type']} · {run['need'][:200]}\n\n{TAG_START}{json.dumps(tag)}{TAG_END}"
@@ -79,6 +81,7 @@ def read_pack(text: str) -> dict[str, Any]:
     text = text or ""
     if TAG_START in text:
         tag = json.loads(text.rsplit(TAG_START, 1)[1].split(TAG_END, 1)[0])
+        tag["runs_dir"] = tag.get("runs_dir") or DEFAULT_RUNS
         from platform_core.runstore import RunStore
 
         store = RunStore(Path(tag["runs_dir"]), tag["run_id"])
@@ -213,17 +216,44 @@ AGENT_STAGE = {"a11-intake": "S1", "a13-context": "S1", "a01-urs-author": "S2", 
                "w5-infra": "release", "w6-cicd": "release"}
 
 
+SUB_RUNS = ("build", "delivery", "release", "fix")  # scheduler run ids of the phases: <run-id>-<sub>
+PHASE_SUB_RUN = {"build": "build", "deliver": "delivery", "release": "release", "S7b": "fix"}
+
+
+def mark_running(store, stage: str) -> None:
+    """The stage or phase is running now (the run page and Inbox show it in progress)."""
+    from datetime import UTC, datetime
+
+    store.update_state(running={"stage": stage, "since": datetime.now(UTC).isoformat(timespec="seconds")})
+
+
+def mark_finished(store, stage: str, error: BaseException | None = None) -> None:
+    from datetime import UTC, datetime
+
+    state = store.load_state()
+    changes: dict[str, Any] = {}
+    if (state.get("running") or {}).get("stage") == stage:
+        changes["running"] = None
+    if error is not None:
+        changes["failed_at"] = {"stage": stage, "error": str(error)[:400], "at": datetime.now(UTC).isoformat(timespec="seconds")}
+    elif (state.get("failed_at") or {}).get("stage") == stage:
+        changes["failed_at"] = None
+    if changes:
+        store.update_state(**changes)
+
+
 def read_ledger(runs_dir: str | Path, run_id: str, since: str | None = None) -> list[dict[str, Any]]:
     path = Path(runs_dir) / "ledger.jsonl"
     if not path.exists():
         return []
+    ids = {run_id, *(f"{run_id}-{sub}" for sub in SUB_RUNS)}  # the phases log their calls under these ids
     out = []
     for line in path.read_text(encoding="utf-8").splitlines():
         try:
             rec = json.loads(line)
         except ValueError:
             continue
-        if rec.get("run_id") == run_id and (since is None or str(rec.get("ts", "")) >= since):
+        if rec.get("run_id") in ids and (since is None or str(rec.get("ts", "")) >= since):
             out.append(rec)
     return out
 
@@ -313,10 +343,17 @@ async def run_stage(stage: str, run: dict[str, Any], llm=None, on_progress=None)
     The run's Stack & skills edits (runs/<id>/overrides) are active while the stage runs."""
     from platform_core.skills import reset_overlay, use_overlay
 
-    token = use_overlay(store_for(run).path / "overrides")
+    store = store_for(run)
+    token = use_overlay(store.path / "overrides")
+    mark_running(store, stage)
+    error: BaseException | None = None
     try:
         return await _run_stage(stage, run, llm, on_progress)
+    except BaseException as exc:
+        error = exc
+        raise
     finally:
+        mark_finished(store, stage, error)
         reset_overlay(token)
 
 
@@ -513,31 +550,42 @@ def next_run_id(store) -> str:
     return f"{base}-r{n}"
 
 
-async def start_run(run: dict[str, Any], flow_id: str, session_id: str) -> str:
-    """Start the same flow again as a Langflow background job (Rerun / Restart), signed in like the platform scripts."""
+async def start_run(run: dict[str, Any], flow_id: str, session_id: str, client=None) -> str:
+    """Start the flow as a Langflow background job (Rerun / Restart / Resume / Start fresh), signed in like the platform
+    scripts. The run's settings go to the Run Settings node as tweaks; the need is the chat input."""
     import os
 
     from platform_core.envfile import load_env
     from platform_core.langflow.client import LangflowClient
 
-    load_env()
-    port = os.environ.get("LANGFLOW_PORT", "7860")
-    client = LangflowClient(os.environ.get("LANGFLOW_URL") or f"http://127.0.0.1:{port}")
+    own = client is None
+    if own:
+        load_env()
+        port = os.environ.get("LANGFLOW_PORT", "7860")
+        client = LangflowClient(os.environ.get("LANGFLOW_URL") or f"http://127.0.0.1:{port}")
     try:
         settings = {k: run[k] for k in ("run_id", "work_type", "repo", "build_budget", "runs_dir") if k in run}
         return await client.start(str(flow_id), run["need"], session_id=session_id, tweaks={"settings": settings})
     finally:
-        await client.aclose()
+        if own:
+            await client.aclose()
 
 
 async def run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any]:
     """Run a whole phase with the run's Stack & skills edits active."""
     from platform_core.skills import reset_overlay, use_overlay
 
-    token = use_overlay(store_for(run).path / "overrides")
+    store = store_for(run)
+    token = use_overlay(store.path / "overrides")
+    mark_running(store, phase)
+    error: BaseException | None = None
     try:
         return await _run_phase(phase, run, llm)
+    except BaseException as exc:
+        error = exc
+        raise
     finally:
+        mark_finished(store, phase, error)
         reset_overlay(token)
 
 
@@ -560,6 +608,7 @@ async def _run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any
     orch = Orchestration.load()
     ws = workspace_for(store, run["repo"])
     if phase == "build":
+        publish_docs(store, ws, "design approved")
         result = await run_build_phase(store, ws, llm, reviewer, scheduler_kwargs=orch.scheduler_kwargs("build"),
                                        subagents=SubagentPolicy.load())
     elif phase == "deliver":
@@ -569,12 +618,111 @@ async def _run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any
         rel = release.Release(llm, store, ws, reviewer)
         result = await release.run_release_phase(rel, reviewer, store, budget_usd=orch.budget("release", 3.0))
     MemoryKeeper(store).flush(ws)
+    if phase == "deliver" and result.status == "completed":
+        publish_docs(store, ws, "delivery approved")
+    if result.status == "stopped":
+        return {"run": run, "stage": phase, "gate": "", "stopped": True, "artifacts": {},
+                "summary": f"{TITLES.get(phase, phase)} stopped ({result.reason}; ${result.spent_usd:.2f} spent). Finished tasks and "
+                           f"approvals are kept: Resume continues from here (run page, or run the flow again with Run ID "
+                           f"{run['run_id']})."}
     if result.status != "completed":
         raise RuntimeError(f"{phase} phase {result.status}: {result.reason}")
     store.update_state(**{PHASES[phase][2]: True})
     gate = PHASES[phase][0]
     return {"run": run, "stage": phase, "gate": gate, "round": (store.gate_rounds(gate) + 1) if gate else 1,
             "summary": f"{phase} phase completed (${result.spent_usd:.2f}); topic {ws.topic} in {run['repo']}", "artifacts": {}}
+
+
+# ---- where the application's outputs are, and its documents in the app repository -----------------
+
+
+def app_repo(store) -> str:
+    """The run's target repository (Run Settings, or runs/<run-id>/app for new development), as far as it is known."""
+    state = store.load_state()
+    settings = state.get("run_settings") or {}
+    try:
+        return target_repo({"run_id": store.run_id, "runs_dir": str(store.path.parent), **settings}, settings)
+    except ValueError:
+        return ""
+
+
+def output_map(store) -> str:
+    """Where this run's application outputs are: code, packaging, infrastructure, memory, documents, artifacts, records."""
+    from platform_core.overrides import current_stack
+
+    state = store.load_state()
+    repo = app_repo(store)
+    topic = state.get("topic_branch") or (state.get("run_settings") or {}).get("topic") or "decided at G-INTAKE"
+    roots = current_stack(store).get("module_roots") or {}
+    R = Path(repo) if repo else None
+    rows = [("Application repository", f"`{repo}` on branch `{topic}` (merged into `development` at G-MERGE)" if repo
+             else "set Repository in Run Settings (an existing product's folder)")]
+    if R is not None:
+        labels = {"backend": "Backend code", "frontend": "Frontend", "middleware": "Middleware", "integration": "Integrations",
+                  "tests": "Tests"}
+        for key, label in labels.items():
+            if roots.get(key):
+                rows.append((label, f"`{R / roots[key]}`"))
+        rows += [("Packaging (Deliver)", f"`{R}` : Dockerfile, compose.yaml, requirements.txt, .env.example, RELEASE_NOTES.md"),
+                 ("Infrastructure / CI/CD (Release)", f"`{R / 'infra'}` on branch `infra/…`; `{R / '.github' / 'workflows'}` on `cicd/…`"),
+                 ("Project memory", f"`{R / '.agentic' / 'memory'}`"),
+                 ("Documents in the app", f"`{R / 'docs'}` (approved copies, committed on `{topic}`)")]
+    local = store.path / "artifacts" / "local_env.json"
+    if local.exists():
+        url = json.loads(local.read_text(encoding="utf-8")).get("url")
+        if url:
+            rows.append(("Running app (local)", str(url)))
+    rows += [("Documents (run)", f"`{store.path / 'docs'}`"), ("Approved artifacts", f"`{store.path / 'artifacts'}`"),
+             ("Run records, tokens and cost", f"`{store.path}`, `{store.path.parent / 'ledger.jsonl'}`")]
+    return "**Where the outputs are**\n\n| Output | Location |\n|---|---|\n" + "\n".join(f"| {a} | {b} |" for a, b in rows)
+
+
+def publish_docs(store, ws, when: str) -> list[str]:
+    """Commit the run's approved documents into the app repository's docs/ on the topic branch, so they go into the pull
+    request with the code. A checkout with uncommitted changes is left alone; the prerequisites report (about this machine,
+    not the application) is not copied."""
+    src = store.path / "docs"
+    if not src.exists() or ws.topic not in ws.branches():
+        return []
+    current = ws.git("branch", "--show-current", check=False)
+    if current != ws.topic:
+        if ws.git("status", "--porcelain", check=False):
+            return []
+        ws.git("checkout", "-q", ws.topic)
+    copied = []
+    try:
+        for f in sorted(src.rglob("*.md")):
+            if f.name == "prerequisites.md":
+                continue
+            rel = f.relative_to(src)
+            target = ws.repo / "docs" / rel
+            text = f.read_text(encoding="utf-8")
+            if not target.exists() or target.read_text(encoding="utf-8") != text:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text, encoding="utf-8")
+                copied.append((Path("docs") / rel).as_posix())
+        if copied:
+            ws.git("add", "docs")
+            ws.git("commit", "-q", "-m", f"docs: approved documents of run {store.run_id} ({when})")
+    finally:
+        if current and current != ws.topic:
+            ws.git("checkout", "-q", current, check=False)
+    return copied
+
+
+def stage_document(stage: str, store) -> str:
+    """A stage's or phase's full document for its Document node on the canvas, with the output map."""
+    names = STAGE_ARTIFACTS.get(stage, ())
+    if names and has(store, names[0]):
+        body = stage_report(stage, {n: store.read_artifact(n) for n in names if has(store, n)}, store, limit=200_000)
+    elif stage in PHASES:
+        card = run_card(store.path.parent, store.run_id)
+        st = next((s for s in card["stages"] if s["stage"] == stage), {})
+        body = (f"# {TITLES.get(stage, stage)}\n\nStatus: {st.get('status', '-')}" + (f" ({st['detail']})" if st.get("detail") else "")
+                + "\n\nIts own stage gates are answered in the Approval Inbox or the run page's Approvals tab.")
+    else:
+        body = f"# {TITLES.get(stage, stage)}\n\nNo output yet."
+    return f"{body}\n\n{output_map(store)}"
 
 
 OUTCOMES = ("request_changes", "rerun", "restart", "stop", "reject")
@@ -617,7 +765,9 @@ def record_outcome(pack: dict[str, Any], outcome: str, graph) -> tuple[str, dict
         return ((f"{gate}: changes requested for {stage} ({comment}). Run the flow again with Run ID {run['run_id']}: approved "
                 f"stages pass automatically and {stage} is reworked with this comment."), None)
     if outcome == "restart":
-        fresh = {**run, "run_id": next_run_id(store)}
+        from platform_core.run_control import prepare_fresh
+
+        fresh = {**run, **prepare_fresh(store, reviewer)}
         store.update_state(status="restarted", reason=f"restarted at {gate} as {fresh['run_id']}")
         return f"{gate}: restarting from S1 as run {fresh['run_id']} (same need and settings).", fresh
     store.update_state(status="rejected", reason=f"{gate} rejected: {comment}")
@@ -654,11 +804,32 @@ def run_card(runs_root: str | Path, run_id: str) -> dict[str, Any]:
     store = RunStore(root, run_id)
     state = store.load_state()
     kind = "bugfix" if state.get("work_type") in ("bug_fix", "hot_fix") else "delivery"
+    running, failed = state.get("running") or {}, state.get("failed_at") or {}
+    stop = (state.get("control") or {}).get("stop")
+    inbox = inbox_waiting(root, run_id)
+    events = store.events()
     stages = []
     for stage in PLAN_STAGES[kind]:
         done = has(store, STAGES[stage][2]) if stage in STAGES else bool(state.get(PHASES[stage][2]))
         waiting = stage in STAGES and not done and store.gate_rounds(STAGES[stage][0]) > 0
-        stages.append({"stage": stage, "title": TITLES.get(stage, stage), "status": "done" if done else "waiting" if waiting else "todo"})
+        status, detail = ("done" if done else "waiting" if waiting else "todo"), ""
+        if stage in PHASE_SUB_RUN and not done:
+            finished, total = phase_progress(events, f"{run_id}-{PHASE_SUB_RUN[stage]}")
+            gates = [g for g in inbox if phase_of_gate(g) == stage]
+            if total:
+                detail = f"{finished} of {total} tasks"
+            if gates:
+                status, detail = "waiting", ", ".join(filter(None, [detail, "waiting at " + ", ".join(g["gate"] for g in gates)]))
+            elif total and status == "todo":
+                status = "stopped"  # started earlier, not running now
+        if not done and running.get("stage") == stage:
+            status = "waiting" if status == "waiting" else "running"
+            detail = ", ".join(filter(None, [detail, f"since {str(running.get('since', ''))[11:16]} UTC"]))
+        elif not done and failed.get("stage") == stage:
+            status, detail = "failed", str(failed.get("error", ""))[:160]
+        if stop and status == "running":
+            status = "stopped"
+        stages.append({"stage": stage, "title": TITLES.get(stage, stage), "status": status, "detail": detail})
     records = read_ledger(root, run_id)
     stage_of = dict(AGENT_STAGE)
     if kind == "bugfix":
@@ -668,14 +839,61 @@ def run_card(runs_root: str | Path, run_id: str) -> dict[str, Any]:
         mine = [r for r in records if stage_of.get(r.get("agent_id"), "other") == stage]
         if mine:
             per_stage.append({"stage": stage, "title": TITLES.get(stage, stage), **usage_of(mine)})
-    status = state.get("status")
-    if status in (None, "created", "running"):  # the run store's own status is not updated while the GUI pipeline runs
-        gate = next((STAGES[s["stage"]][0] for s in stages if s["status"] == "waiting"), None)
-        status = (f"waiting at {gate}" if gate else "done" if all(s["status"] == "done" for s in stages)
-                  else "in progress" if any(s["status"] == "done" for s in stages) else status)
+    now = next((s for s in stages if s["status"] in ("running", "waiting", "failed", "stopped")), None)
+    if all(s["status"] == "done" for s in stages):
+        status = "done"
+    elif stop:
+        status = f"stopped by {stop.get('by', 'a reviewer')}"
+    elif now and now["status"] == "running":
+        status = f"running {now['title']}"
+    elif now and now["status"] == "waiting":
+        gate = STAGES[now["stage"]][0] if now["stage"] in STAGES else now["detail"].split("waiting at ")[-1]
+        status = f"waiting at {gate}"
+    elif now and now["status"] == "failed":
+        status = f"failed at {now['title']}"
+    elif now and now["status"] == "stopped":
+        status = f"stopped at {now['title']}"
+    else:
+        status = "in progress" if any(s["status"] == "done" for s in stages) else (state.get("status") or "created")
     return {"run_id": run_id, "work_type": state.get("work_type"), "kind": kind, "status": status, "need": state.get("need", "")[:160],
             "done": sum(1 for s in stages if s["status"] == "done"), "total": len(stages), "stages": stages,
-            "usage": per_stage, "total_usage": usage_of(records)}
+            "usage": per_stage, "total_usage": usage_of(records),
+            "last_activity": str(records[-1].get("ts", ""))[:19] if records else ""}
+
+
+PHASE_GATES = {"build": ("S6", "S7", "S7c", "S8", "S9", "S10"), "deliver": ("S11", "S12", "S13", "S14", "S14a", "S14b", "S14c", "S15"),
+               "release": ("S16", "S17", "S18", "S19")}
+
+
+def phase_of_gate(item: dict[str, Any]) -> str:
+    """Which phase an Approval Inbox request belongs to (E-gates: the phase whose sub-run asked)."""
+    stage = item.get("stage") or ""
+    for phase, stages in PHASE_GATES.items():
+        if stage in stages:
+            return phase
+    return {"build": "build", "delivery": "deliver", "release": "release"}.get(str(item.get("sub_run", "")), "build")
+
+
+def inbox_waiting(runs_root: Path, run_id: str) -> list[dict[str, Any]]:
+    from platform_core.inbox.gates import pending
+
+    try:
+        return [p for p in pending(runs_root) if p.get("run_id") == run_id]
+    except OSError:
+        return []
+
+
+def phase_progress(events: list[dict[str, Any]], sub_run: str) -> tuple[int, int]:
+    """(finished tasks, all tasks) of a phase from its scheduler events."""
+    total, finished = 0, set()
+    for e in events:
+        if e.get("run_id") != sub_run:
+            continue
+        if e.get("event") in ("run_started", "run_resumed"):
+            total = int(e.get("tasks") or total)
+        elif e.get("event") == "task_done":
+            finished.add(e.get("task"))
+    return len(finished), total
 
 
 STAGE_ARTIFACTS = {"S1": ("intake",), "S2": ("urs", "urs_validation"), "S3": ("requirements",), "S3b": ("stack_and_skills",),
@@ -708,7 +926,7 @@ def run_outputs(runs_root: str | Path, run_id: str) -> dict[str, Any]:
     kind = card["kind"]
     usage = {u["stage"]: u for u in card["usage"]}
     overview = "\n\n".join([f"# Run {run_id}", card["need"], overall_progress(store, kind), run_plan_table(store, kind),
-                             lineage_table(store), usage_table(store, kind)])
+                             output_map(store), lineage_table(store), usage_table(store, kind)])
     prereq = store.path / "docs" / "prerequisites.md"
     sections = [{"id": "overview", "title": "Overview", "status": card["status"], "markdown": overview},
                 {"id": "P", "title": "P Prerequisites", "status": "done" if prereq.exists() else "todo",
@@ -725,7 +943,7 @@ def run_outputs(runs_root: str | Path, run_id: str) -> dict[str, Any]:
             text = "No output yet."
         gate = STAGES[stage][0] if stage in STAGES else PHASES[stage][0] if stage in PHASES else ""
         sections.append({"id": stage, "title": f"{stage} {st['title']}" if stage in STAGES else st["title"], "gate": gate,
-                         "status": st["status"], "markdown": text, "usage": usage.get(stage)})
+                         "status": st["status"], "detail": st.get("detail", ""), "markdown": text, "usage": usage.get(stage)})
     state = store.load_state()
     return {**{k: card[k] for k in ("run_id", "work_type", "status", "need", "done", "total", "total_usage")},
             "langflow_url": langflow_url(root, state.get("run_settings") or {}, kind), "sections": sections}

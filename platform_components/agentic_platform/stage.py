@@ -35,7 +35,14 @@ class AgenticStageComponent(Component):
         MessageTextInput(name="pack", display_name="Input", info="From Run Settings or a gate's Approve branch"),
         DropdownInput(name="stage", display_name="Stage", value="S2", options=list(STAGES)),
     ]
-    outputs = [Output(display_name="Review", name="review", method="run")]
+    outputs = [Output(display_name="Review", name="review", method="run", group_outputs=True),
+               Output(display_name="Document", name="document", method="document_text", group_outputs=True)]
+
+    def document_text(self) -> Message:
+        """The stage's full document and where the outputs are (shown by the Document node above this one)."""
+        from platform_core.gui_pipeline import stage_document
+
+        return Message(text=stage_document(self.stage, store_for(read_pack(str(self.pack))["run"])))
 
     async def run(self) -> Message:
         pack = read_pack(str(self.pack))
@@ -47,6 +54,16 @@ class AgenticStageComponent(Component):
             await post(self, "Lineage", lineage_table(store))
         gate, node, done = STAGES[self.stage]
         title = f"{self.stage} {TITLES.get(self.stage, '')}".strip()
+        from platform_core.run_control import stop_reason
+
+        stopped = stop_reason(store)
+        if stopped and not has(store, done):
+            await post(self, title, f"{title}: not started, the run was {stopped}. Resume continues from here (run page, "
+                                    f"or run the flow again with Run ID {run['run_id']}).")
+            self.status = f"{title}: {stopped}"
+            self.stop("review")
+            return Message(text=pack_text({"run": run, "stage": self.stage, "gate": gate, "skipped": True,
+                                           "summary": f"{self.stage} not started: {stopped}"}))
         resumed = resume_paused(store, self.stage)
         if resumed:
             await post(self, title, f"{title}: stopped earlier at {gate}; showing the same review again (not redone).")

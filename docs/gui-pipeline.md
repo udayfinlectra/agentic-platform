@@ -112,6 +112,11 @@ The card only picks the branch. Extra decision data can be sent in the resume re
   (**Unlock flow** in the canvas toolbar to change Run Settings). They are built in the shape the editor keeps, so opening one
   does not mark it as changed (the Human Input gates' `decisions` field does not refresh on load; see `_stable_in_editor`).
 - Repository empty: new development builds in `runs/<run-id>/app`; enhancements and fixes stop at Run Settings until it is set.
+- **Stop / Resume / Start fresh at any time** (run page, Inbox run cards, `python -m platform_core.run_control`): Stop cancels the
+  Langflow job and a phase's running tasks; Resume runs the flow again with the Run ID and every phase skips what it finished
+  (the scheduler rebuilds its state from the run's events); Start fresh is `<run-id>-rN` with the same choices.
+- A **Document** node sits above Run Settings and each stage and phase; it shows that node's full document and the
+  application's output map inside the flow page (Langflow only computes connected outputs, hence the node).
 - The GUI never pushes: Deliver prepares the pull request locally; push the topic branch and open the PR yourself (or use
   `python -m platform_core.phases deliver --push`).
 - There is no automatic approval. For a test run, decide each card, or approve through the v2 workflows API (above).

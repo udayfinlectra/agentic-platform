@@ -35,7 +35,14 @@ class AgenticPhaseComponent(Component):
         MessageTextInput(name="pack", display_name="Input", info="From the previous gate's Approve branch"),
         DropdownInput(name="phase", display_name="Phase", value="build", options=list(PHASES)),
     ]
-    outputs = [Output(display_name="Result", name="result", method="run")]
+    outputs = [Output(display_name="Result", name="result", method="run", group_outputs=True),
+               Output(display_name="Document", name="document", method="document_text", group_outputs=True)]
+
+    def document_text(self) -> Message:
+        """The phase's status and where the application's outputs are (shown by the Document node above this one)."""
+        from platform_core.gui_pipeline import stage_document
+
+        return Message(text=stage_document(self.phase, store_for(read_pack(str(self.pack))["run"])))
 
     async def run(self) -> Message:
         pack = read_pack(str(self.pack))
@@ -53,6 +60,15 @@ class AgenticPhaseComponent(Component):
                                            "summary": f"{self.phase} already done"}))
         from datetime import UTC, datetime
 
+        from platform_core.run_control import stop_reason
+
+        stopped = stop_reason(store)
+        if stopped:
+            await post(self, title, f"{title}: not started, the run was {stopped}. Resume continues from here.")
+            self.status = f"{self.phase}: {stopped}"
+            self.stop("result")
+            return Message(text=pack_text({"run": run, "stage": self.phase, "gate": gate, "skipped": True,
+                                           "summary": f"{self.phase} not started: {stopped}"}))
         kind = "bugfix" if run.get("work_type") in ("bug_fix", "hot_fix") else "delivery"
         started = datetime.now(UTC).isoformat()
         self.status = f"{self.phase} running; answer its gates in the Approval Inbox"
@@ -63,6 +79,12 @@ class AgenticPhaseComponent(Component):
                                 f"\n\n{overall_progress(store, kind, self.phase)}")
         out = await run_phase(self.phase, run)
         used = fmt_usage(usage_of(read_ledger(store.path.parent, store.run_id, since=started)))
+        if out.get("stopped"):
+            await post(self, f"{title} stopped", f"{out['summary']}\n\nTokens and cost until the stop: {used}\n\n"
+                                                 f"{overall_progress(store, kind)}")
+            self.status = out["summary"][:300]
+            self.stop("result")  # nothing after this node runs; the run waits for Resume
+            return Message(text=pack_text(out))
         await post(self, f"{title} result", f"{out['summary']}\n\nTokens and cost of this phase: {used}\n\n{overall_progress(store, kind)}")
         self.status = out["summary"]
         return Message(text=pack_text(out))

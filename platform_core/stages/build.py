@@ -195,7 +195,9 @@ class BuildStage(SkillRunner):
                 return TaskOutcome(cost_usd=round(cost, 6), artifacts=artifacts,
                                    summary=f"{len(bundle['files'])} files on {wt.branch} ({commit[:8]}); attempts: {attempt}")
             problems = "The automated code checks failed:\n- " + "\n- ".join(failed)
-        raise StageFailed(f"task {task.id} not accepted after {self._max_attempts} attempts (E2). Last problems:\n{problems}")
+        failed_task = StageFailed(f"task {task.id} not accepted after {self._max_attempts} attempts (E2). Last problems:\n{problems}")
+        failed_task.cost_usd = round(cost, 6)  # the scheduler counts what the failed attempts cost
+        raise failed_task
 
 
 def build_executor(stage: BuildStage):

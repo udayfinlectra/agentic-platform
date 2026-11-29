@@ -65,7 +65,8 @@ def pending(runs_root: str | Path) -> list[dict[str, Any]]:
     """Every waiting request across the runs, oldest first."""
     out = []
     for req in sorted(Path(runs_root).glob("*/inbox/*.json")):
-        if req.name.endswith(".decision.json") or (req.with_name(req.stem + ".decision.json")).exists():
+        if req.name.endswith((".decision.json", ".superseded.json")) or req.with_name(req.stem + ".decision.json").exists() \
+                or req.with_name(req.stem + ".superseded.json").exists():  # superseded: left by a stopped run
             continue
         try:
             item = json.loads(req.read_text(encoding="utf-8"))
@@ -81,7 +82,7 @@ def decide(runs_root: str | Path, item_id: str, decision: str, reviewer: str, co
     if "/" in stem or "\\" in stem or ".." in item_id:
         raise ValueError("bad id")
     req_path = Path(runs_root) / run_id / "inbox" / f"{stem}.json"
-    if not req_path.exists():
+    if not req_path.exists() or req_path.with_name(req_path.stem + ".superseded.json").exists():
         raise FileNotFoundError(item_id)
     req = json.loads(req_path.read_text(encoding="utf-8"))
     if decision not in req["allowed"]:

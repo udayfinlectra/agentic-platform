@@ -4,6 +4,9 @@ Langflow (the run's flow: canvas and Playground) fills the window. The side bar 
   Outputs    the run's stages (status, cost) and the selected stage's full document, diagrams drawn (Mermaid), tables full width
   Approvals  the run's progress, tokens and cost, and every gate of this run waiting for a decision, with its inputs and buttons
              (the same cards as the Approval Inbox)
+  Live       the run's Playground messages, refreshed every few seconds (the Playground itself does not refresh for runs it
+             did not start)
+The header has Stop (now), Resume and Start fresh for the run (platform_core.run_control).
 "Hide side bar" (or the tab on the right edge) folds it away and gives Langflow the whole width; the divider resizes it. Both
 are remembered in this browser. Markdown comes from the agents, so it is sanitised (DOMPurify) before it is shown and Mermaid
 runs in strict mode; without internet (no CDN) the documents are shown as plain text.
@@ -37,7 +40,7 @@ a{color:var(--accent)}
 .tabs .sp{flex:1}.tabs .x{border:none;background:none;color:var(--mute);padding:4px 8px}
 .panel{flex:1;min-height:0}
 #edge{position:fixed;right:0;top:50%;transform:translateY(-50%);writing-mode:vertical-rl;border-radius:8px 0 0 8px;padding:12px 6px;background:var(--accent);border-color:var(--accent);color:#fff;z-index:5}
-#out{display:grid;grid-template-columns:200px minmax(0,1fr);overflow:hidden}#doc,#ap{overflow:auto}
+#out{display:grid;grid-template-columns:200px minmax(0,1fr);overflow:hidden}#doc,#ap,#live{overflow:auto}
 @container (max-width:620px){#out{display:flex;flex-direction:column}#rail{flex:none;max-height:38%;border-right:none;border-bottom:1px solid var(--line)}#doc{flex:1;min-height:0}}
 #rail{overflow:auto;border-right:1px solid var(--line);padding:10px;background:var(--card)}
 #rail .need{color:var(--mute);font-size:13px;margin:0 0 6px}#rail .meta{font-size:13px;color:var(--mute)}
@@ -46,6 +49,15 @@ a{color:var(--accent)}
 .st:hover{background:var(--bg)}.st.sel{border-color:var(--accent);background:var(--bg)}
 .st .dot{width:9px;height:9px;border-radius:50%;background:var(--line);flex:none}.st.done .dot{background:var(--ok)}.st.waiting .dot{background:var(--warn)}
 .st .t{flex:1;font-size:14px}.st .c{font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
+.st.running .dot{background:var(--accent);animation:pulse 1.2s ease-in-out infinite}.st.failed .dot{background:var(--bad)}
+.st.stopped .dot{background:var(--mute)}@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.st.running .dot{animation:none}}
+.st-detail{font-size:11.5px;color:var(--mute);margin:-2px 0 4px 25px}
+.ctl{display:flex;gap:6px;align-items:center}.ctl button{padding:5px 10px;font-size:13px}.ctl .stop{color:var(--bad)}
+#ctlmsg{font-size:12.5px;color:var(--mute);max-width:320px}#ctlmsg.err{color:var(--bad)}
+#live{padding:10px 14px 60px}#live .msg{border-bottom:1px solid var(--line);padding:8px 0}#live .who{font-size:12px;color:var(--mute)}
+#live .msg pre{white-space:pre-wrap}#live .msg table{border-collapse:collapse;font-size:12.5px}#live .msg td,#live .msg th{border:1px solid var(--line);padding:3px 6px}
+#live .bar{display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--mute);margin-bottom:6px}
 #doc{padding:16px 20px 60px;min-width:0}
 #doc .head{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;color:var(--mute);font-size:13px;margin-bottom:6px}
 #doc h1{font-size:21px;margin:.2em 0 .5em}#doc h2{font-size:17px;margin:1.4em 0 .5em}#doc h3{font-size:15px}
@@ -59,6 +71,8 @@ a{color:var(--accent)}
 #ap .rc .id{font-weight:650;font-size:14px}#ap .rc .need{color:var(--mute);margin:2px 0 8px}#ap .rc .meta{color:var(--mute)}
 #ap .chips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}#ap .chip{border:1px solid var(--line);border-radius:999px;padding:1px 7px;font-size:11px;color:var(--mute)}
 #ap .chip.done{border-color:var(--ok);color:var(--ok)}#ap .chip.waiting{border-color:var(--warn);color:var(--warn)}
+#ap .chip.running{border-color:var(--accent);color:var(--accent);font-weight:650}#ap .chip.failed{border-color:var(--bad);color:var(--bad)}
+#ap .chip.stopped{border-style:dashed}
 #ap .rc table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}#ap .rc td,#ap .rc th{padding:2px 4px;text-align:right;border-top:1px solid var(--line)}
 #ap .rc td:first-child,#ap .rc th:first-child{text-align:left}#ap .rc th{color:var(--mute);font-weight:500}#ap .rc tr.total td{font-weight:650}
 #ap .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:10px 0}
@@ -75,6 +89,10 @@ a{color:var(--accent)}
 <header><h1>Run</h1>
 <select id="run" aria-label="Run"></select>
 <label><input type="checkbox" id="follow" checked> Follow the run</label>
+<span class="ctl"><button id="c-stop" class="stop" type="button" title="Stop the run now; finished work is kept">Stop</button>
+<button id="c-resume" type="button" title="Run the flow again with this Run ID; finished work is skipped">Resume</button>
+<button id="c-fresh" type="button" title="A new run with the same need and settings, from S1">Start fresh</button>
+<span id="ctlmsg" role="status"></span></span>
 <span class="sp"></span>
 <button id="toggle" type="button" aria-controls="side" aria-expanded="true">Hide side bar</button>
 <a href="/">Approval Inbox</a></header>
@@ -86,9 +104,12 @@ a{color:var(--accent)}
     <div class="tabs" role="tablist">
       <button role="tab" id="tab-out" aria-controls="out" aria-selected="true" type="button">Outputs</button>
       <button role="tab" id="tab-ap" aria-controls="ap" aria-selected="false" type="button">Approvals<span class="badge" id="badge" hidden></span></button>
+      <button role="tab" id="tab-live" aria-controls="live" aria-selected="false" type="button">Live</button>
       <span class="sp"></span><button class="x" id="close" type="button" title="Hide side bar" aria-label="Hide side bar">✕</button>
     </div>
     <section class="panel" id="out" role="tabpanel" aria-labelledby="tab-out"><nav id="rail" aria-label="Stages"><p class="empty">Loading…</p></nav><article id="doc"></article></section>
+    <section class="panel" id="live" role="tabpanel" aria-labelledby="tab-live" hidden><div class="bar"><span id="livestate">Loading…</span>
+      <label><input type="checkbox" id="livefollow" checked> Follow newest</label></div><div id="msgs"></div></section>
     <section class="panel" id="ap" role="tabpanel" aria-labelledby="tab-ap" hidden><div id="runcard"></div><h2>Waiting for a decision</h2><div id="gates"><p class="empty">Loading…</p></div></section>
   </aside>
 </div>
@@ -127,10 +148,12 @@ function renderRail() {
   const bar = $("div", {class: "pbar", role: "progressbar", "aria-valuenow": String(pct), "aria-valuemin": "0", "aria-valuemax": "100"});
   const fill = $("i"); fill.style.width = pct + "%"; bar.append(fill); rail.append(bar);
   for (const s of data.sections) {
-    const b = $("button", {type: "button", class: `st ${s.status === "done" ? "done" : String(s.status || "").startsWith("waiting") ? "waiting" : ""}${s.id === selected ? " sel" : ""}`},
+    const st = String(s.status || ""), cls = ["done", "running", "failed", "stopped"].includes(st) ? st : st.startsWith("waiting") ? "waiting" : "";
+    const b = $("button", {type: "button", class: `st ${cls}${s.id === selected ? " sel" : ""}`, title: st},
                 $("span", {class: "dot"}), $("span", {class: "t", text: s.title}), $("span", {class: "c", text: s.usage ? "$" + s.usage.cost.toFixed(2) : ""}));
     b.onclick = () => { selected = s.id; follow.checked = false; history.replaceState(null, "", `?run=${encodeURIComponent(run)}#${s.id}`); renderRail(); renderDoc(); };
     rail.append(b);
+    if (s.detail || cls === "running") rail.append($("div", {class: "st-detail", text: [cls === "running" ? "in progress" : "", s.detail].filter(Boolean).join(" · ")}));
   }
 }
 async function renderDoc() {
@@ -182,9 +205,41 @@ async function refreshApprovals() {
   if (!mine.length) { gates.append($("p", {class: "empty", text: "Nothing is waiting for a decision in this run."})); return; }
   for (const it of mine) gates.append(gateCard(it, refreshApprovals));
 }
-const refresh = () => Promise.all([refreshOutputs().catch(() => {}), refreshApprovals().catch(() => {})]);
+let liveCount = -1;
+async function refreshLive() {
+  if (!run || document.getElementById("live").hidden) return;
+  const res = await fetch(`/api/messages?run=${encodeURIComponent(run)}`);
+  const d = await res.json();
+  document.getElementById("livestate").textContent = d.error ? d.error : `${d.messages.length} messages · updated ${new Date().toLocaleTimeString()}`;
+  if (!d.messages || d.messages.length === liveCount) return;
+  liveCount = d.messages.length;
+  const box = document.getElementById("msgs"), panel = document.getElementById("live");
+  box.innerHTML = "";
+  for (const m of d.messages) {
+    const body = $("div");
+    if (canRender) body.innerHTML = DOMPurify.sanitize(marked.parse(m.text));  // Playground text from the agents: sanitised
+    else { body.style.whiteSpace = "pre-wrap"; body.textContent = m.text; }
+    box.append($("div", {class: "msg"}, $("div", {class: "who", text: `${m.sender_name || m.sender} · ${String(m.timestamp).slice(11, 19)}`}), body));
+  }
+  if (document.getElementById("livefollow").checked) panel.scrollTop = panel.scrollHeight;
+}
+const refresh = () => Promise.all([refreshOutputs().catch(() => {}), refreshApprovals().catch(() => {}), refreshLive().catch(() => {})]);
+async function control(action, question) {
+  if (!run || !confirm(question)) return;
+  const msg = document.getElementById("ctlmsg"); msg.className = ""; msg.textContent = "…";
+  try {
+    const res = await fetch(`/api/run/${action}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({run, reviewer})});
+    const out = await res.json(); if (!res.ok) throw new Error(out.error || res.statusText);
+    if (action === "fresh") { msg.textContent = `Started ${out.run_id}`; run = out.run_id; await loadRuns(); history.replaceState(null, "", `?run=${encodeURIComponent(run)}`); }
+    else msg.textContent = action === "stop" ? "Stopped" + (out.job_cancelled ? " (Langflow job cancelled)" : "") : "Resumed";
+    liveCount = -1; shown = ""; await refresh();
+  } catch (e) { msg.className = "err"; msg.textContent = e.message; }
+}
+document.getElementById("c-stop").onclick = () => control("stop", `Stop run ${run} now? Finished tasks and approvals are kept; Resume continues from here.`);
+document.getElementById("c-resume").onclick = () => control("resume", `Resume run ${run}? Approved stages and finished tasks are skipped.`);
+document.getElementById("c-fresh").onclick = () => control("fresh", `Start a new run from S1 with the same need and settings as ${run}?`);
 function selectTab(id) {
-  for (const [tab, panel] of [["tab-out", "out"], ["tab-ap", "ap"]]) {
+  for (const [tab, panel] of [["tab-out", "out"], ["tab-ap", "ap"], ["tab-live", "live"]]) {
     const on = panel === id;
     document.getElementById(tab).setAttribute("aria-selected", String(on)); document.getElementById(panel).hidden = !on;
   }
@@ -192,6 +247,7 @@ function selectTab(id) {
 }
 document.getElementById("tab-out").onclick = () => selectTab("out");
 document.getElementById("tab-ap").onclick = () => selectTab("ap");
+document.getElementById("tab-live").onclick = () => { selectTab("live"); liveCount = -1; refreshLive().catch(() => {}); };
 function setSide(open) {
   document.getElementById("layout").classList.toggle("closed", !open);
   document.getElementById("side").hidden = !open; document.getElementById("handle").hidden = !open;
@@ -213,7 +269,7 @@ handle.addEventListener("pointerdown", e => {
 });
 const savedWidth = store.get("outputs-side-width"); if (savedWidth) document.getElementById("layout").style.setProperty("--side", savedWidth);
 if (selected) follow.checked = false;
-selectTab(params.get("tab") === "approvals" || store.get("outputs-tab") === "ap" ? "ap" : "out");
+selectTab(params.get("tab") === "approvals" ? "ap" : params.get("tab") === "live" ? "live" : ["ap", "live"].includes(store.get("outputs-tab")) ? store.get("outputs-tab") : "out");
 setSide(store.get("outputs-side") !== "0");
 (async () => { await loadRuns(); await refresh(); setInterval(refresh, 4000); })();
 </script></body></html>

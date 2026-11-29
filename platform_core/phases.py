@@ -29,6 +29,7 @@ from governance.git_naming import GitRules
 
 from .gates import GateService, RecordingGates
 from .memory import MemoryGates, MemoryKeeper
+from .run_control import stop_requested_for
 from .runstore import RunStore
 from .scheduler import RunPlan, RunResult, Scheduler
 from .settings import Orchestration, PolicyGates, SubagentPolicy
@@ -69,7 +70,7 @@ async def run_build_phase(store: RunStore, ws: Workspace, caller: AgentCaller, r
     plan = RunPlan.from_dict(store.read_artifact("run_plan_approved"))
     stage = BuildStage(caller, store, ws, subagents=subagents)
     kwargs = {"max_parallel": max_parallel, **(scheduler_kwargs or {})}
-    return await Scheduler(plan, build_executor(stage), RecordingGates(reviewer, store), store=store,
+    return await Scheduler(plan, build_executor(stage), RecordingGates(reviewer, store), store=store, resume=True, stop_requested=stop_requested_for(store), 
                            on_stage_approved=integrate_on_approval(store, ws, plan), **kwargs).run()
 
 

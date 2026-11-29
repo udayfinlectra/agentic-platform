@@ -177,3 +177,102 @@ def test_plan_validation():
                                              {"id": "b", "stage": "S2", "agent_id": "x", "depends_on": ["a"]}]})
     with pytest.raises(PlanError, match="unknown stage"):
         RunPlan.from_dict({**base, "tasks": [{"id": "a", "stage": "S9", "agent_id": "x"}]})
+
+
+# ---- resume, stop, real spend ---------------------------------------------------------------------
+
+
+def small_plan(budget=10.0, task_budget=0.5, run_id="run-r"):
+    """S7 (two tasks, gate G-BE) -> S8 (one task, gate G-MW)."""
+    return RunPlan.from_dict({
+        "run_id": run_id, "work_type": "new_development", "topic_branch": "feature/x", "budget_usd": budget,
+        "stages": [{"name": "S7", "gate": "G-BE"}, {"name": "S8", "gate": "G-MW"}],
+        "tasks": [{"id": "be-1", "stage": "S7", "agent_id": "a05-backend", "depends_on": [], "budget_usd": task_budget},
+                  {"id": "be-2", "stage": "S7", "agent_id": "a05-backend", "depends_on": [], "budget_usd": task_budget},
+                  {"id": "mw-1", "stage": "S8", "agent_id": "a06-middleware", "depends_on": ["be-1", "be-2"],
+                   "budget_usd": task_budget}],
+    })
+
+
+async def test_resume_skips_finished_tasks_and_approved_stages(tmp_path):
+    store = RunStore.create(tmp_path, "run-r")
+    execute, log = recording_executor()
+    stopping = {"now": False}
+
+    def gate(req):  # approve G-BE, then stop while S8 runs
+        stopping["now"] = req.gate == "G-BE"
+        return APPROVE
+
+    first = await Scheduler(small_plan(), execute, ScriptedGates(gate), store=store, stop_requested=lambda: "stopped by tester" if stopping["now"] else None,
+                            poll_s=0.01).run()
+    assert first.status == "stopped" and order(log) == ["be-1", "be-2"]
+    execute2, log2 = recording_executor()
+    gates2 = ScriptedGates()
+    second = await Scheduler(small_plan(), execute2, gates2, store=store, resume=True).run()
+    assert second.status == "completed" and order(log2) == ["mw-1"]  # be-1, be-2 and G-BE were not done again
+    assert [r.gate for r in gates2.requests] == ["G-MW"]
+    assert any(e["event"] == "run_resumed" and e["done"] == ["be-1", "be-2"] for e in store.events())
+
+
+async def test_resume_asks_the_gate_of_a_stage_finished_before_a_restart(tmp_path):
+    store = RunStore.create(tmp_path, "run-r")
+    store.append_event({"event": "run_started", "run_id": "run-r", "tasks": 3})
+    for tid in ("be-1", "be-2"):
+        store.append_event({"event": "task_done", "run_id": "run-r", "task": tid, "cost_usd": 0.4, "summary": f"{tid} files"})
+    store.append_event({"event": "gate_opened", "run_id": "run-r", "gate": "G-BE", "stage": "S7", "round": 1})
+    execute, log = recording_executor()
+    gates = ScriptedGates()
+    result = await Scheduler(small_plan(), execute, gates, store=store, resume=True).run()
+    assert result.status == "completed" and order(log) == ["mw-1"]
+    assert [(r.gate, r.round) for r in gates.requests] == [("G-BE", 2), ("G-MW", 1)]
+    assert "be-1 files" in gates.requests[0].summary
+
+
+async def test_budget_counts_what_the_ledger_recorded_including_failed_attempts(tmp_path):
+    import json
+
+    store = RunStore.create(tmp_path, "run-r")
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text("".join(json.dumps({"run_id": "run-r", "cost_usd": 3.0}) + "\n" for _ in range(3)), encoding="utf-8")
+    execute, log = recording_executor(cost=0.1)  # tasks report little; the ledger says $9 is already gone
+    gates = ScriptedGates({"E1": [GateDecision("stop", reviewer="tester", comment="enough")]})
+    result = await Scheduler(small_plan(budget=10.0, task_budget=0.6), execute, gates, store=store).run()
+    assert result.status == "stopped" and "E1" in result.reason
+    assert order(log) == ["be-1"]  # 9 + 0.6 fits, 9 + 0.6 + 0.6 does not
+    e1 = next(r for r in gates.requests if r.gate == "E1")
+    assert "$9.00 (LLM ledger)" in e1.summary
+
+
+async def test_failed_attempts_count_toward_the_budget():
+    calls = {"n": 0}
+
+    async def execute(ctx):
+        calls["n"] += 1
+        if ctx.task.id == "be-1" and ctx.attempt == 1:
+            err = RuntimeError("not accepted")
+            err.cost_usd = 2.0  # the attempt was paid for even though it failed
+            raise err
+        return TaskOutcome(cost_usd=0.1)
+
+    result = await Scheduler(small_plan(budget=10.0), execute, ScriptedGates()).run()
+    assert result.status == "completed" and result.spent_usd == pytest.approx(2.0 + 3 * 0.1)
+
+
+async def test_a_cancelled_run_cancels_its_running_tasks():
+    cancelled = []
+
+    async def execute(ctx):
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled.append(ctx.task.id)
+            raise
+        return TaskOutcome()
+
+    run = asyncio.ensure_future(Scheduler(small_plan(), execute, ScriptedGates()).run())
+    await asyncio.sleep(0.05)
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    await asyncio.sleep(0)
+    assert sorted(cancelled) == ["be-1", "be-2"]  # no LLM call left running (and spending) after the job is stopped

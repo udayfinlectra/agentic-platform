@@ -439,7 +439,9 @@ async def run_delivery_phase(delivery: Delivery, reviewer, store: RunStore, budg
     state = store.load_state()
     plan = delivery_plan(store.run_id, state.get("work_type", "new_development"), delivery.ws.topic, budget_usd)
     started = time.monotonic()
-    result = await Scheduler(plan, delivery.router(), RecordingGates(reviewer, store), store=store, max_parallel=2,
+    from platform_core.run_control import stop_requested_for
+
+    result = await Scheduler(plan, delivery.router(), RecordingGates(reviewer, store), store=store, max_parallel=2, resume=True, stop_requested=stop_requested_for(store), 
                              on_stage_approved=delivery.on_stage_approved).run()
     store.update_state(delivery_seconds=round(time.monotonic() - started, 1))
     return result
