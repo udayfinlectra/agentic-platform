@@ -30,6 +30,10 @@ a{color:var(--accent)}
 .layout{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 8px var(--side,44%)}
 .layout.closed{grid-template-columns:minmax(0,1fr)}
 #lf{min-width:0;position:relative}#lf iframe{width:100%;height:100%;border:0;background:#fff}
+#lfnews{position:absolute;left:12px;right:12px;bottom:12px;z-index:2;display:flex;gap:8px;align-items:center;padding:8px 10px;border-radius:8px;
+  background:#2f5bd3;color:#fff;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.25)}#lfnews[hidden]{display:none}
+#lfnews span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lfnews button{background:#fff;color:#111;border:0;border-radius:6px;padding:4px 8px;cursor:pointer}
 #lfmsg{padding:40px 24px;color:var(--mute);max-width:560px}
 #handle{cursor:col-resize;background:var(--line)}#handle:hover,#handle.drag{background:var(--accent)}
 .dragging iframe{pointer-events:none}
@@ -97,7 +101,10 @@ a{color:var(--accent)}
 <button id="toggle" type="button" aria-controls="side" aria-expanded="true">Hide side bar</button>
 <a href="/">Approval Inbox</a></header>
 <div class="layout" id="layout">
-  <section id="lf" aria-label="Langflow"><iframe id="lfframe" title="Langflow" hidden></iframe>
+  <section id="lf" aria-label="Langflow"><div id="lfnews" role="status" hidden><span id="lfnewstext"></span>
+      <button type="button" id="lfreload" title="Reload Langflow, then open the Playground again to see the new messages">Reload Langflow</button>
+      <button type="button" id="lflive">Open Live tab</button><button type="button" id="lfdismiss" aria-label="Dismiss">✕</button></div>
+    <iframe id="lfframe" title="Langflow" hidden></iframe>
     <p id="lfmsg">Langflow opens here once the run's flow is known (Run Settings records it, or run <code>python -m platform_core.langflow.setup</code>).</p></section>
   <div id="handle" role="separator" aria-orientation="vertical" aria-label="Resize the side bar"></div>
   <aside id="side" aria-label="Outputs and approvals">
@@ -128,13 +135,21 @@ const dark = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").mat
 const canRender = typeof marked !== "undefined" && typeof DOMPurify !== "undefined";
 if (typeof mermaid !== "undefined") mermaid.initialize({startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default"});
 
-async function loadRuns() {
-  const runs = await (await fetch("/api/runs")).json();
-  const sel = document.getElementById("run"); sel.innerHTML = "";
-  for (const r of runs) sel.append($("option", {value: r.run_id, text: `${r.run_id} · ${r.status || ""}`}));
+function fillRuns(runs) {  // the run picker; its labels (each run's status) are kept current
+  const sel = document.getElementById("run");
+  const ids = runs.map(r => r.run_id).join(" ");
+  if (sel.dataset.ids !== ids) {
+    sel.innerHTML = ""; sel.dataset.ids = ids;
+    for (const r of runs) sel.append($("option", {value: r.run_id}));
+  }
+  runs.forEach((r, i) => { const text = `${r.run_id} · ${r.status || ""}`; if (sel.options[i].textContent !== text) sel.options[i].textContent = text; });
   if (!run && runs.length) run = runs[0].run_id;
-  sel.value = run;
-  sel.onchange = () => { run = sel.value; selected = ""; shown = ""; history.replaceState(null, "", `?run=${encodeURIComponent(run)}`); refresh(); };
+  if (sel.value !== run) sel.value = run;
+}
+async function loadRuns() {
+  fillRuns(await (await fetch("/api/runs")).json());
+  const sel = document.getElementById("run");
+  sel.onchange = () => { run = sel.value; selected = ""; shown = ""; lfCount = -1; history.replaceState(null, "", `?run=${encodeURIComponent(run)}`); refresh(); };
 }
 function latest() {  // the last stage with an output, else the overview
   const withOut = data.sections.filter(s => s.id !== "overview" && s.status !== "todo");
@@ -195,6 +210,7 @@ async function refreshOutputs() {
 async function refreshApprovals() {
   if (!run) return;
   const [runs, items] = await Promise.all([fetch("/api/runs").then(r => r.json()), fetch("/api/pending").then(r => r.json())]);
+  fillRuns(runs);
   const mine = items.filter(it => it.run_id === run);
   for (const id of ["badge", "edgebadge"]) { const b = document.getElementById(id); b.textContent = String(mine.length); b.hidden = !mine.length; }
   const card = document.getElementById("runcard"), r = runs.find(x => x.run_id === run);
@@ -205,11 +221,23 @@ async function refreshApprovals() {
   if (!mine.length) { gates.append($("p", {class: "empty", text: "Nothing is waiting for a decision in this run."})); return; }
   for (const it of mine) gates.append(gateCard(it, refreshApprovals));
 }
-let liveCount = -1;
+let liveCount = -1, lfCount = -1;
+function langflowNews(d) {  // Langflow's Playground only updates by itself for runs started in it: say when it is behind
+  const n = (d.messages || []).length, bar = document.getElementById("lfnews");
+  if (d.error || !lfLoaded) return;
+  if (lfCount < 0) { lfCount = n; return; }
+  if (n <= lfCount) { bar.hidden = true; return; }
+  const last = d.messages[n - 1];
+  document.getElementById("lfnewstext").textContent = `${n - lfCount} new message(s) in this run since Langflow was loaded · latest: ` +
+    `${last.sender_name || last.sender}: ${String(last.text).replace(/\s+/g, " ").slice(0, 140)}`;
+  bar.hidden = false;
+}
 async function refreshLive() {
-  if (!run || document.getElementById("live").hidden) return;
+  if (!run) return;
   const res = await fetch(`/api/messages?run=${encodeURIComponent(run)}`);
   const d = await res.json();
+  langflowNews(d);
+  if (document.getElementById("live").hidden) return;
   document.getElementById("livestate").textContent = d.error ? d.error : `${d.messages.length} messages · updated ${new Date().toLocaleTimeString()}`;
   if (!d.messages || d.messages.length === liveCount) return;
   liveCount = d.messages.length;
@@ -248,6 +276,10 @@ function selectTab(id) {
 document.getElementById("tab-out").onclick = () => selectTab("out");
 document.getElementById("tab-ap").onclick = () => selectTab("ap");
 document.getElementById("tab-live").onclick = () => { selectTab("live"); liveCount = -1; refreshLive().catch(() => {}); };
+const hideNews = () => { document.getElementById("lfnews").hidden = true; lfCount = -1; };
+document.getElementById("lfreload").onclick = () => { document.getElementById("lfframe").src = lfLoaded; hideNews(); };
+document.getElementById("lflive").onclick = () => { setSide(true); selectTab("live"); liveCount = -1; refreshLive().catch(() => {}); hideNews(); };
+document.getElementById("lfdismiss").onclick = hideNews;
 function setSide(open) {
   document.getElementById("layout").classList.toggle("closed", !open);
   document.getElementById("side").hidden = !open; document.getElementById("handle").hidden = !open;

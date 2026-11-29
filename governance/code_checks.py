@@ -10,6 +10,7 @@ K07 routes         backend: every endpoint assigned to the component appears in 
 K08 UI calls       frontend: every /api/... path in the code matches an endpoint in the API contract (V2)
 K09 AC coverage    tests: every acceptance criterion of the component's FRs has a test naming it
 U01 UX coverage    UX: every FR of the component is on a screen; every action calls an existing endpoint
+K10 app entry      the component that owns the architecture's app_entry writes that file and defines the object in it
 """
 
 from __future__ import annotations
@@ -106,6 +107,19 @@ def check_ac_coverage(bundle: dict[str, Any], ac_ids: list[str]) -> CheckResult:
     names = " ".join(re.findall(r"def (test_\w+)", "\n".join(f["content"] for f in bundle["files"]))).lower()
     return _result("K09", "AC coverage", [f"{ac} has no test named test_{ac.lower().replace('-', '_')}_..." for ac in ac_ids
                                           if f"test_{ac.lower().replace('-', '_')}" not in names])
+
+
+def check_app_entry(bundle: dict[str, Any], entry: dict[str, Any]) -> CheckResult:
+    """The owner of app_entry writes entry['file'] and defines entry['object'] there (assignment, def or class)."""
+    files = {f["path"]: f["content"] for f in bundle["files"]}
+    if entry["file"] not in files:
+        missing = (f"write the application entry {entry['file']} defining `{entry['object']}` "
+                   f"(the architecture's app_entry, imported as {entry['target']})")
+        return _result("K10", "app entry", [missing])
+    defined = re.compile(rf"^(\s*{re.escape(entry['object'])}\s*(:[^=]+)?=|(async\s+)?def\s+{re.escape(entry['object'])}\b|"
+                         rf"class\s+{re.escape(entry['object'])}\b)", re.MULTILINE)
+    ok = defined.search(files[entry["file"]])
+    return _result("K10", "app entry", [] if ok else [f"{entry['file']} does not define `{entry['object']}`"])
 
 
 def check_ux(spec: dict[str, Any], fr_ids: list[str], endpoint_ids: set[str]) -> CheckResult:

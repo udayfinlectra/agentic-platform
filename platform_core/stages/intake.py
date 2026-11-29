@@ -67,7 +67,7 @@ def inspect_repo(repo: str | Path | None, rules: GitRules | None = None, max_fil
                                            capture_output=True, check=False).returncode == 0
         if hf in branches and not merged:
             open_backmerges.append(hf)
-    product = [f for f in files if not f.startswith(("docs/", ".github/")) and f not in ("README.md", ".gitignore")]
+    product = [f for f in files if not f.startswith(("docs/", ".github/")) and f not in ("README.md", ".gitignore", "pytest.ini")]
     return {"exists": True, "is_git": is_git, "branches": branches, "files": files[:max_files], "file_count": len(files),
             "product_files": len(product), "languages": dict(langs.most_common(8)), "routes": routes, "memory": memory,
             "open_hotfix_backmerges": open_backmerges}

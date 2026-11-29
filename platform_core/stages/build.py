@@ -17,7 +17,15 @@ import json
 import re
 from typing import Any
 
-from governance.code_checks import check_ac_coverage, check_bundle, check_routes, check_ui_calls, check_ux
+from governance.architecture_checks import entry_point
+from governance.code_checks import (
+    check_ac_coverage,
+    check_app_entry,
+    check_bundle,
+    check_routes,
+    check_ui_calls,
+    check_ux,
+)
 from governance.git_naming import subagent_branch
 from governance.integration_checks import check_integration, is_payment
 from governance.urs_checks import failures
@@ -75,6 +83,7 @@ class BuildStage(SkillRunner):
             "all_endpoints": arch["endpoints"],
             "threats": [t for t in arch["threats"] if comp["id"] in t["component_ids"]],
             "middleware_paths": [c["module_path"] for c in arch["components"] if c["kind"] == "middleware"],
+            "app_entry": {**entry_point(arch), "you_write_it": entry_point(arch)["component_id"] == comp["id"] and task.stage == "S7"},
         }
         if comp["kind"] in ("backend", "integration") or task.stage == "S10":
             ctx["data_model"] = arch["data_model"]
@@ -136,6 +145,8 @@ class BuildStage(SkillRunner):
         if all(r.ok for r in results[:1]):
             if task.stage == "S7":
                 results.append(check_routes(bundle, [e for e in ctx["all_endpoints"] if e["component_id"] == ctx["component"]["id"]]))
+                if ctx["app_entry"]["you_write_it"]:
+                    results.append(check_app_entry(bundle, ctx["app_entry"]))
             elif task.stage == "S9":
                 results.append(check_ui_calls(bundle, ctx["all_endpoints"]))
             elif task.stage == "S10":

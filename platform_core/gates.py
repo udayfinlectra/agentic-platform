@@ -15,7 +15,7 @@ from typing import Any, Literal, Protocol
 
 from .runstore import RunStore
 
-Decision = Literal["approve", "request_changes", "reject", "raise_budget", "stop"]
+Decision = Literal["approve", "request_changes", "reject", "raise_budget", "stop", "send_back"]
 
 
 @dataclass(frozen=True)

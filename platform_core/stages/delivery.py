@@ -4,6 +4,12 @@ performance testing, local acceptance, pull request. Runs on the integrated topi
 Honesty rules: a tool that is not installed or a Docker engine that is not running is reported, never
 faked; S14 refuses to pass without a running app (E4). Pushing and opening a PR happen only when
 push=True and the repository has an `origin` remote.
+
+Bug-fix agent (stages/autofix.py): when tests fail in S12, or the application does not start or answer in S14, up to
+fix_rounds rounds of A14 failure-triage + A5/A7 scoped-fix run on a fix branch (<topic>--testfix, <topic>--runfix). The
+test-run fixes are merged into the topic when G-TESTRUN is approved; G-TESTRUN offers no approve while tests still fail
+(request changes = more fix rounds with the comment, send back = rebuild the named build tasks). Local-run fixes are merged at
+once when they make the application run, and listed at G-LOCAL. A failure that the same run would repeat is not retried.
 """
 
 from __future__ import annotations
@@ -19,6 +25,7 @@ from typing import Any
 
 import yaml
 
+from governance.architecture_checks import entry_point
 from governance.code_checks import check_bundle
 from governance.urs_checks import failures
 
@@ -28,7 +35,8 @@ from ..scheduler import RunPlan, TaskContext, TaskOutcome
 from ..skills import SkillCatalog
 from ..tools import Runner, default_runner, docker_available, k6_script, run_k6, run_pytest, run_scanners, scan_trivy
 from ..workspace import Workspace
-from .base import SkillRunner, StageFailed
+from .autofix import AutoFixer, Check
+from .base import FinalFailure, SkillRunner, StageFailed
 from .callers import AgentCaller
 
 REVIEWER, DEVOPS = "a08-code-review", "a10-devops"
@@ -38,6 +46,14 @@ HttpGet = Callable[[str], int]
 
 class SecurityBlocked(StageFailed):
     """E3: a critical security finding; cannot be waived."""
+
+    retry = False
+
+
+ENVIRONMENT_PROBLEMS = ("port is already allocated", "address already in use", "only one usage of each socket address",
+                        "cannot connect to the docker daemon", "error during connect", "no space left on device",
+                        "pull access denied", "tls handshake timeout", "i/o timeout")
+ALL_DECISIONS = ("approve", "request_changes", "send_back", "reject")
 
 
 def http_status(url: str) -> int:
@@ -73,10 +89,15 @@ def delivery_plan(run_id: str, work_type: str, topic: str, budget_usd: float) ->
 class Delivery(SkillRunner):
     def __init__(self, caller: AgentCaller, store: RunStore, workspace: Workspace, catalog: SkillCatalog | None = None,
                  runner: Runner = default_runner, http_get: HttpGet = http_status, push: bool = False,
-                 coverage_threshold: float = 90.0, review_batch_chars: int = 120_000, max_attempts: int = 2):
+                 coverage_threshold: float = 90.0, review_batch_chars: int = 120_000, max_attempts: int = 2,
+                 fix_rounds: int = 3, health_tries: int = 30):
         super().__init__(caller, catalog)
         self.store, self.ws, self.runner, self.http_get, self.push = store, workspace, runner, http_get, push
         self.coverage_threshold, self.batch_chars, self.max_attempts = coverage_threshold, review_batch_chars, max_attempts
+        self.fix_rounds, self.health_tries = fix_rounds, health_tries
+        self.fixer = AutoFixer(caller, workspace, catalog)
+        self._last_tests: dict[str, Any] = {}
+        self._last_env: dict[str, Any] = {}
 
     def _artifact(self, name: str, default: Any = None) -> Any:
         try:
@@ -141,22 +162,112 @@ class Delivery(SkillRunner):
 
     # ---- S12 Test run -------------------------------------------------------------------------
 
-    async def test_run(self, ctx: TaskContext) -> TaskOutcome:
-        repo = self._topic_checkout()
-        result = await asyncio.to_thread(run_pytest, repo, self.runner)
-        problems = []
+    def _fix_context(self) -> dict[str, Any]:
+        arch, req = self._artifact("architecture_approved", {}), self._artifact("requirements_approved", {})
+        return {"app_entry": entry_point(arch) if arch else None, "stack": arch.get("stack"),
+                "components": [{k: c[k] for k in ("id", "name", "kind", "module_path")} for c in arch.get("components", [])],
+                "acceptance_criteria": [a["id"] for a in req.get("acceptance_criteria", [])]}
+
+    async def _test_check(self, path: Path) -> Check:
+        result = await asyncio.to_thread(run_pytest, path, self.runner)
+        self._last_tests = result
+        failing = set(result["failed_tests"])
         if result["tests"] == 0:
-            problems.append("no tests ran")
-        if result["failures"] or result["errors"] or result["exit_code"] not in (0, 5) or result["timed_out"]:
-            problems.append(f"{result['failures']} failures, {result['errors']} errors: {', '.join(result['failed_tests'][:10])}")
-        cov = result["coverage_percent"]
-        if cov is not None and cov < self.coverage_threshold:
-            problems.append(f"coverage {cov}% is below {self.coverage_threshold}%")
-        self.store.write_artifact("test_report", result)
-        if problems:
-            raise StageFailed("E2: test run failed: " + "; ".join(problems) + f"\n{result['output_tail'][-800:]}")
-        return TaskOutcome(artifacts={"test_report": result}, summary=(
-            f"{result['tests']} tests passed" + (f", coverage {cov}%" if cov is not None else ", coverage not measured")))
+            failing.add("no tests ran")
+        if result["exit_code"] not in (0, 1, 5) or result["timed_out"]:
+            failing.add(f"pytest exit {result['exit_code']}" + (" (timed out)" if result["timed_out"] else ""))
+        if (result["failures"] or result["errors"]) and not result["failed_tests"]:
+            failing.add(f"{result['failures']} failures, {result['errors']} errors")
+        summary = f"{result['tests']} tests, {result['failures']} failures, {result['errors']} errors"
+        details = "\n\n".join(f"{d['test']}\n{d['message']}" for d in result.get("failure_details", [])[:25])
+        report = (f"{summary}\nFailing: {', '.join(result['failed_tests'][:40])}\n\nFailure details:\n{details}\n\n"
+                  f"pytest output (end):\n{result['output_tail']}")
+        return Check(not failing, frozenset(failing), report, summary)
+
+    async def test_run(self, ctx: TaskContext) -> TaskOutcome:
+        """Run the tests on the topic; when they fail (or the reviewer asked for changes), the bug-fix agent works on
+        <topic>--testfix until they pass or fix_rounds are used. Failing tests do not fail the task: G-TESTRUN shows them
+        and offers more fix rounds, a send back to Build, or reject (no approve)."""
+        self._topic_checkout()
+        wt = self.ws.fix_worktree("testfix")
+        outcome = None
+        try:
+            final = await self._test_check(wt.path)
+            if (not final.ok or ctx.feedback) and self.fix_rounds:
+                outcome = await self.fixer.fix(wt, self._test_check, final, kind="test run", run_id=ctx.run_id, rounds=self.fix_rounds,
+                                               feedback=ctx.feedback, context=self._fix_context(),
+                                               always_read=[entry_point(self._artifact("architecture_approved", {}))["file"]])
+                final = outcome.final
+                if outcome.rounds and outcome.rounds[-1].result == "reverted":
+                    final = await self._test_check(wt.path)  # report the code on the branch, not the round that was undone
+        finally:
+            self.ws.remove_worktree(wt)
+        result = dict(self._last_tests)
+        fix_branch = wt.branch
+        ahead = self.ws.commits_ahead(fix_branch)
+        if not ahead:
+            self.ws.git("branch", "-D", fix_branch, check=False)
+        cov = result.get("coverage_percent")
+        report = {**{k: v for k, v in result.items() if k != "failure_details"}, "passed": final.ok,
+                  "failing": sorted(final.failing)[:200], "fix_branch": fix_branch if ahead else None, "fix_commits": ahead,
+                  "fix_rounds": outcome.as_dicts() if outcome else [], "fix_calls": outcome.calls if outcome else [],
+                  "coverage_low": cov is not None and cov < self.coverage_threshold, "coverage_threshold": self.coverage_threshold}
+        self.store.write_artifact("test_report", report)
+        rounds = outcome.rounds if outcome else []
+        fixed = (f"; bug-fix agent: {sum(r.result == 'kept' for r in rounds)} of {len(rounds)} rounds kept, "
+                 f"{ahead} commit(s) on {fix_branch} (merged when G-TESTRUN is approved)") if rounds else ""
+        if final.ok:
+            text = f"{result['tests']} tests passed" + (f", coverage {cov}%" if cov is not None else ", coverage not measured")
+            if report["coverage_low"]:
+                text += f" (below {self.coverage_threshold}%: approving needs a reason)"
+        else:
+            text = (f"STILL FAILING: {final.summary}; {', '.join(sorted(final.failing)[:8])}. Request changes for more fix rounds "
+                    "(say what to look at), send back to Build to rebuild components, or reject")
+        return TaskOutcome(cost_usd=outcome.cost_usd if outcome else 0.0, artifacts={"test_report": report}, summary=text + fixed)
+
+    # ---- gate options: send back to Build -----------------------------------------------------------
+
+    def build_tasks(self) -> dict[str, list[str]]:
+        """Build task id -> the files it wrote (from its build-<task> artifact)."""
+        plan = self._artifact("run_plan_approved", {"tasks": []})
+        out = {}
+        for t in plan.get("tasks", []):
+            art = self._artifact(f"build-{t['id']}")
+            out[t["id"]] = list(art.get("files", [])) if art else []
+        return out
+
+    def task_problems(self, stage: str) -> dict[str, str]:
+        """For each build task, the problems a send back would hand it: review findings in its files (G-REVIEW) or the
+        failing tests and the files the failures name (G-TESTRUN)."""
+        owners: dict[str, str] = {}
+        for task, files in self.build_tasks().items():
+            for f in files:
+                owners.setdefault(f, task)
+        problems: dict[str, list[str]] = {}
+        if stage == "S11":
+            report = self._artifact("review_report", {"findings": []})
+            for f in report["findings"]:
+                task = owners.get(str(f.get("file", "")).replace("\\", "/").lstrip("./"))
+                if task and f.get("severity") in ("critical", "major"):
+                    problems.setdefault(task, []).append(f"{f['id']} {f['severity']} {f['file']}:{f.get('line', '')} {f['issue']}")
+        elif stage == "S12":
+            report = self._artifact("test_report", {})
+            text = "\n".join(report.get("failing", [])) + "\n" + report.get("output_tail", "")
+            norm = text.replace("\\", "/")
+            dotted = {p[:-3].replace("/", "."): p for p in owners if p.endswith(".py")}
+            for path, task in owners.items():
+                if path in norm or any(d in norm for d, p in dotted.items() if p == path):
+                    problems.setdefault(task, []).append(f"failing: {path}")
+        return {t: "\n".join(v[:40]) for t, v in problems.items()}
+
+    def gate_options(self, stage: str) -> tuple[tuple[str, ...] | None, dict[str, Any]]:
+        if stage not in ("S11", "S12"):
+            return None, {}
+        problems = self.task_problems(stage)
+        data = {"build_tasks": sorted(self.build_tasks()), "suggested_tasks": sorted(problems), "task_problems": problems}
+        if stage == "S12" and not self._artifact("test_report", {}).get("passed", True):
+            return ("request_changes", "send_back", "reject"), data
+        return ALL_DECISIONS, data
 
     # ---- S13 Package --------------------------------------------------------------------------
 
@@ -192,6 +303,7 @@ class Delivery(SkillRunner):
         arch = self._arch()
         urs, req = self._artifact("urs_approved", {}), self._artifact("requirements_approved", {})
         context = json.dumps({"deployment": arch["deployment"], "components": arch["components"], "endpoints": arch["endpoints"],
+                              "app_entry": entry_point(arch),
                               "stack": arch["stack"], "title": urs.get("title"), "requirements": req.get("functional", []),
                               "files_on_topic": self.ws.files_on_topic(), "file_scope": PACKAGE_SCOPE}, ensure_ascii=False)
         calls: list[str] = []
@@ -228,31 +340,82 @@ class Delivery(SkillRunner):
         app = next((s for s in arch["deployment"]["services"] if not s["image"]), arch["deployment"]["services"][0])
         return app["ports"][0].split(":")[0] if app["ports"] else "8000"
 
-    async def local_env(self, ctx: TaskContext) -> TaskOutcome:
-        ok, why = docker_available(self.runner)
-        if not ok:
-            raise StageFailed(f"E4: the local run needs a running Docker engine ({why}). Start Docker Desktop and re-run.")
-        repo = self._topic_checkout()
-        project = re.sub(r"[^a-z0-9]", "", ctx.run_id.lower())[:30] or "agentic"
-        up = self.runner(["docker", "compose", "-p", project, "-f", "compose.yaml", "up", "-d", "--build"], repo, 900)
-        if up.code != 0:
-            raise StageFailed(f"docker compose up failed: {(up.stderr or up.stdout)[-800:]}")
+    async def _run_check(self, path: Path, project: str) -> Check:
+        """docker compose up in `path`, then /health and the GET smoke checks; on failure the application's logs."""
         base = f"http://127.0.0.1:{self._app_port()}"
+        up = self.runner(["docker", "compose", "-p", project, "-f", "compose.yaml", "up", "-d", "--build"], path, 900)
+        self._last_env = {"project": project, "url": base, "health": 0, "smoke": [], "ok": False}
+        if up.code != 0:
+            out = (up.stderr or up.stdout)[-6000:]
+            return Check(False, frozenset({"docker compose up"}), f"docker compose up failed:\n{out}", "docker compose up failed")
         status = 0
-        for _ in range(30):
+        for _ in range(self.health_tries):
             status = self.http_get(f"{base}/health")
             if status == 200:
                 break
             await asyncio.sleep(2)
         openapi = self._artifact("openapi", {"paths": {}})
         smoke = [{"path": p, "status": self.http_get(base + p)} for p, ops in openapi["paths"].items() if "get" in ops and "{" not in p]
-        report = {"project": project, "url": base, "health": status, "smoke": smoke,
-                  "ok": status == 200 and all(0 < s["status"] < 500 for s in smoke)}
+        failing = ({f"health {status}"} if status != 200 else set()) | {f"GET {s['path']} -> {s['status']}" for s in smoke
+                                                                        if not 0 < s["status"] < 500}
+        self._last_env = {"project": project, "url": base, "health": status, "smoke": smoke, "ok": not failing}
+        if not failing:
+            return Check(True, frozenset(), "", f"app up at {base}")
+        logs = self.runner(["docker", "compose", "-p", project, "logs", "--no-color", "--tail", "150"], path, 120)
+        report = (f"health {base}/health -> {status}\nsmoke: {smoke}\n\ndocker compose logs (end):\n"
+                  f"{(logs.stdout + logs.stderr)[-8000:]}")
+        return Check(False, frozenset(failing), report, f"the application does not answer: {', '.join(sorted(failing)[:5])}")
+
+    def _down(self, project: str, cwd: Path) -> None:
+        self.runner(["docker", "compose", "-p", project, "down", "-v"], cwd, 300)
+
+    async def local_env(self, ctx: TaskContext) -> TaskOutcome:
+        """Start the application with Docker Compose and check it answers. When it does not, the bug-fix agent works on
+        <topic>--runfix (rebuilding and checking after each round); a fix that makes it run is merged into the topic and the
+        application is started again from the topic. Not retried: the same code would fail the same way."""
+        ok, why = docker_available(self.runner)
+        if not ok:
+            raise FinalFailure(f"E4: the local run needs a running Docker engine ({why}). Start Docker Desktop, then Resume.")
+        repo = self._topic_checkout()
+        project = re.sub(r"[^a-z0-9]", "", ctx.run_id.lower())[:30] or "agentic"
+        check = await self._run_check(repo, project)
+        outcome, merged = None, []
+        if not check.ok and any(p in check.report.lower() for p in ENVIRONMENT_PROBLEMS):
+            self._down(project, repo)
+            raise FinalFailure(f"E4: the local run failed because of this computer, not the code: {check.report[:600]}\n"
+                               "Fix it (free the port, start Docker), then Resume.")
+        if not check.ok and self.fix_rounds:
+            self._down(project, repo)
+            wt = self.ws.fix_worktree("runfix")
+            try:
+                deploy_files = ["compose.yaml", "Dockerfile", "requirements.txt", ".env.example"]
+                outcome = await self.fixer.fix(wt, lambda p: self._run_check(p, project), check, kind="local run", run_id=ctx.run_id,
+                                               rounds=self.fix_rounds, context={**self._fix_context(),
+                                                                                "deployment": self._arch()["deployment"]},
+                                               always_read=[*deploy_files, entry_point(self._arch())["file"]])
+            finally:
+                self._down(project, wt.path)
+                self.ws.remove_worktree(wt)
+            branch = wt.branch
+            if outcome.final.ok and self.ws.commits_ahead(branch):
+                merged = self.ws.integrate([branch])
+                repo = self._topic_checkout()
+                check = await self._run_check(repo, project)
+            else:
+                check = outcome.final
+        report = {**self._last_env, "fix_rounds": outcome.as_dicts() if outcome else [], "fixes_merged": merged,
+                  "fix_calls": outcome.calls if outcome else []}
         self.store.write_artifact("local_env", report)
-        if not report["ok"]:
-            self.runner(["docker", "compose", "-p", project, "down", "-v"], repo, 300)
-            raise StageFailed(f"local run failed: health {status}, smoke {smoke}")
-        return TaskOutcome(artifacts={"local_env": report}, summary=f"app up at {base}; {len(smoke)} smoke checks passed")
+        cost = outcome.cost_usd if outcome else 0.0
+        if not check.ok:
+            self._down(project, repo)
+            failed = FinalFailure(f"local run failed{' after ' + str(len(outcome.rounds)) + ' fix rounds' if outcome else ''}: "
+                                  f"{check.summary}\n{check.report[-800:]}\nResume runs the bug-fix agent again.")
+            failed.cost_usd = cost
+            raise failed
+        fixed = f"; the bug-fix agent fixed it ({', '.join(merged)} merged into {self.ws.topic})" if merged else ""
+        return TaskOutcome(cost_usd=cost, artifacts={"local_env": report},
+                           summary=f"app up at {report['url']}; {len(report['smoke'])} smoke checks passed{fixed}")
 
     def _local_images(self) -> list[str]:
         """Images of the S14 compose project (for the trivy image scan)."""
@@ -320,9 +483,16 @@ class Delivery(SkillRunner):
 
     async def local_acceptance(self, ctx: TaskContext) -> TaskOutcome:
         env = self._artifact("local_env", {})
-        summary = {"url": env.get("url"), "security": self._artifact("security_report"), "performance": self._artifact("perf_report")}
+        tests = self._artifact("test_report", {})
+        summary = {"url": env.get("url"), "security": self._artifact("security_report"), "performance": self._artifact("perf_report"),
+                   "runtime_fixes": env.get("fix_rounds", []), "test_fixes": tests.get("fix_rounds", [])}
         self.store.write_artifact("local_acceptance", summary)
-        return TaskOutcome(artifacts={"local_acceptance": summary}, summary=f"try the product at {env.get('url')}")
+        fixes = [f"{len([r for r in summary['test_fixes'] if r['result'] == 'kept'])} test-run fix(es)" if summary["test_fixes"] else "",
+                 f"{len([r for r in summary['runtime_fixes'] if r['result'] == 'kept'])} local-run fix(es) by the bug-fix agent"
+                 if summary["runtime_fixes"] else ""]
+        fixes = [f for f in fixes if f]
+        return TaskOutcome(artifacts={"local_acceptance": summary},
+                           summary=f"try the product at {env.get('url')}" + (f"; includes {' and '.join(fixes)}" if fixes else ""))
 
     # ---- S15 Pull request ------------------------------------------------------------------
 
@@ -416,8 +586,17 @@ class Delivery(SkillRunner):
             (docs / "review.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
         elif stage == "S12":
             r = self.store.read_artifact("test_report")
+            if not r.get("passed", True):
+                raise ValueError("G-TESTRUN cannot be approved while tests fail")
+            if r.get("coverage_low") and (decision is None or not decision.comment.strip()):
+                raise ValueError(f"G-TESTRUN: coverage {r['coverage_percent']}% is below {r['coverage_threshold']}%; approving needs a reason")
+            if r.get("fix_branch"):
+                self.ws.integrate([r["fix_branch"]])
+            rounds = "".join(f"\n- round {x['round']} {x['result']}: {x['summary']} ({', '.join(x['fix_files'])})" for x in r.get("fix_rounds", []))
             (docs / "test-report.md").write_text(f"# Test report\n\n- tests: {r['tests']}\n- failures: {r['failures']}\n"
-                                                 f"- coverage: {r['coverage_percent']}\n", encoding="utf-8")
+                                                 f"- coverage: {r['coverage_percent']}\n"
+                                                 + (f"\n## Bug-fix agent\n\nMerged from `{r['fix_branch']}`:{rounds}\n" if r.get("fix_branch") else ""),
+                                                 encoding="utf-8")
         elif stage == "S13":
             self.ws.integrate([self.store.read_artifact("package")["branch"]])
         elif stage == "S14b" and decision is not None:
@@ -441,7 +620,8 @@ async def run_delivery_phase(delivery: Delivery, reviewer, store: RunStore, budg
     started = time.monotonic()
     from platform_core.run_control import stop_requested_for
 
-    result = await Scheduler(plan, delivery.router(), RecordingGates(reviewer, store), store=store, max_parallel=2, resume=True, stop_requested=stop_requested_for(store), 
+    result = await Scheduler(plan, delivery.router(), RecordingGates(reviewer, store), store=store, max_parallel=2, resume=True,
+                             stop_requested=stop_requested_for(store), gate_options=delivery.gate_options,
                              on_stage_approved=delivery.on_stage_approved).run()
     store.update_state(delivery_seconds=round(time.monotonic() - started, 1))
     return result

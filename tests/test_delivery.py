@@ -120,16 +120,6 @@ async def test_local_run_refuses_without_docker_e4(tmp_path):
     assert result.status == "failed" and "E4" in result.reason and "Docker" in result.reason
 
 
-async def test_failing_generated_tests_fail_the_test_run(tmp_path):
-    store, ws, caller = await built(tmp_path, review_script())
-    wt = ws.task_worktree("broken-test")
-    ws.commit_files(wt, [{"path": "tests/test_broken.py", "content": "def test_breaks():\n    assert 1 == 2\n"}], "test: broken", "r")
-    ws.integrate([wt.branch])
-    result = await run_delivery_phase(Delivery(caller, store, ws, runner=FakeDocker(), http_get=lambda u: 200, coverage_threshold=0),
-                                      ScriptedGates(), store)
-    assert result.status == "failed" and "test run failed" in result.reason and "test_breaks" in result.reason
-
-
 async def test_package_checks_compose_against_the_architecture(tmp_path):
     store, ws, caller = await built(tmp_path, review_script())
     delivery = Delivery(caller, store, ws)

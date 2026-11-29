@@ -6,7 +6,8 @@
     python -m platform_core.phases fix     --run-id fix-0001 --repo D:/GIT/leave-app --bug "Balance goes negative ..." [--hot]
 
 build    S6–S10 from the approved plan (run_plan_approved); creates the repo (A12) for new development when it is missing
-deliver  S11–S15 on the integrated topic branch (rebased and re-tested when development moved)
+deliver  S11–S15 on the integrated topic branch (rebased and re-tested when development moved); a send back to Build at
+         G-REVIEW or G-TESTRUN reruns the named build tasks (their gates are asked again), then Deliver starts over
 release  S16–S19 after the topic branch is merged into development
 fix      W3 bug fix / W4 hot fix (--hot): S1 Intake, S2b Bug investigation, S7b Scoped fix; then run `deliver` on the same run id
 
@@ -25,7 +26,7 @@ from typing import Any
 
 import yaml
 
-from governance.git_naming import GitRules
+from governance.git_naming import GitRules, task_branch
 
 from .gates import GateService, RecordingGates
 from .memory import MemoryGates, MemoryKeeper
@@ -74,6 +75,65 @@ async def run_build_phase(store: RunStore, ws: Workspace, caller: AgentCaller, r
                            on_stage_approved=integrate_on_approval(store, ws, plan), **kwargs).run()
 
 
+def reopen_build_tasks(store: RunStore, back: dict[str, Any]) -> list[str]:
+    """Send back to Build: the named build tasks of the approved plan run again with the reviewer's comment and the problems
+    found in their files as feedback; their stage gates are asked again. Returns the reopened task ids."""
+    plan = store.read_artifact("run_plan_approved")
+    known = {t["id"] for t in plan["tasks"]}
+    tasks = [t for t in back.get("tasks") or [] if t in known]
+    unknown = [t for t in back.get("tasks") or [] if t not in known]
+    if not tasks:
+        raise ValueError(f"{back.get('gate', 'the gate')}: send back needs the build tasks to redo (one of {', '.join(sorted(known))})"
+                         + (f"; unknown: {', '.join(unknown)}" if unknown else ""))
+    problems = back.get("task_problems") or {}
+    why = (f"Sent back to Build at {back.get('gate')} by {back.get('reviewer') or 'the reviewer'}: "
+           f"{back.get('comment') or 'rework this component'}")
+    feedback = {t: why + (f"\n\nProblems found in this task's files:\n{problems[t]}" if problems.get(t) else "") for t in tasks}
+    store.append_event({"event": "tasks_reopened", "run_id": plan["run_id"], "tasks": tasks, "feedback": feedback,
+                        "gate": back.get("gate")})
+    return tasks
+
+
+def reset_delivery(store: RunStore, ws: Workspace) -> None:
+    """After a send back: Deliver starts over on the rebuilt topic (review, tests, package, ...). The old fix branches are
+    dropped; they were made on the code that was rebuilt."""
+    store.append_event({"event": "plan_reset", "run_id": f"{store.run_id}-delivery", "reason": "sent back to Build"})
+    for task in ("testfix", "runfix"):
+        ws.git("branch", "-D", task_branch(ws.rules, ws.topic, task), check=False)
+    store.update_state(send_back=None)
+
+
+async def deliver_with_send_back(store: RunStore, ws: Workspace, caller: AgentCaller, reviewer: GateService, *, push: bool = False,
+                                 orch: Orchestration | None = None, subagents: SubagentPolicy | None = None,
+                                 on_phase=None) -> RunResult:
+    """The delivery phase; a send back to Build at G-REVIEW / G-TESTRUN reruns the named build tasks (Build phase, resumed) and
+    then Deliver from the start, at most max_send_backs times (config/orchestration.yaml)."""
+    from .stages import delivery
+
+    orch = orch or Orchestration.load()
+    limit = int(orch.data.get("max_send_backs", 2))
+    sent = 0
+    while True:
+        if on_phase:
+            on_phase("deliver")
+        result = await delivery.run_delivery_phase(
+            delivery.Delivery(caller, store, ws, push=push, fix_rounds=int(orch.get("delivery", "fix_rounds", 3))), reviewer, store,
+            budget_usd=orch.budget("delivery", 5.0))
+        if result.status != "sent_back":
+            return result
+        if sent >= limit:
+            return RunResult("failed", f"{result.reason}; already sent back {sent} time(s), the limit (max_send_backs) is {limit}",
+                             result.spent_usd, result.budget_usd, result.tasks, result.stages, result.max_concurrency)
+        sent += 1
+        reopen_build_tasks(store, store.load_state().get("send_back") or {})
+        if on_phase:
+            on_phase("build")
+        build = await run_build_phase(store, ws, caller, reviewer, scheduler_kwargs=orch.scheduler_kwargs("build"), subagents=subagents)
+        if build.status != "completed":
+            return build
+        reset_delivery(store, ws)
+
+
 def reviewer_for(kind: str, store: RunStore) -> GateService:
     from .inbox import InboxGates
     from .pipeline import ConsoleGates
@@ -83,7 +143,7 @@ def reviewer_for(kind: str, store: RunStore) -> GateService:
 
 async def _main(args: argparse.Namespace) -> RunResult:
     from .llm import default_gateway
-    from .stages import bugfix, delivery, release
+    from .stages import bugfix, release
     from .stages.callers import GatewayCaller
 
     orch = Orchestration.load()
@@ -115,8 +175,7 @@ async def _main(args: argparse.Namespace) -> RunResult:
                                        subagents=SubagentPolicy.load())
         keeper.flush(ws)
     elif args.phase == "deliver":
-        result = await delivery.run_delivery_phase(delivery.Delivery(caller, store, ws, push=args.push), reviewer, store,
-                                                   budget_usd=orch.budget("delivery", 5.0))
+        result = await deliver_with_send_back(store, ws, caller, reviewer, push=args.push, orch=orch, subagents=SubagentPolicy.load())
         keeper.flush(ws)
     else:
         rel = release.Release(caller, store, ws, reviewer, push=args.push)

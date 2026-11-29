@@ -111,7 +111,8 @@ The card only picks the branch. Extra decision data can be sent in the resume re
 - The flows are files in `workflows/langflow`, generated from code and loaded by Langflow on every start; they open locked
   (**Unlock flow** in the canvas toolbar to change Run Settings). They are built in the shape the editor keeps, so opening one
   does not mark it as changed (the Human Input gates' `decisions` field does not refresh on load; see `_stable_in_editor`).
-- Repository empty: new development builds in `runs/<run-id>/app`; enhancements and fixes stop at Run Settings until it is set.
+- Repository empty: new development builds in `<platform's parent>/agentic-apps/<run-id>` (or `AGENTIC_APPS_DIR`), outside the
+  platform folder; enhancements and fixes stop at Run Settings until it is set.
 - **Stop / Resume / Start fresh at any time** (run page, Inbox run cards, `python -m platform_core.run_control`): Stop cancels the
   Langflow job and a phase's running tasks; Resume runs the flow again with the Run ID and every phase skips what it finished
   (the scheduler rebuilds its state from the run's events); Start fresh is `<run-id>-rN` with the same choices.

@@ -4,11 +4,12 @@ max_parallel_tasks: 6         # per run (16 GB RAM)
 max_parallel_llm_calls: 3     # across a run's tasks and sub-agents
 max_attempts: 2               # a failing task retries once, then E2
 max_change_rounds: 3          # request_changes rounds per gate, then E2
+max_send_backs: 2             # "send back to Build" at G-REVIEW / G-TESTRUN per delivery phase
 
 phases:                       # per-phase overrides
   design:   {max_parallel_tasks: 1}
   build:    {max_parallel_tasks: 4}
-  delivery: {max_parallel_tasks: 2}
+  delivery: {max_parallel_tasks: 2, fix_rounds: 3}   # fix_rounds: bug-fix agent rounds for failing tests / local run
   release:  {max_parallel_tasks: 2, max_attempts: 1}
   fix:      {max_parallel_tasks: 1}
 

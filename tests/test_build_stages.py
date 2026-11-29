@@ -46,7 +46,10 @@ def make_script(overrides=None):
             return bundle([(f"{scope}models.py", "from sqlalchemy.orm import DeclarativeBase\n\nclass Base(DeclarativeBase):\n    pass\n")])
         if skill == "fastapi-backend":
             routes = "".join(f"\n@router.{e['method'].lower()}(\"{e['path']}\")\nasync def ep_{i}():\n    return {{}}\n" for i, e in enumerate(own))
-            return bundle([(f"{scope}router.py", "from fastapi import APIRouter\n\nrouter = APIRouter()\n" + routes)])
+            files = [(f"{scope}router.py", "from fastapi import APIRouter\n\nrouter = APIRouter()\n" + routes)]
+            if ctx["app_entry"]["you_write_it"]:  # the component that owns the architecture's app_entry writes it
+                files.append((ctx["app_entry"]["file"], "from fastapi import FastAPI\n\napp = FastAPI()\n"))
+            return bundle(files)
         if skill == "db-migrations":
             return bundle([(f"{scope}migrations/0001_init.py", "def upgrade():\n    pass\n\n\ndef downgrade():\n    pass\n")])
         if skill == "middleware-security":

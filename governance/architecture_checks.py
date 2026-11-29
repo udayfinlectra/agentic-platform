@@ -11,6 +11,7 @@ A08 API shape      paths start with /api/; no duplicate method + path
 A09 threats        every threat has a mitigation, components that exist, and a unique test id
 A10 deployment     service names unique; host ports unique; depends_on resolve; every component runs somewhere
 A11 decisions      at least one decision record, each with a rationale
+A12 app entry      app_entry names a backend component, a module file inside that component's path, and an object
 """
 
 from __future__ import annotations
@@ -20,6 +21,19 @@ from typing import Any
 
 from .contracts import check_contract
 from .urs_checks import CheckResult
+
+DEFAULT_ENTRY = {"module": "backend.app.main", "object": "app", "component_id": ""}  # architectures from before app_entry
+
+
+def entry_point(arch: dict[str, Any]) -> dict[str, Any]:
+    """Where the whole backend application starts: {module, object, component_id, file, target ("module:object"), routers}.
+    Tests import it, the container runs it, and the owning component's build task writes it."""
+    entry = {**DEFAULT_ENTRY, **(arch.get("app_entry") or {})}
+    file = entry["module"].replace(".", "/") + ".py"
+    routers = [c["module_path"].replace("\\", "/").rstrip("/") + "/router.py" for c in arch.get("components", [])
+               if c.get("kind") in ("backend", "integration")]
+    middleware = [c["module_path"].replace("\\", "/").rstrip("/") + "/" for c in arch.get("components", []) if c.get("kind") == "middleware"]
+    return {**entry, "file": file, "target": f"{entry['module']}:{entry['object']}", "routers": routers, "middleware": middleware}
 
 
 def _cycles(nodes: dict[str, list[str]]) -> list[str]:
@@ -140,4 +154,20 @@ def check_architecture(requirements: dict[str, Any], arch: dict[str, Any], modul
 
     add("A11", "decisions", ([] if arch["decisions"] else ["no decision records"])
         + [f"{d['id']} has no rationale" for d in arch["decisions"] if not d["rationale"].strip()])
+
+    entry = arch.get("app_entry")
+    problems = []
+    if not entry:
+        problems.append("app_entry is missing: name the module and object that serve the whole backend (e.g. "
+                        "{'module': 'backend.app.main', 'object': 'app', 'component_id': 'COMP-01'})")
+    elif entry["component_id"] not in comps:
+        problems.append(f"app_entry component {entry['component_id']} is not a component")
+    else:
+        owner = comps[entry["component_id"]]
+        file = entry["module"].replace(".", "/") + ".py"
+        if owner["kind"] != "backend":
+            problems.append(f"app_entry belongs to {owner['id']} ({owner['kind']}); it must be a backend component")
+        if not file.startswith(paths[owner["id"]]):
+            problems.append(f"app_entry file {file} must be inside {owner['id']} module_path {paths[owner['id']]}")
+    add("A12", "app entry", problems)
     return results

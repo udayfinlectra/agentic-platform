@@ -29,6 +29,7 @@ SOLUTION = {
     ],
     "decisions": [{"title": "Status as enum", "decision": "LeaveRequest.status is an enum", "rationale": "Simple state machine"}],
     "nfr_mapping": [{"nfr_id": "NFR-001", "approach": "Indexed query, paginated list", "component_ids": ["COMP-01"]}],
+    "app_entry": {"module": "backend.app.leave.main", "object": "app", "component_id": "COMP-01"},
 }
 DATA = {"entities": [
     {"name": "Employee", "table": "employees", "fields": [
@@ -97,10 +98,24 @@ async def test_solution_first_then_four_skills_in_parallel_and_ids_assigned():
     assert openapi["paths"]["/api/leave-requests/{id}/approve"]["post"]["parameters"][0]["name"] == "id"
 
 
-async def test_good_architecture_passes_all_eleven_checks():
+async def test_good_architecture_passes_all_twelve_checks():
     arch, _ = await designed()
     results = check_architecture(REQ, arch, ROOTS)
-    assert [r.id for r in results] == [f"A{i:02d}" for i in range(1, 12)] and all(r.ok for r in results)
+    assert [r.id for r in results] == [f"A{i:02d}" for i in range(1, 13)] and all(r.ok for r in results)
+    assert arch["app_entry"] == {"module": "backend.app.leave.main", "object": "app", "component_id": "COMP-01"}
+
+
+@pytest.mark.parametrize("entry, problem", [
+    (None, "app_entry is missing"),
+    ({"module": "backend.app.leave.main", "object": "app", "component_id": "COMP-09"}, "is not a component"),
+    ({"module": "frontend.leave.main", "object": "app", "component_id": "COMP-03"}, "must be a backend component"),
+    ({"module": "backend.app.main", "object": "app", "component_id": "COMP-01"}, "must be inside COMP-01"),
+])
+async def test_a12_app_entry_must_name_a_file_of_its_backend_component(entry, problem):
+    arch, _ = await designed()
+    arch = {**arch, "app_entry": entry} if entry else {k: v for k, v in arch.items() if k != "app_entry"}
+    a12 = next(r for r in check_architecture(REQ, arch, ROOTS) if r.id == "A12")
+    assert not a12.ok and problem in " ".join(a12.problems)
 
 
 @pytest.mark.parametrize("mutate,check", [

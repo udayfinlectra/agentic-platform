@@ -10,18 +10,16 @@ from platform_core.gui_pipeline import (
     PHASES,
     TITLES,
     auto_approve,
-    fmt_usage,
     inbox_url,
     overall_progress,
     pack_text,
+    phase_usage,
     post,
-    read_ledger,
     read_pack,
     record_previous,
     run_phase,
     store_for,
     target_repo,
-    usage_of,
 )
 
 
@@ -78,7 +76,7 @@ class AgenticPhaseComponent(Component):
                                 f"Approvals) or {inbox_url()}; start it with `python -m platform_core.inbox` if it is not running."
                                 f"\n\n{overall_progress(store, kind, self.phase)}")
         out = await run_phase(self.phase, run)
-        used = fmt_usage(usage_of(read_ledger(store.path.parent, store.run_id, since=started)))
+        used = phase_usage(store, self.phase, since=started)  # the whole phase, also after a resume
         if out.get("stopped"):
             await post(self, f"{title} stopped", f"{out['summary']}\n\nTokens and cost until the stop: {used}\n\n"
                                                  f"{overall_progress(store, kind)}")

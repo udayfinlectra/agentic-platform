@@ -104,14 +104,29 @@ def read_pack(text: str) -> dict[str, Any]:
 NEW_PRODUCT = ("new_development",)
 
 
+def apps_dir(runs_dir: str | Path | None = None) -> Path | None:
+    """Where new products go when Run Settings leaves Repository empty: AGENTIC_APPS_DIR, else <platform's parent>/agentic-apps
+    when the runs folder is inside the platform (an application inside the platform folder would pick up the platform's own
+    pytest and ruff settings), else None: next to the run (runs/<run-id>/app)."""
+    import os
+
+    configured = os.environ.get("AGENTIC_APPS_DIR", "").strip()
+    if configured:
+        return Path(configured)
+    runs = Path(runs_dir or DEFAULT_RUNS).resolve()
+    return ROOT.parent / "agentic-apps" if runs == ROOT or ROOT in runs.parents else None
+
+
 def default_repo(run: dict[str, Any]) -> str:
-    """Where a new product is created when Run Settings leaves Repository empty: a folder of the run's own."""
-    return str(Path(run.get("runs_dir") or DEFAULT_RUNS) / run["run_id"] / "app")
+    """Where a new product is created when Run Settings leaves Repository empty: a folder of the run's own, outside the
+    platform folder (apps_dir())."""
+    apps = apps_dir(run.get("runs_dir"))
+    return str(apps / run["run_id"] if apps else Path(run.get("runs_dir") or DEFAULT_RUNS) / run["run_id"] / "app")
 
 
 def target_repo(run: dict[str, Any], previous: dict[str, Any] | None = None) -> str:
     """The run's target repository: Run Settings' Repository, else the one this run already used, else (new development)
-    runs/<run-id>/app. Enhancements and fixes change an existing product, so they need it set before anything runs."""
+    default_repo(). Enhancements and fixes change an existing product, so they need it set before anything runs."""
     repo = str(run.get("repo") or "").strip() or str((previous or {}).get("repo") or "").strip()
     if repo:
         return repo
@@ -256,6 +271,17 @@ def read_ledger(runs_dir: str | Path, run_id: str, since: str | None = None) -> 
         if rec.get("run_id") in ids and (since is None or str(rec.get("ts", "")) >= since):
             out.append(rec)
     return out
+
+
+def phase_usage(store, phase: str, since: str | None = None) -> str:
+    """Tokens and cost of a whole phase (its sub-run <run-id>-build|delivery|release|fix, every attempt, resumes included); when
+    only part of it ran now, also what this part cost. A send back's rebuild is counted with Build."""
+    sub = f"{store.run_id}-{PHASE_SUB_RUN.get(phase, phase)}"
+    records = [r for r in read_ledger(store.path.parent, store.run_id) if r.get("run_id") == sub]
+    total = usage_of(records)
+    now = usage_of([r for r in records if since and str(r.get("ts", "")) >= since]) if since else total
+    text = fmt_usage(total)
+    return text if now["calls"] == total["calls"] else f"{text} (this time: {fmt_usage(now)})"
 
 
 def usage_of(records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -593,13 +619,13 @@ async def _run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any
     """Run a whole phase (its own gates go to the Approval Inbox) and commit project memory."""
     from platform_core.inbox import InboxGates
     from platform_core.memory import MemoryKeeper
-    from platform_core.phases import run_build_phase, workspace_for, wrap_reviewer
+    from platform_core.phases import deliver_with_send_back, run_build_phase, workspace_for, wrap_reviewer
     from platform_core.settings import Orchestration, SubagentPolicy
-    from platform_core.stages import delivery, release
+    from platform_core.stages import release
 
     store = store_for(run)
     settings = store.load_state().get("run_settings") or {}
-    repo = target_repo(run, settings)  # a run started without a Repository gets runs/<run-id>/app for new development
+    repo = target_repo(run, settings)  # a run started without a Repository gets a new folder for new development (default_repo)
     if repo != run.get("repo"):
         run = {**run, "repo": repo}
         store.update_state(run_settings={**settings, "repo": repo})
@@ -612,8 +638,8 @@ async def _run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any
         result = await run_build_phase(store, ws, llm, reviewer, scheduler_kwargs=orch.scheduler_kwargs("build"),
                                        subagents=SubagentPolicy.load())
     elif phase == "deliver":
-        result = await delivery.run_delivery_phase(delivery.Delivery(llm, store, ws), reviewer, store,
-                                                   budget_usd=orch.budget("delivery", 5.0))
+        result = await deliver_with_send_back(store, ws, llm, reviewer, orch=orch, subagents=SubagentPolicy.load(),
+                                              on_phase=lambda p: mark_running(store, p))
     else:
         rel = release.Release(llm, store, ws, reviewer)
         result = await release.run_release_phase(rel, reviewer, store, budget_usd=orch.budget("release", 3.0))
@@ -637,7 +663,7 @@ async def _run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any
 
 
 def app_repo(store) -> str:
-    """The run's target repository (Run Settings, or runs/<run-id>/app for new development), as far as it is known."""
+    """The run's target repository (Run Settings, or default_repo() for new development), as far as it is known."""
     state = store.load_state()
     settings = state.get("run_settings") or {}
     try:
@@ -677,10 +703,14 @@ def output_map(store) -> str:
     return "**Where the outputs are**\n\n| Output | Location |\n|---|---|\n" + "\n".join(f"| {a} | {b} |" for a, b in rows)
 
 
+DOCS_COMMIT = "docs: approved documents of run"
+
+
 def publish_docs(store, ws, when: str) -> list[str]:
     """Commit the run's approved documents into the app repository's docs/ on the topic branch, so they go into the pull
     request with the code. A checkout with uncommitted changes is left alone; the prerequisites report (about this machine,
-    not the application) is not copied."""
+    not the application) is not copied. A document the repository already has and the platform did not write (e.g. a
+    hand-written docs/architecture/overview.md) is never overwritten: the run's version goes to docs/agentic/ instead."""
     src = store.path / "docs"
     if not src.exists() or ws.topic not in ws.branches():
         return []
@@ -694,16 +724,18 @@ def publish_docs(store, ws, when: str) -> list[str]:
         for f in sorted(src.rglob("*.md")):
             if f.name == "prerequisites.md":
                 continue
-            rel = f.relative_to(src)
-            target = ws.repo / "docs" / rel
+            rel = Path("docs") / f.relative_to(src)
+            if (ws.repo / rel).exists() and not ws.git("log", "-1", "--format=%s", "--", rel.as_posix(), check=False).startswith(DOCS_COMMIT):
+                rel = Path("docs") / "agentic" / f.relative_to(src)  # the project's own document stays as it is
+            target = ws.repo / rel
             text = f.read_text(encoding="utf-8")
             if not target.exists() or target.read_text(encoding="utf-8") != text:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(text, encoding="utf-8")
-                copied.append((Path("docs") / rel).as_posix())
+                copied.append(rel.as_posix())
         if copied:
             ws.git("add", "docs")
-            ws.git("commit", "-q", "-m", f"docs: approved documents of run {store.run_id} ({when})")
+            ws.git("commit", "-q", "-m", f"{DOCS_COMMIT} {store.run_id} ({when})")
     finally:
         if current and current != ws.topic:
             ws.git("checkout", "-q", current, check=False)
