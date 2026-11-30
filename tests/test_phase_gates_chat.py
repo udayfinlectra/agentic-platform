@@ -138,3 +138,41 @@ async def test_a_phase_posts_its_gates_through_the_whole_gate_chain(tmp_path, mo
     said.clear()
     await N._run_phase("build", run, llm=object())  # without a chat (CLI, tests) nothing is posted
     assert said == []
+
+
+async def test_the_waiting_message_links_a_one_gate_page_that_decides_it(tmp_path, monkeypatch):
+    import json
+    import threading
+    import urllib.request
+
+    from platform_core.inbox import InboxGates
+    from platform_core.inbox.server import serve
+
+    monkeypatch.setenv("AGENTIC_INBOX_URL", "http://127.0.0.1:7870")
+    run = run_settings(tmp_path, "run-link")
+    store = N.store_for(run)
+    said = []
+
+    async def notify(title, text):
+        said.append(text)
+
+    inbox = InboxGates(store, poll_s=0.01)
+    gate = asyncio.ensure_future(N.ChatGates(inbox, "run-link", notify).request(
+        GateRequest("E1", None, 1, "Task test-comp-06 needs $0.25", allowed=("raise_budget", "stop"))))
+    await asyncio.sleep(0.05)
+    item = inbox.stems[("E1", None, 1)]
+    assert f"[Decide E1 now](http://127.0.0.1:7870/gate?id=run-link/{item})" in said[0] and "Raise budget · Stop" in said[0]
+    server = serve(tmp_path / "runs", port=0)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        page = urllib.request.urlopen(  # noqa: ASYNC210 - a test against a local server
+            f"http://127.0.0.1:{port}/gate?id=run-link/{item}", timeout=5).read().decode()
+        assert "gateCard(it, decided)" in page and "/api/pending" in page
+        body = json.dumps({"id": f"run-link/{item}", "decision": "raise_budget", "reviewer": "me", "data": {"amount": 5}}).encode()
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/decide", data=body, headers={"Content-Type": "application/json"})
+        assert urllib.request.urlopen(req, timeout=5).status == 200  # noqa: ASYNC210
+        decision = await asyncio.wait_for(gate, 5)
+        assert decision.decision == "raise_budget" and decision.data["amount"] == 5
+    finally:
+        server.shutdown()

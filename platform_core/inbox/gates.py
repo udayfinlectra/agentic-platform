@@ -34,6 +34,7 @@ def _write(path: Path, data: dict[str, Any]) -> None:
 class InboxGates:
     def __init__(self, store: RunStore, poll_s: float = 1.0, timeout_s: float | None = None):
         self.store, self.poll_s, self.timeout_s = store, poll_s, timeout_s
+        self.stems: dict[tuple, str] = {}  # (gate, stage, round) -> the request's file stem (its one-gate page link)
         self.dir = store.path / "inbox"
 
     def _next_stem(self, req: GateRequest) -> str:
@@ -45,6 +46,7 @@ class InboxGates:
                 "run_id": self.store.run_id, "gate": req.gate, "stage": req.stage, "round": req.round, "summary": req.summary,
                 "allowed": list(req.allowed), "data": req.data, "artifacts": sorted(req.artifacts), "asked_at": _now(),
                 "need": self.store.load_state().get("need", ""), "topic_branch": self.store.load_state().get("topic_branch", "")})
+            self.stems[(req.gate, req.stage, req.round)] = stem
             return stem
 
     async def request(self, req: GateRequest) -> GateDecision:
