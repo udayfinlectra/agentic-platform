@@ -248,3 +248,19 @@ async def test_modular_monorepo_build_phase_writes_into_the_layout(tmp_path):
     retried = [u for s, c, u in log if s == "test-authoring" and c == "COMP-01"]
     assert len(retried) == 2 and "K11 test folders" in retried[1] and "modules/gateway/tests/test_component.py" in retried[1]
     assert store.read_artifact("build-test-comp-01")["attempts"] == 2
+
+
+def test_a_worker_component_gets_build_and_test_tasks_and_middleware_counts_for_coverage():
+    """A run failed S5 with P05/P09: FRs and a threat on a worker had no tasks, and an FR only on middleware had no build task."""
+    from platform_core.stages.plan import derive_skeleton, stage_scopes
+
+    arch = {"components": [
+        {"id": "COMP-01", "name": "Core", "kind": "backend", "module_path": "backend/app/core/", "fr_refs": ["FR-001"]},
+        {"id": "COMP-02", "name": "Auth", "kind": "middleware", "module_path": "backend/app/middleware/auth/", "fr_refs": ["FR-013"]},
+        {"id": "COMP-04", "name": "Jobs", "kind": "worker", "module_path": "backend/app/worker/", "fr_refs": ["FR-015"]}],
+        "app_entry": {"module": "backend.app.core.main", "object": "app", "component_id": "COMP-01"}}
+    assert stage_scopes(arch, arch["components"][2]) == {"S7": ["backend/app/worker/**"], "S10": ["tests/jobs/**"]}
+    tasks = {t["id"]: t for t in derive_skeleton(arch)}
+    assert tasks["wk-comp-04"]["stage"] == "S7" and tasks["wk-comp-04"]["agent_id"] == "a05-backend"
+    assert tasks["test-comp-04"]["file_scope"] == ["tests/jobs/**"]
+    assert "mw-comp-02" in tasks

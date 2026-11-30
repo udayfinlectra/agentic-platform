@@ -1,5 +1,5 @@
 name: fastapi-backend
-version: 1.2.0
+version: 1.2.1
 output_contract: code_bundle
 tools: [git.commit]   # writes files on its own task branch only
 file_scope: task_context.layout.code (the app_entry owner also writes app_entry.shell)
