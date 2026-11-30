@@ -9,7 +9,8 @@ records the approval of the gate it came through (decision data, e.g. answers or
 runs that stage's finalize step, then runs its own stage and writes the gate request. State lives in the run store
 (runs/<run-id>/), exactly as in the terminal phases; running the flow again with the same Run ID continues: stages that
 are already approved pass their gate automatically, and a stage sent back is reworked with the reviewer's comment.
-Build, Deliver and Release run the whole phase; their own gates (G-BE, G-REVIEW, G-INFRA, ...) wait in the Approval Inbox.
+Build, Deliver and Release run the whole phase; their own gates (G-BE, G-REVIEW, G-INFRA, ...) wait in the Approval Inbox and
+are announced in the Playground chat as they open and are decided (ChatGates).
 """
 
 from __future__ import annotations
@@ -389,6 +390,126 @@ def inbox_url() -> str:
     return os.environ.get("AGENTIC_INBOX_URL", "http://127.0.0.1:7870")
 
 
+# ---- phase gates in the Playground chat ------------------------------------------------------------
+# Build, Deliver and Release (also Deliver in the bug-fix flow) run as one node; their own gates (a varying number, several
+# open at once), the budget gate E1 and E6 cannot be canvas Human Input nodes. They are decided in the run page's Approvals tab
+# or the Approval Inbox, and announced in the chat here: "waiting" from inside the gate chain (after gates.yaml narrowed the
+# options, once the Inbox request exists), the choice from outside the role check (a refused decision is said as such).
+
+PHASE_GATE_HINTS = {
+    "G-UX": "Check the screens cover the component's requirements and every action calls an existing endpoint.",
+    "G-BE": "Check the backend endpoints, models and migrations; the owner of the app entry must have written it.",
+    "G-INTB": "Check the integration adapter, its provider, the data shared and the cost.",
+    "G-MW": "Check sign-in, roles and the threat mitigations of the middleware.",
+    "G-UI": "Check the screens and that they call the API through the client.",
+    "G-TESTS": "Check every acceptance criterion and security threat has a test.",
+    "G-REVIEW": "Check the review findings; waive major/minor with a reason, or send back to Build.",
+    "G-TESTRUN": "Check the test results and any bug-fix rounds; while tests fail there is no Approve.",
+    "G-PACKAGE": "Check the Dockerfile, compose.yaml and .env.example (names only, no values).",
+    "G-SECURITY": "Check the security tests, scanners and image scans.",
+    "G-PERF": "Check the performance targets; accepting a miss needs a reason.",
+    "G-LOCAL": "Try the product at the local URL; local-run fixes by the bug-fix agent are listed.",
+    "G-PR": "Check the pull request text and evidence.",
+    "G-DELIVERY": "Choose what to deliver (infra, CI/CD, both or skip) and the target.",
+    "G-INFRA": "Check the Terraform plan.",
+    "G-CICD": "Check the CI/CD pipeline.",
+    "G-APPLY": "Check the plan before it is applied.",
+    "E1": "The budget is used up: raise it by an amount, or stop the run.",
+    "E6": "A destructive infrastructure change: accept only with a reason, or send it back for a plan that keeps the resources.",
+}
+DECISION_WORDS = {"approve": "Approve", "request_changes": "Request changes", "reject": "Reject", "raise_budget": "Raise budget",
+                  "stop": "Stop", "send_back": "Send back to Build", "accept": "Accept"}
+SEND_BACK_WORDS = {"E6": "Send back (new Terraform plan)"}  # E6 sends the plan back to the infra agent, not to Build
+
+
+def decision_word(gate: str, decision: str) -> str:
+    return SEND_BACK_WORDS.get(gate, DECISION_WORDS["send_back"]) if decision == "send_back" else DECISION_WORDS.get(decision, decision)
+
+
+def _quote(text: str, limit: int = 400) -> str:
+    cut = text if len(text) <= limit else text[:limit].rstrip() + " …"
+    return "\n".join(f"> {line}" for line in cut.splitlines() or [""])
+
+
+def phase_gate_message(run_id: str, req, decision=None, limit: int = 1500, refused: str | None = None,
+                       withdrawn: bool = False) -> tuple[str, str]:
+    """(title, Markdown text) of the chat message for a phase gate that is waiting (decision None), was decided (the reviewer's
+    choice), whose decision was refused (refused = the reason), or that stopped waiting because the phase ended (withdrawn)."""
+    where = " · ".join(x for x in (req.stage, f"round {req.round}" if req.round > 1 else "") if x)
+    at = f" ({where})" if where else ""
+    if withdrawn:
+        return f"{req.gate} withdrawn", f"**{req.gate} is no longer waiting**{at}: the phase stopped before it was decided."
+    if decision is None:
+        summary = req.summary if len(req.summary) <= limit else req.summary[:limit].rstrip() + " …"
+        page = f"{inbox_url()}/outputs?run={run_id}&tab=approvals"
+        lines = [f"**{req.gate} is waiting for your decision**{at}", "", summary]
+        if req.gate in PHASE_GATE_HINTS:
+            lines += ["", f"To review: {PHASE_GATE_HINTS[req.gate]}"]
+        options = " · ".join(decision_word(req.gate, a) for a in req.allowed)
+        lines += ["", f"Decide in the run page's Approvals tab: {page} (or the Approval Inbox {inbox_url()}). Options: {options}."]
+        return f"{req.gate} waiting", "\n".join(lines)
+    word = decision_word(req.gate, decision.decision)
+    who = decision.reviewer or "the reviewer"
+    if refused is not None:
+        return f"{req.gate} refused", f"**{req.gate}: {who}'s choice ({word}) was refused**{at}: {refused[:400]}"
+    extra = f" (+${float(decision.data.get('amount') or 0):.2f})" if decision.decision == "raise_budget" else ""
+    tasks = decision.data.get("tasks") or []
+    if decision.decision == "send_back" and tasks and req.gate in ("G-REVIEW", "G-TESTRUN"):
+        extra += f": {', '.join(tasks)}"
+    text = f"**{req.gate}: {who} chose {word}**{extra}{at}"
+    if decision.comment:
+        text += "\n\n" + _quote(decision.comment)
+    return f"{req.gate}: {word}", text
+
+
+class ChatGates:
+    """GateService wrappers for the phases that tell the Playground chat about each gate; posting is best effort and never
+    delays, changes or fails a decision.
+
+    announce="waiting" (inside the gate chain, around the Inbox): the Inbox request is written first, then "<gate> waiting" is
+    posted with the options gates.yaml left; a phase that stops meanwhile posts "<gate> withdrawn".
+    announce="decided" (outside the role check): "<gate>: <who> chose <decision>" once the inner layers accepted it, or
+    "<gate> refused" with the reason when they did not (the error still goes up)."""
+
+    def __init__(self, inner, run_id: str, notify, announce: str = "waiting", source: ChatGates | None = None):
+        self._inner, self._run_id, self._notify, self._announce, self._source = inner, run_id, notify, announce, source
+        self.decisions: dict[tuple, Any] = {}  # (gate, stage, round) -> what the Inbox answered (read by the "decided" layer)
+
+    async def _say(self, req, **kwargs) -> None:
+        try:
+            await self._notify(*phase_gate_message(self._run_id, req, **kwargs))
+        except Exception:  # noqa: BLE001, S110 - the chat display must never affect a decision
+            pass
+
+    async def request(self, req):
+        import asyncio
+
+        if self._announce == "decided":
+            try:
+                decision = await self._inner.request(req)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                last = self._source.decisions.get((req.gate, req.stage, req.round)) if self._source else None
+                if last is not None:
+                    await self._say(req, decision=last, refused=str(exc))
+                raise
+            await self._say(req, decision=decision)
+            return decision
+        pending = asyncio.ensure_future(self._inner.request(req))
+        await asyncio.sleep(0)  # the Inbox writes its request before its first wait: the gate exists before the chat says so
+        try:
+            if not pending.done():
+                await self._say(req)
+            decision = await pending
+        except asyncio.CancelledError:
+            pending.cancel()
+            asyncio.ensure_future(self._say(req, withdrawn=True))  # fire and forget: the phase is being cancelled
+            raise
+        self.decisions[(req.gate, req.stage, req.round)] = decision
+        return decision
+
+
 async def _run_stage(stage: str, run: dict[str, Any], llm=None, on_progress=None) -> dict[str, Any]:
     from platform_core import overrides
     from platform_core.scheduler import TaskContext, TaskSpec
@@ -597,8 +718,9 @@ async def start_run(run: dict[str, Any], flow_id: str, session_id: str, client=N
             await client.aclose()
 
 
-async def run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any]:
-    """Run a whole phase with the run's Stack & skills edits active."""
+async def run_phase(phase: str, run: dict[str, Any], llm=None, on_gate=None) -> dict[str, Any]:
+    """Run a whole phase with the run's Stack & skills edits active. on_gate(title, text), when given, is awaited with a chat
+    message each time one of the phase's gates opens or is decided (ChatGates)."""
     from platform_core.skills import reset_overlay, use_overlay
 
     store = store_for(run)
@@ -606,7 +728,7 @@ async def run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any]
     mark_running(store, phase)
     error: BaseException | None = None
     try:
-        return await _run_phase(phase, run, llm)
+        return await _run_phase(phase, run, llm, on_gate)
     except BaseException as exc:
         error = exc
         raise
@@ -615,7 +737,7 @@ async def run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any]
         reset_overlay(token)
 
 
-async def _run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any]:
+async def _run_phase(phase: str, run: dict[str, Any], llm=None, on_gate=None) -> dict[str, Any]:
     """Run a whole phase (its own gates go to the Approval Inbox) and commit project memory."""
     from platform_core.inbox import InboxGates
     from platform_core.memory import MemoryKeeper
@@ -630,7 +752,12 @@ async def _run_phase(phase: str, run: dict[str, Any], llm=None) -> dict[str, Any
         run = {**run, "repo": repo}
         store.update_state(run_settings={**settings, "repo": repo})
     llm = llm or caller()
-    reviewer = wrap_reviewer(InboxGates(store), store)
+    inbox = InboxGates(store)
+    if on_gate:  # "waiting" from inside the chain (narrowed options), the choice from outside the role check
+        waiting = ChatGates(inbox, store.run_id, on_gate)
+        reviewer = ChatGates(wrap_reviewer(waiting, store), store.run_id, on_gate, announce="decided", source=waiting)
+    else:
+        reviewer = wrap_reviewer(inbox, store)
     orch = Orchestration.load()
     ws = workspace_for(store, run["repo"])
     if phase == "build":

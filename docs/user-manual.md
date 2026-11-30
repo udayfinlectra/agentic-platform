@@ -286,7 +286,10 @@ Every change is logged in `runs/<run-id>/overrides/edits.jsonl`. When you approv
    to change it; the Build message says where). It is kept outside the platform folder so the application's tests and checks
    never pick up the platform's own settings; a new application gets its own `pytest.ini`.
 2. Approve G-PLAN. The Build node runs the build tasks in parallel; their own gates (G-UX, G-BE, G-MW, G-UI, G-TESTS …) are
-   answered in the run page's side bar (**Approvals**) or the Approval Inbox, not on the canvas.
+   answered in the run page's side bar (**Approvals**) or the Approval Inbox, not on the canvas. Each one is announced in the
+   Playground chat when it opens (what to check, the options, a link to the Approvals tab) and again when it is decided; the
+   same holds for Deliver, Release and the budget gate E1. (A phase can have several gates open at once and keeps the chat
+   busy while it runs, so the decision itself is made on the run page, not by typing in the chat.)
 3. Deliver reviews, tests, packages and runs the product locally, then prepares the pull request. Its gates are in the Inbox too.
    The GUI never pushes: push the topic branch and open the pull request yourself, or merge the topic branch locally.
    - **Bug-fix agent.** When the tests fail (S12), or the application does not start or answer in the local run (S14), the

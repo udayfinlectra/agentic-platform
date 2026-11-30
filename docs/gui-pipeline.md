@@ -113,6 +113,13 @@ The card only picks the branch. Extra decision data can be sent in the resume re
   does not mark it as changed (the Human Input gates' `decisions` field does not refresh on load; see `_stable_in_editor`).
 - Repository empty: new development builds in `<platform's parent>/agentic-apps/<run-id>` (or `AGENTIC_APPS_DIR`), outside the
   platform folder; enhancements and fixes stop at Run Settings until it is set.
+- Phase gates in the chat: the Phase node passes `on_gate` to `run_phase`, which puts two `ChatGates` layers in the gate
+  chain. Every gate of Build, Deliver and Release (also Deliver in the bug-fix flow), E1 and E6 posts "<gate> waiting" (summary,
+  what to check, the options gates.yaml leaves, the Approvals link) once its Inbox request exists, then "<gate>: <who> chose
+  <decision>" from outside the role check, "<gate> refused" with the reason if the role check refuses it, or "<gate>
+  withdrawn" when the phase stops first. Posting is best effort and never affects the decision. Decisions stay on the run
+  page / Inbox: phase gates vary in number, can be open at the same time, and Langflow keeps the chat input busy while the
+  Phase node runs. (The bug-fix flow's own S1/S2b/S7b gates are canvas nodes.)
 - **Stop / Resume / Start fresh at any time** (run page, Inbox run cards, `python -m platform_core.run_control`): Stop cancels the
   Langflow job and a phase's running tasks; Resume runs the flow again with the Run ID and every phase skips what it finished
   (the scheduler rebuilds its state from the run's events); Start fresh is `<run-id>-rN` with the same choices.
