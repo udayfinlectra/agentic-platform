@@ -16,6 +16,15 @@ class StageFailed(RuntimeError):
     retry = True  # the scheduler may run the task again (with this error as feedback)
 
 
+def failed_with(message: str, outputs: dict[str, Any], cost_usd: float = 0.0) -> StageFailed:
+    """StageFailed that keeps the last attempt's output (artifact name -> data), so the person can fix it by hand on the run
+    page ("Fix and retry") instead of asking the agents again."""
+    error = StageFailed(message)
+    error.last_outputs = {k: v for k, v in outputs.items() if v is not None}
+    error.cost_usd = round(cost_usd, 6)
+    return error
+
+
 class FinalFailure(StageFailed):
     """A failure that running the task again unchanged cannot fix (the same tests fail, Docker is not running, the
     environment is broken): the scheduler does not retry it."""

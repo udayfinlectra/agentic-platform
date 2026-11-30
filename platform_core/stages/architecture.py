@@ -21,7 +21,7 @@ from ..gates import GateDecision
 from ..runstore import RunStore, sha256_of
 from ..scheduler import TaskContext, TaskOutcome
 from ..skills import ROOT, SkillCatalog
-from .base import SkillRunner, StageFailed
+from .base import SkillRunner, StageFailed, failed_with  # noqa: F401 - StageFailed is imported from here by callers
 from .callers import AgentCaller
 from .delta import architecture_delta, delta_summary, strip_refs
 
@@ -132,7 +132,8 @@ class ArchitectureStage(SkillRunner):
             if not failed:
                 return arch, openapi_document(arch, urs["title"]), attempt, round(cost, 6), calls
             problems = "The automated architecture checks failed:\n- " + "\n- ".join(failed)
-        raise StageFailed(f"Architecture not accepted after {self._max_attempts} attempts (E2). Last problems:\n{problems}")
+        raise failed_with(f"Architecture not accepted after {self._max_attempts} attempts (E2). Last problems:\n{problems}",
+                          {"architecture": locals().get("arch")}, cost)
 
 
 def render_markdown(arch: dict[str, Any], title: str) -> str:

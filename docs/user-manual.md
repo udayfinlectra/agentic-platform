@@ -520,6 +520,30 @@ On the run page header, on each run card in the Approval Inbox side bar, or from
 Resume also works after Langflow or the computer was restarted: everything a phase finished is in the run's records, so it is
 not done (or paid for) again.
 
+### 6.3 Edit before approving; fix and retry after a failure
+
+**Edit and approve** (S1 Intake, S2 URS, S3 Requirements, S4 Architecture, S5 Plan). While a stage waits at its gate, its section
+on the run page has **Edit**. It opens the stage's output: the structured data the next stages read, as JSON. **Save** keeps
+your edit only if it passes the same contract and automated checks the agents' output must pass (the problems are listed if
+not). Then **Approve** at the gate in the Playground continues with your version. For runs started by Resume or Start fresh,
+**Save and approve** also approves the gate. Langflow cannot approve a run you started by typing in the Playground from
+outside, so there the last click is on the canvas.
+
+**Fix and retry.** When a design stage fails (its checks still object after the agents' retries, or an agent call fails), the
+flow no longer ends with an error: the stage waits at its gate with the error, and its section on the run page shows the
+problems of the last attempt. Choose one:
+
+| Option | Where | What happens |
+|---|---|---|
+| **Fix with agent** | Run page | The fixer agent (A23) gets the last attempt, the problems and your optional comment, and returns a corrected output; it is kept only when it passes the checks (up to 2 tries, one LLM call each). Then Approve at the gate. **Fix with agent and approve** does both for API-started runs. |
+| **Edit by hand** | Run page | Correct the last attempt yourself; **Save** checks it. Then Approve at the gate. |
+| **Rerun** | Gate (canvas) | The stage's own agents start again, with the error as guidance; **Request Changes** adds your comment. |
+| Stop / Restart / Reject | Gate (canvas) | As for any gate. |
+
+Approve at a failed gate works only after a fix passed the checks; if you click it earlier, the flow stops with a message, and
+running the flow again with the same Run ID shows the fixed output at the gate (it is not redone). A stage that failed before it
+produced any output (for example the model provider refused) can only be rerun.
+
 ## 7. Command-line equivalents
 
 Every gate is asked in the terminal; add `--gates inbox` to answer in the Approval Inbox instead.

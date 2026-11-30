@@ -86,5 +86,6 @@ agents:
   a20-security: checker
   a21-performance: mechanical
   a22-brand: coder          # four logo and brand concepts as SVG in one answer
+  a23-fixer: coder          # repairs a design stage output that failed its checks (whole output in one answer)
   w5-infra: coder
   w6-cicd: coder

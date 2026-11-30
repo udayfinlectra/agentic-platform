@@ -20,7 +20,7 @@ from ..gates import GateDecision, GateRequest, GateService
 from ..runstore import RunStore
 from ..scheduler import TaskContext, TaskOutcome
 from ..skills import SkillCatalog
-from .base import SkillRunner, StageFailed
+from .base import SkillRunner, StageFailed, failed_with  # noqa: F401 - StageFailed is imported from here by callers
 from .callers import AgentCaller
 
 AUTHOR, VALIDATOR = "a01-urs-author", "a02-urs-validator"
@@ -135,7 +135,8 @@ class URSStage(SkillRunner):
             # Blueprint E2: when retries are used up the person decides. The automated checks (hard rules) passed, so the
             # draft goes to G-URS with the validator's remaining findings shown, instead of failing the run.
             return URSOutcome(urs, report, attempt, round(cost, 6), calls)
-        raise StageFailed(f"URS not accepted after {self._max_attempts} attempts (E2). Last problems:\n{problems}")
+        raise failed_with(f"URS not accepted after {self._max_attempts} attempts (E2). Last problems:\n{problems}",
+                          {"urs": previous}, cost)
 
 
 # -- Markdown -------------------------------------------------------------------------------
