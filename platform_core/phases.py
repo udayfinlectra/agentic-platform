@@ -34,6 +34,7 @@ from .run_control import stop_requested_for
 from .runstore import RunStore
 from .scheduler import RunPlan, RunResult, Scheduler
 from .settings import Orchestration, PolicyGates, SubagentPolicy
+from .stages.base import chain_hooks
 from .stages.build import BuildStage, build_executor, integrate_on_approval
 from .stages.callers import AgentCaller
 from .workspace import Workspace
@@ -75,7 +76,18 @@ async def run_build_phase(store: RunStore, ws: Workspace, caller: AgentCaller, r
     stage = BuildStage(caller, store, ws, subagents=subagents)
     kwargs = {"max_parallel": max_parallel, **(scheduler_kwargs or {})}
     return await Scheduler(plan, build_executor(stage), RecordingGates(reviewer, store), store=store, resume=True, stop_requested=stop_requested_for(store), 
-                           on_stage_approved=integrate_on_approval(store, ws, plan), **kwargs).run()
+                           on_stage_approved=chain_hooks(integrate_on_approval(store, ws, plan), memory_on_approval(store, ws)), **kwargs).run()
+
+
+def memory_on_approval(store: RunStore, ws: Workspace):
+    """Keep the project memory current while Build runs: after each approved stage is merged, A15 commits the memory on the
+    topic branch (best effort; the phase's end flushes again). A failed or stopped phase then leaves memory up to date."""
+    def flush(stage: str, decision) -> None:
+        try:
+            MemoryKeeper(store).flush(ws)
+        except Exception:  # noqa: BLE001, S110 - memory never fails a build stage
+            pass
+    return flush
 
 
 def reopen_build_tasks(store: RunStore, back: dict[str, Any]) -> list[str]:

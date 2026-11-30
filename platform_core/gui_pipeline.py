@@ -444,10 +444,11 @@ PHASE_GATE_HINTS = {
     "G-CICD": "Check the CI/CD pipeline.",
     "G-APPLY": "Check the plan before it is applied.",
     "E1": "The budget is used up: raise it by an amount, or stop the run.",
+    "E2": "A task failed after its retries: retry it (add a comment to guide the agents), or stop the phase.",
     "E6": "A destructive infrastructure change: accept only with a reason, or send it back for a plan that keeps the resources.",
 }
 DECISION_WORDS = {"approve": "Approve", "request_changes": "Request changes", "reject": "Reject", "raise_budget": "Raise budget",
-                  "stop": "Stop", "send_back": "Send back to Build", "accept": "Accept"}
+                  "stop": "Stop", "send_back": "Send back to Build", "accept": "Accept", "retry": "Retry"}
 SEND_BACK_WORDS = {"E6": "Send back (new Terraform plan)"}  # E6 sends the plan back to the infra agent, not to Build
 
 
@@ -799,6 +800,9 @@ async def _run_phase(phase: str, run: dict[str, Any], llm=None, on_gate=None) ->
         run = {**run, "repo": repo}
         store.update_state(run_settings={**settings, "repo": repo})
     llm = llm or caller()
+    from platform_core.scheduler import ASK_ON_FAILURE
+
+    ASK_ON_FAILURE.set(True)  # a failed task waits at E2 (Retry / Stop) instead of ending the phase
     inbox = InboxGates(store)
     if on_gate:  # "waiting" from inside the chain (narrowed options), the choice from outside the role check
         waiting = ChatGates(inbox, store.run_id, on_gate)
@@ -1120,9 +1124,13 @@ def run_card(runs_root: str | Path, run_id: str) -> dict[str, Any]:
     for stage in PLAN_STAGES[kind]:
         done = stage_done(store, stage, state)
         waiting = stage in STAGES and not done and store.gate_rounds(STAGES[stage][0]) > 0
-        status, detail = ("done" if done else "waiting" if waiting else "todo"), ""
+        status, detail, activity = ("done" if done else "waiting" if waiting else "todo"), "", []
         if stage in PHASE_SUB_RUN and not done:
             finished, total = phase_progress(events, f"{run_id}-{PHASE_SUB_RUN[stage]}")
+            if running.get("stage") == stage and not stop:
+                plan = store.read_artifact("run_plan_approved") if stage == "build" and has(store, "run_plan_approved") else {}
+                activity = phase_activity(events, f"{run_id}-{PHASE_SUB_RUN[stage]}",
+                                          {t["id"]: t.get("agent_id", "") for t in plan.get("tasks", [])})
             gates = [g for g in inbox if phase_of_gate(g) == stage]
             if total:
                 detail = f"{finished} of {total} tasks"
@@ -1137,7 +1145,7 @@ def run_card(runs_root: str | Path, run_id: str) -> dict[str, Any]:
             status, detail = "failed", str(failed.get("error", ""))[:160]
         if stop and status == "running":
             status = "stopped"
-        stages.append({"stage": stage, "title": TITLES.get(stage, stage), "status": status, "detail": detail})
+        stages.append({"stage": stage, "title": TITLES.get(stage, stage), "status": status, "detail": detail, "activity": activity})
     records = read_ledger(root, run_id)
     stage_of = dict(AGENT_STAGE)
     if kind == "bugfix":
@@ -1189,6 +1197,45 @@ def inbox_waiting(runs_root: Path, run_id: str) -> list[dict[str, Any]]:
         return [p for p in pending(runs_root) if p.get("run_id") == run_id]
     except OSError:
         return []
+
+
+def phase_activity(events: list[dict[str, Any]], sub_run: str, agents: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """The tasks of a phase that are running now, each with its agent, attempt, start time and skill sub-agents
+    ({skill, state: running | done | failed}), from the scheduler's events. `agents`: task id -> agent, for events from
+    before the agent was recorded."""
+    running: dict[str, dict[str, Any]] = {}
+    for e in events:
+        if e.get("run_id") != sub_run:
+            continue
+        kind, task = e.get("event"), e.get("task")
+        if kind in ("run_started", "run_resumed", "run_finished"):
+            running.clear()  # a new start: what ran before is gone
+        elif kind == "task_started":
+            running[task] = {"task": task, "stage": e.get("stage"), "agent": e.get("agent") or (agents or {}).get(task, ""),
+                             "attempt": e.get("attempt", 1), "since": e.get("at", ""), "skills": []}
+        elif kind in ("task_done", "task_failed"):
+            running.pop(task, None)
+        elif kind in ("skill_started", "skill_done", "skill_failed") and task in running:
+            skills = running[task]["skills"]
+            if kind == "skill_started":
+                skills.append({"skill": e.get("skill"), "agent": e.get("agent"), "state": "running", "since": e.get("at", "")})
+            else:
+                for s in reversed(skills):
+                    if s["skill"] == e.get("skill") and s["state"] == "running":
+                        s["state"] = "done" if kind == "skill_done" else "failed"
+                        break
+    return list(running.values())
+
+
+def activity_markdown(activity: list[dict[str, Any]]) -> str:
+    if not activity:
+        return ""
+    marks = {"running": "⏳", "done": "✓", "failed": "✗"}
+    rows = [f"| {a['task']} | {a['stage']} | {a['agent']} | {a['attempt']} | {str(a['since'])[11:19]} UTC | "
+            + (", ".join(f"{marks.get(s['state'], '')} {s['skill']}" for s in a["skills"]) or "(skills are shown once Langflow runs "
+               "the current platform code)") + " |" for a in activity]
+    return ("## Running now\n\n| Task | Stage | Agent | Attempt | Since | Skill sub-agents |\n|---|---|---|---|---|---|\n"
+            + "\n".join(rows))
 
 
 def phase_progress(events: list[dict[str, Any]], sub_run: str) -> tuple[int, int]:
@@ -1248,11 +1295,14 @@ def run_outputs(runs_root: str | Path, run_id: str) -> dict[str, Any]:
         elif stage in PHASES:
             text = (f"# {TITLES[stage]}\n\nRuns as one node on the canvas; its own stage gates wait in the Approval Inbox, and its "
                     "documents go to the target repository.")
+            if st.get("activity"):
+                text += "\n\n" + activity_markdown(st["activity"])
         else:
             text = "No output yet."
         gate = STAGES[stage][0] if stage in STAGES else PHASES[stage][0] if stage in PHASES else ""
         sections.append({"id": stage, "title": f"{stage} {st['title']}" if stage in STAGES else st["title"], "gate": gate,
-                         "status": st["status"], "detail": st.get("detail", ""), "markdown": text, "usage": usage.get(stage)})
+                         "status": st["status"], "detail": st.get("detail", ""), "activity": st.get("activity", []), "markdown": text,
+                         "usage": usage.get(stage)})
     state = store.load_state()
     return {**{k: card[k] for k in ("run_id", "work_type", "status", "need", "done", "total", "total_usage")},
             "langflow_url": langflow_url(root, state.get("run_settings") or {}, kind), "sections": sections}

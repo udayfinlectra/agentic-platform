@@ -30,6 +30,7 @@ Rules
 from __future__ import annotations
 
 import asyncio
+import contextvars
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -39,6 +40,15 @@ from governance.contracts import check_contract
 
 from .gates import GateDecision, GateRequest, GateService
 from .runstore import RunStore
+
+# The task a coroutine is running for: (run store, plan run id, task id). Set per task by the scheduler; stages read it to
+# record which skill sub-agent is working (stages/base.py), so the run page shows sub-agent progress.
+CURRENT_TASK: contextvars.ContextVar[tuple[Any, str, str] | None] = contextvars.ContextVar("current_task", default=None)
+
+
+# When true (set by the GUI pipeline for its phases), a task that used up its attempts does not end the run: the exception gate
+# E2 asks the person to retry it (with a comment for the agents) or stop, while the other tasks keep running.
+ASK_ON_FAILURE: contextvars.ContextVar[bool] = contextvars.ContextVar("ask_on_failure", default=False)
 
 
 class PlanError(ValueError):
@@ -193,6 +203,11 @@ class Scheduler:
             return f"after approving {stage}: {exc}"
         return None
 
+    async def _in_task(self, ctx: TaskContext) -> TaskOutcome:
+        """Run one task with CURRENT_TASK set (each task is its own asyncio task, so the value is the task's own)."""
+        CURRENT_TASK.set((self._store, self.plan.run_id, ctx.task.id))
+        return await self._execute(ctx)
+
     def _event(self, kind: str, **data: Any) -> None:
         event = {"event": kind, "run_id": self.plan.run_id, **data}
         if self._store:
@@ -266,6 +281,12 @@ class Scheduler:
         budget, spent, reserved = self.plan.budget_usd, 0.0, 0.0
         running: dict[asyncio.Task, tuple[str, str]] = {}  # asyncio task -> (kind, key)
         budget_gate_open = False
+        failure: dict[str, str] = {}  # task -> why it failed, while its E2 gate waits
+        e2_rounds = [self._store.gate_rounds("E2") if self._store else 0]
+
+        def next_e2_round() -> int:  # two tasks may fail before the first request is written
+            e2_rounds[0] = max(e2_rounds[0], self._store.gate_rounds("E2") if self._store else 0) + 1
+            return e2_rounds[0]
         peak = 0
         resumed = False
         if self._resume:
@@ -375,8 +396,8 @@ class Scheduler:
                         attempts[tid] += 1
                         reserved += task.budget_usd
                         ctx = TaskContext(self.plan.run_id, task, attempts[tid], feedback[tid])
-                        running[asyncio.ensure_future(self._execute(ctx))] = ("task", tid)
-                        self._event("task_started", task=tid, stage=task.stage, attempt=attempts[tid])
+                        running[asyncio.ensure_future(self._in_task(ctx))] = ("task", tid)
+                        self._event("task_started", task=tid, stage=task.stage, attempt=attempts[tid], agent=task.agent_id)
                     peak = max(peak, running_tasks())
 
                 if not running:
@@ -401,7 +422,17 @@ class Scheduler:
                                 continue
                             status[key] = "failed"
                             tried = f"after {attempts[key]} attempts" if attempts[key] > 1 else "(not retried: the same run would fail the same way)"
-                            return finish("failed", f"task {key} failed {tried}: {exc}")
+                            failure[key] = f"task {key} failed {tried}: {exc}"
+                            if not ASK_ON_FAILURE.get():
+                                return finish("failed", failure[key])
+                            open_gate("E2", None, GateRequest(  # the person decides; other tasks keep running meanwhile
+                                gate="E2", stage=None, round=next_e2_round(),
+                                summary=(f"Task {key} ({task.agent_id}, {task.stage}) failed {tried}.\n{str(exc)[:1800]}\n\n"
+                                         "Retry runs the task again with this error (and your comment) as guidance; finished "
+                                         "tasks are kept. Stop ends the phase here; Resume can continue later."),
+                                allowed=("retry", "stop"), data={"task": key, "error": str(exc)[:4000]}))
+                            running[next(f for f, v in running.items() if v == ("gate", "E2"))] = ("gate", f"E2:{key}")
+                            continue
                         spent += outcome.cost_usd
                         summaries[key] = outcome.summary
                         status[key], feedback[key] = "done", None
@@ -418,6 +449,14 @@ class Scheduler:
 
                     else:  # gate decision
                         decision: GateDecision = fut.result()
+                        if key.startswith("E2:"):
+                            tid = key[3:]
+                            self._event("gate_decided", gate="E2", task=tid, decision=decision.decision)
+                            if decision.decision != "retry":
+                                return finish("failed", failure.get(tid, f"task {tid} failed") + f" (stopped at E2: {decision.comment or 'no retry'})")
+                            status[tid], attempts[tid] = "pending", 0
+                            feedback[tid] = (f"{decision.comment}\n\n" if decision.comment else "") + f"Previous attempts failed: {failure.pop(tid, '')}"
+                            continue
                         if key == "E1":
                             budget_gate_open = False
                             amount = float(decision.data.get("amount", 0) or 0)

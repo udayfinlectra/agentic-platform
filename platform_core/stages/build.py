@@ -156,14 +156,31 @@ class BuildStage(SkillRunner):
         if not rest:
             return lead, None, cost
         shown = f"<files_from_{first}>\n{json.dumps(lead['files'], ensure_ascii=False, indent=1)}\n</files_from_{first}>"
-        others = await asyncio.gather(*(self.run_skill(task.agent_id, s, self._user(ctx, feedback, shown), run_id, calls) for s in rest))
-        files, notes = list(lead["files"]), list(lead["notes"])
+        if task.stage == "S7c":  # the integration skills work on the same files: one after another, each on the files so far
+            others, merged = [], {f["path"]: f for f in lead["files"]}
+            for s in rest:
+                so_far = (f"<files_so_far>\n{json.dumps(list(merged.values()), ensure_ascii=False, indent=1)}\n</files_so_far>\n\n"
+                          "These files exist already. Return only the files you add or change; a file you change is returned "
+                          "in full, keeping what is there.")
+                bundle, c = await self.run_skill(task.agent_id, s, self._user(ctx, feedback, so_far), run_id, calls)
+                merged.update({f["path"]: f for f in bundle["files"]})
+                others.append((bundle, c))
+        else:
+            others = await asyncio.gather(*(self.run_skill(task.agent_id, s, self._user(ctx, feedback, shown), run_id, calls)
+                                            for s in rest))
+        # A later skill saw the earlier files, so its version of a file replaces the earlier one (it used to count as
+        # "written more than once", K03, and fail the whole task). Two skills that ran side by side and wrote the same file
+        # still fail K03: neither saw the other's.
+        groups, notes = [(first, list(lead["files"]))], list(lead["notes"])
         for skill, (bundle, c) in zip(rest, others, strict=True):
-            self._groups[task.id].append((skill, bundle["files"]))
-            files += bundle["files"]
+            mine = {f["path"] for f in bundle["files"]}
+            for i in range(len(groups) if task.stage == "S7c" else 1):  # every earlier skill (S7c), else only the lead
+                groups[i] = (groups[i][0], [f for f in groups[i][1] if f["path"] not in mine])
+            groups.append((skill, list(bundle["files"])))
             notes += bundle["notes"]
             cost += c
-        return {"files": files, "notes": notes}, None, cost
+        self._groups[task.id] = groups
+        return {"files": [f for _, kept in groups for f in kept], "notes": notes}, None, cost
 
     # -- check ----------------------------------------------------------------------------------
 

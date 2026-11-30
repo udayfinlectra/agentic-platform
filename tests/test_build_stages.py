@@ -211,3 +211,19 @@ async def test_rework_at_a_build_gate_reruns_that_stage_only(tmp_path):
     ui_runs = [u for s, c, u in log if s == "frontend-ui"]
     assert len(ui_runs) == 2 and "Add an empty state" in ui_runs[1]
     assert len([1 for s, c, _ in log if s == "sqlalchemy-models"]) == 1
+
+
+async def test_a_later_skill_may_replace_a_file_of_the_lead_skill(tmp_path):
+    """A run failed K03 ("written more than once") because a later skill returned a file the lead skill had written."""
+    def migrations_also_return_models(ctx):
+        scope = ctx["file_scope"][0].removesuffix("**")
+        return {"files": [{"path": f"{scope}migrations/0001_init.py", "content": "def upgrade():\n    pass\n", "purpose": ""},
+                          {"path": f"{scope}models.py", "content": "# replaced by the later skill\nBase = object\n", "purpose": ""}],
+                "notes": []}
+
+    store, ws, plan, stage, _ = await build_setup(tmp_path, {"db-migrations": [migrations_also_return_models]})
+    result = await Scheduler(plan, build_executor(stage), ScriptedGates(), store=store, max_parallel=4,
+                             on_stage_approved=integrate_on_approval(store, ws, plan)).run()
+    assert result.status == "completed", result.reason
+    assert store.read_artifact("build-be-comp-01")["attempts"] == 1  # accepted at once, not sent back for K03
+    assert "replaced by the later skill" in ws.git("show", f"{ws.topic}:backend/app/leave/models.py")

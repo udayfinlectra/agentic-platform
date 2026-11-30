@@ -56,7 +56,7 @@ a{color:var(--accent)}
 .st.running .dot{background:var(--accent);animation:pulse 1.2s ease-in-out infinite}.st.failed .dot{background:var(--bad)}
 .st.stopped .dot{background:var(--mute)}@keyframes pulse{50%{opacity:.35}}
 @media (prefers-reduced-motion:reduce){.st.running .dot{animation:none}}
-.st-detail{font-size:11.5px;color:var(--mute);margin:-2px 0 4px 25px}
+.st-detail{font-size:11.5px;color:var(--mute);margin:-2px 0 4px 25px}.st-act{color:var(--ink);margin-top:0}
 .ctl{display:flex;gap:6px;align-items:center}.ctl button{padding:5px 10px;font-size:13px}.ctl .stop{color:var(--bad)}
 #ctlmsg{font-size:12.5px;color:var(--mute);max-width:320px}#ctlmsg.err{color:var(--bad)}
 #live{padding:10px 14px 60px}#live .msg{border-bottom:1px solid var(--line);padding:8px 0}#live .who{font-size:12px;color:var(--mute)}
@@ -178,6 +178,11 @@ function renderRail() {
     b.onclick = () => { selected = s.id; follow.checked = false; history.replaceState(null, "", `?run=${encodeURIComponent(run)}#${s.id}`); renderRail(); renderDoc(); };
     rail.append(b);
     if (s.detail || cls === "running") rail.append($("div", {class: "st-detail", text: [cls === "running" ? "in progress" : "", s.detail].filter(Boolean).join(" · ")}));
+    for (const a of s.activity || []) {  // sub-agent progress: each running task with its agent and skills
+      const skills = (a.skills || []).map(k => `${k.state === "running" ? "⏳" : k.state === "done" ? "✓" : "✗"} ${k.skill}`).join("  ");
+      rail.append($("div", {class: "st-detail st-act", title: `attempt ${a.attempt}, since ${String(a.since).slice(11, 19)} UTC`,
+                           text: `▸ ${a.task} · ${a.agent}${a.attempt > 1 ? " (attempt " + a.attempt + ")" : ""}${skills ? " · " + skills : ""}`}));
+    }
   }
 }
 let brandState = {run: "", typed: null, msg: "", report: null};  // the location box's text, message and last check: kept across re-renders
