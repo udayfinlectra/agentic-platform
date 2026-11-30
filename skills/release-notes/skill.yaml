@@ -1,6 +1,6 @@
 name: release-notes
-version: 1.0.0
+version: 1.1.0
 output_contract: code_bundle
 tools: [git.commit]
-file_scope: Dockerfile, compose.yaml, requirements.txt, .env.example, RELEASE_NOTES.md, backend/app/health.py
+file_scope: the packaging files of the run's layout (default Dockerfile, compose.yaml, requirements.txt, .env.example, RELEASE_NOTES.md, backend/app/health.py)
 evals: evals/skills/release-notes/

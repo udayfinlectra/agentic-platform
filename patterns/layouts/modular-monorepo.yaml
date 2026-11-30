@@ -1,0 +1,60 @@
+# Repository layout profile for a modular monorepo (e.g. AIMosaic, ADR-0001): backend modules with a src layout, one API
+# app that wires them, web features, central migrations, Dockerfiles and the local stack under infra/, cross-module tests
+# under tests/. See governance/layout.py for the pattern syntax.
+name: modular-monorepo
+label: "Modular monorepo (modules/<m>/src/<m>/, apps/api, apps/web/features)"
+description: >-
+  Backend modules in modules/<m>/src/<m>/ with tests in modules/<m>/tests/{unit,boundary,integration}; the FastAPI app in
+  apps/api/src/api/ (main, routers/, middleware/); web features in apps/web/features/<f>/; migrations in db/migrations/;
+  Dockerfiles in infra/docker/, the local stack in infra/local/; cross-module tests in tests/{contract,isolation,...}.
+detect: ["modules/*/src/", "apps/api/src/"]
+reserved: [tests/, docs/, infra/, db/, config/, packages/contracts/, .github/, apps/api/src/api/routers/]
+components:
+  backend:
+    - {code: "modules/{module}/src/{package}/", package_is_module: true, import_root: "modules/{module}/src/",
+       tests: "modules/{module}/tests/", docs: "modules/{module}/docs/", migrations: "db/migrations/{module}/",
+       contract_tests: "tests/contract/{module}/",
+       files: {router: api/router.py, schemas: api/schemas.py, service: service/, domain: domain/, models: repository/models.py,
+               repository: repository/, adapters: adapters/, settings: settings/}}
+  integration:
+    - {code: "modules/{module}/src/{package}/", package_is_module: true, import_root: "modules/{module}/src/",
+       tests: "modules/{module}/tests/", docs: "modules/{module}/docs/", contract_tests: "tests/contract/{module}/",
+       files: {router: api/router.py, adapters: adapters/}}
+  middleware:
+    - {code: "apps/api/src/api/middleware/{path}", import_root: "apps/api/src/", tests: "apps/api/tests/unit/middleware/"}
+  frontend:
+    - {code: "apps/web/features/{module}/src/", tests: "apps/web/features/{module}/tests/",
+       ux: "apps/web/features/{module}/docs/ux/", docs: "apps/web/features/{module}/docs/"}
+  worker:             # background workers (no build tasks of their own)
+    - {code: "apps/workers/{module}/src/", tests: "apps/workers/{module}/tests/"}
+isolate_modules: true # ADR-0001 rule 3: a module never imports another module's package (check K12)
+test_folders: [unit, boundary]   # where generated tests go inside a component's tests folder (integration needs the local stack)
+app_entry:            # fixed by the layout: the architect only names the backend component that owns it
+  module: api.main
+  object: app
+  file: apps/api/src/api/main.py
+  import_root: apps/api/src/
+  shell: [apps/api/src/api/__init__.py, apps/api/src/api/main.py, apps/api/src/api/health.py, "apps/api/src/api/routers/**"]
+python:
+  pythonpath: [apps/api/src, packages/shared-py/src]
+  testpaths: [apps/api/tests, tests]
+  coverage: []        # every component's code folder is added
+packaging:
+  dockerfile: infra/docker/api.Dockerfile
+  compose: infra/local/compose.yaml
+  requirements: apps/api/requirements.txt
+  env_example: config/env/api/.env.example
+  release_notes: docs/releases/RELEASE_NOTES.md
+  health: ""          # apps/api/src/api/health.py is part of the app shell
+docs:
+  root: null          # run records stay in the platform's run folder; the repository keeps only product docs
+  fallback: null
+release:
+  infra_dir: infra/terraform/envs/local/
+  workflows: false    # agents never change .github/
+brand_dir: apps/web/public/brand/
+memory: false         # project memory and .agentic/layout.yaml are not committed into the repository (ADR-0002)
+git:
+  topic: "agent/{run_id}"   # the topic branch for every work type
+non_product: ["**/README.md", "**/CLAUDE.md", ".claude/**", "docs/**", ".github/**", "config/**", "**/.gitkeep", ".editorconfig",
+              ".gitattributes", ".gitignore", "SECURITY.md", "CONTRIBUTING.md", "LICENSE*", pytest.ini]

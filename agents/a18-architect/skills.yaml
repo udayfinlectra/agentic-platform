@@ -1,7 +1,7 @@
 agent: a18-architect
 skills:
-  - {name: solution-architecture, version: 1.2.0}
+  - {name: solution-architecture, version: 1.3.0}
   - {name: data-modeling, version: 1.0.0}
   - {name: api-design, version: 1.0.0}
   - {name: security-architecture, version: 1.0.0}
-  - {name: deployment-architecture, version: 1.0.0}
+  - {name: deployment-architecture, version: 1.0.1}

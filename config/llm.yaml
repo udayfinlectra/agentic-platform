@@ -85,5 +85,6 @@ agents:
   a19-integration: coder
   a20-security: checker
   a21-performance: mechanical
+  a22-brand: coder          # four logo and brand concepts as SVG in one answer
   w5-infra: coder
   w6-cicd: coder

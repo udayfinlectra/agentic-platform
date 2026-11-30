@@ -144,6 +144,7 @@ BUGFIX_FLOW = "agentic-bug-fix"
 PIPELINES: dict[str, list[tuple[str, str, str]]] = {
     PIPELINE_FLOW: [("prereqs", "prereqs", "P"), ("stage", "s1", "S1"), ("gate", "gate_s1", "G-INTAKE"), ("stage", "s2", "S2"), ("gate", "gate_s2", "G-URS"),
                     ("stage", "s3", "S3"), ("gate", "gate_s3", "G-REQ"), ("stage", "s3b", "S3b"), ("gate", "gate_s3b", "G-STACK"),
+                    ("stage", "s3c", "S3c"), ("gate", "gate_s3c", "G-BRAND"),
                     ("stage", "s4", "S4"), ("gate", "gate_s4", "G-ARCH"),
                     ("stage", "s5", "S5"), ("gate", "gate_s5", "G-PLAN"), ("phase", "build", "build"), ("phase", "deliver", "deliver"),
                     ("gate", "gate_deliver", "G-MERGE"), ("phase", "release", "release")],

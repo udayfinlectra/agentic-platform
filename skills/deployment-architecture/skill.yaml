@@ -1,5 +1,5 @@
 name: deployment-architecture
-version: 1.0.0
+version: 1.0.1
 output_contract: arch_deployment
 tools: []            # LLM-only skill
 file_scope: docs/architecture/**

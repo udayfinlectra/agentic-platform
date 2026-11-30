@@ -3,6 +3,9 @@
 The application type, domain and stack choices (UI framework, styling, backend, API, database, cache, sign-in, integrations,
 tests, runtime) are built from patterns/stack_options.yaml: a dropdown per single-choice group, a multi-select per checkbox group.
 Picking the application type shows only the groups and options for it (when: {app_type: [...]} in the file).
+"Repository layout" (patterns/layouts/, platform_core.layout) is resolved when the run starts and kept in
+runs/<id>/overrides/layout.yaml; a continuing run keeps the one it started with. A layout with git.topic (modular-monorepo:
+agent/<run-id>) names the topic branch. "Logo and brand" and its location are kept from the start of the run as well.
 """
 
 from __future__ import annotations
@@ -25,9 +28,20 @@ from platform_core.gui_pipeline import (
     target_repo,
     usage_table,
 )
+from platform_core.layout import AUTO as LAYOUT_AUTO
+from platform_core.layout import choices as layout_choices
 from platform_core.overrides import APP_TYPE, app_type_of, apply_choices, offered, options, visible
 
+BRAND_MODES = {"None": "none", "Auto: generate 4 concepts to choose from": "auto", "Manual: use my logo files": "manual"}
+BRAND_LABELS = {value: label for label, value in BRAND_MODES.items()}
 PREREQ_MODES = {"Check only": "check", "Auto install": "auto", "Manual steps": "manual"}
+LAYOUTS = {label: value for value, label in layout_choices()}  # Repository layout dropdown: label -> profile (Auto first)
+
+
+def layout_value(picked: str | None) -> str:
+    """The profile behind a Repository layout label (a profile name typed or sent as a tweak works too); else Auto."""
+    picked = str(picked or "").strip()
+    return LAYOUTS.get(picked) or (picked if picked in LAYOUTS.values() else LAYOUT_AUTO)
 
 
 def _label(opt: dict) -> str:
@@ -72,8 +86,9 @@ def _choice_inputs() -> list:
 
 class AgenticRunSettingsComponent(Component):
     display_name = "Run Settings"
-    description = ("Starts or continues an agentic run: the need, a Run ID, the work type, the target repository, the business "
-                   "domain and compliance, and the stack (UI, backend, API, database, sign-in, integrations, tests).")
+    description = ("Starts or continues an agentic run: the need, a Run ID, the work type, the target repository and its folder "
+                   "layout, the business domain and compliance, and the stack (UI, backend, API, database, sign-in, integrations, "
+                   "tests).")
     icon = "settings"
     name = "AgenticRunSettings"
 
@@ -86,6 +101,19 @@ class AgenticRunSettingsComponent(Component):
         MessageTextInput(name="repo", display_name="Repository", value="",
                          info="Target repo, e.g. D:\\GIT\\leave-app (created for new development). Empty for new development: "
                               "runs\\<run-id>\\app. Enhancements and fixes need the existing product's folder."),
+        DropdownInput(name="repo_layout", display_name="Repository layout", options=list(LAYOUTS),
+                      value=next(label for label, value in LAYOUTS.items() if value == LAYOUT_AUTO),
+                      info="Where code, tests, packaging and documents go in the repository (patterns/layouts/). Auto: the "
+                           "repository's .agentic/layout.yaml, else detected from its folders (modules/*/src/ and apps/api/src/: "
+                           "modular monorepo), else the platform default. The repository's own file always wins; a "
+                           "continuing run keeps the layout it started with."),
+        DropdownInput(name="brand_mode", display_name="Logo and brand", options=list(BRAND_MODES), value="None",
+                      info="Auto: the brand designer makes 4 logo and brand concepts (SVG logo, favicon, colors, fonts) and you "
+                           "choose one on the run page before G-BRAND. Manual: your own logo files (location below, or on the "
+                           "run page). Either way the files are committed to the repository's brand folder."),
+        MessageTextInput(name="brand_location", display_name="Brand files location", value="",
+                         info="Manual only: a folder (or one file) with your logo, icons, fonts or brand guide; it can also be "
+                              "entered on the run page at G-BRAND."),
         FloatInput(name="build_budget", display_name="Build budget (USD)", value=10.0),
         DropdownInput(name="prereq_mode", display_name="Prerequisites setup", value="Check only",
                       options=list(PREREQ_MODES),
@@ -167,16 +195,17 @@ class AgenticRunSettingsComponent(Component):
     async def start(self) -> Message:
         from datetime import UTC, datetime
 
-        from governance.git_naming import GitRules, topic_branch
+        from governance.git_naming import GitRules, for_layout, topic_branch
 
         need = str(self.need or "").strip()
         if not need:
             raise ValueError("type the need in the chat (or the Need field)")
         run_id = str(self.run_id or "").strip() or datetime.now(UTC).strftime("run-%Y%m%d-%H%M%S")
-        topic = topic_branch(GitRules.load(), self.work_type, need) if self.work_type not in ("bug_fix", "hot_fix") else ""
         run = {"run_id": run_id, "need": need, "work_type": self.work_type, "repo": str(self.repo or "").strip(),
-               "build_budget": float(self.build_budget or 10.0), "runs_dir": str(self.runs_dir or DEFAULT_RUNS), "topic": topic,
-               "prereq_mode": PREREQ_MODES.get(getattr(self, "prereq_mode", "Check only"), "check")}
+               "build_budget": float(self.build_budget or 10.0), "runs_dir": str(self.runs_dir or DEFAULT_RUNS), "topic": "",
+               "prereq_mode": PREREQ_MODES.get(getattr(self, "prereq_mode", "Check only"), "check"),
+               "brand_mode": BRAND_MODES.get(str(getattr(self, "brand_mode", "None") or "None"), "none"),
+               "brand_location": str(getattr(self, "brand_location", "") or "").strip()}
         try:
             run["flow_id"] = str(self.flow_id or "")  # the outputs page opens this flow beside the outputs
         except AttributeError:  # not running inside a Langflow graph (tests)
@@ -189,6 +218,17 @@ class AgenticRunSettingsComponent(Component):
         continuing = bool(previous)
         typed = run["repo"]
         run["repo"] = target_repo(run, previous)  # empty: the repository this run already used, else a new folder (default_repo)
+        from platform_core import layout as layouts
+
+        choice = layout_value(getattr(self, "repo_layout", None))  # missing in flows saved before the field: Auto
+        layout, layout_source = layouts.start_run(store, choice, run["repo"])  # a continuing run keeps its own
+        run["repo_layout"] = (previous.get("repo_layout") if continuing else None) or choice  # the choice the layout came from
+        rules = for_layout(GitRules.load(), layout, run_id)  # the layout's git.topic (agent/<run-id>) names the branch, else config/git.yaml
+        if rules.topic or self.work_type not in ("bug_fix", "hot_fix"):
+            run["topic"] = topic_branch(rules, self.work_type, need)
+        brand_kept = continuing and "brand_mode" in previous  # like the layout, Logo and brand is fixed for the run
+        if brand_kept:
+            run["brand_mode"], run["brand_location"] = previous.get("brand_mode") or "none", previous.get("brand_location") or ""
         from platform_core.run_control import clear_stop
 
         clear_stop(store)  # starting or continuing the run lifts an earlier Stop
@@ -209,6 +249,11 @@ class AgenticRunSettingsComponent(Component):
                 + f" · repository {run['repo']}"
                 + ("" if typed else " (Repository was empty: " + ("kept from this run" if previous.get("repo") else
                                                                    "a new folder for this run") + ")")
+                + f"\n\nRepository layout{' (kept from the start of this run)' if continuing else ''}: "
+                  f"{layouts.summary(layout, layout_source)}"
+                + f"\n\nLogo and brand{' (kept from the start of this run; use a new Run ID to change it)' if brand_kept else ''}: "
+                  f"{BRAND_LABELS.get(run['brand_mode'], run['brand_mode'])}"
+                + (f" · files: {run['brand_location']}" if run["brand_mode"] == "manual" and run["brand_location"] else "")
                 + f"\n\n**Run page** (Langflow with a side bar: outputs with diagrams drawn, approvals, live messages; "
                   f"Stop / Resume / Start fresh): "
                   f"{inbox_url()}/outputs?run={run_id}"

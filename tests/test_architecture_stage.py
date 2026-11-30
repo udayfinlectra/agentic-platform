@@ -192,4 +192,4 @@ async def test_components_live_under_their_own_root_and_never_in_tests():
     frontend = next(c for c in arch["components"] if c["kind"] == "frontend")
     frontend["module_path"] = "backend/app/screens/"
     problems = [p for p in failures(check_architecture(REQ, arch, ROOTS)) if p.startswith("A05")]
-    assert problems and "must be under the frontend root" in problems[0]
+    assert problems and "does not fit the python-web-v1 layout: use frontend/{path}" in problems[0]

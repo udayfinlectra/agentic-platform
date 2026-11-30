@@ -1,5 +1,5 @@
 name: failure-triage
-version: 1.0.0
+version: 1.0.1
 output_contract: bug_investigation
 tools: [git.read]
 file_scope: read-only

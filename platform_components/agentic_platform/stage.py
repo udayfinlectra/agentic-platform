@@ -21,6 +21,7 @@ from platform_core.gui_pipeline import (
     record_previous,
     resume_paused,
     run_stage,
+    skip_reason,
     store_for,
 )
 
@@ -69,6 +70,12 @@ class AgenticStageComponent(Component):
             await post(self, title, f"{title}: stopped earlier at {gate}; showing the same review again (not redone).")
             self.status = f"{gate}: review again after Stop"
             return Message(text=pack_text({"run": run, **resumed}))
+        skipped = skip_reason(store, self.stage, run)
+        if skipped:
+            auto_approve(graph, node)
+            self.status = skipped
+            await post(self, title, f"{title}: {skipped}; passing through.")
+            return Message(text=pack_text({"run": run, "stage": self.stage, "gate": gate, "skipped": True, "summary": skipped}))
         if has(store, done) and not store.load_state().get("feedback", {}).get(self.stage):
             auto_approve(graph, node)
             self.status = f"{gate} already approved: passing through"

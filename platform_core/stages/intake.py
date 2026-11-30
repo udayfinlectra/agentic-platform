@@ -1,10 +1,13 @@
 """Stage S1: Intake + context (blueprint §6), gate G-INTAKE. Nothing touches git before G-INTAKE is approved.
 
-1. inspect_repo(): deterministic facts — branches, file tree, detected routes, project memory, open hot-fix back-merges
+1. inspect_repo(): deterministic facts — branches, file tree, detected routes, project memory, open hot-fix back-merges and
+   the repository layout (governance/layout.py: where each kind of component lives, and which files are not product code)
 2. A11 work-classification: work type, branch name, scope, affected modules, risks, questions
    A13 codebase-mapping (only when the repo has code): modules, conventions, risks
+   Both get the layout (task_context.layout), so they name modules by the repository's own folders.
 3. checks N01–N06: work type allowed for the repo; branch name valid and free; affected modules exist; no overlapping
-   branch unacknowledged; bug/hot fix need an existing repo
+   branch unacknowledged; bug/hot fix need an existing repo. N01 and N04 use every file of the repository; only the list
+   shown to the agents is cut short (max_files, product files first).
 4. G-INTAKE: the tech lead may correct work_type / name (decision.data); the approved intake sets the run's work type and
    topic branch, and context.md becomes the context of the design or fix stages
 """
@@ -12,16 +15,19 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from governance.git_naming import WORK_TYPES, GitRules, slugify, topic_branch
+from governance import layout as L
+from governance.git_naming import WORK_TYPES, GitRules, for_layout, slugify, topic_branch, validate_branch
 from governance.urs_checks import CheckResult, failures
 
 from ..gates import GateDecision
+from ..layout import current_layout, resolve, run_layout, summary
 from ..memory import read_memory
 from ..runstore import RunStore
 from ..scheduler import TaskContext, TaskOutcome
@@ -39,25 +45,86 @@ def _git(repo: Path, *args: str) -> str:
     return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
-def inspect_repo(repo: str | Path | None, rules: GitRules | None = None, max_files: int = 400) -> dict[str, Any]:
-    """Facts about the target repository. Reads only; never writes."""
+def run_layout_for(repo: str | Path | None) -> tuple[dict[str, Any], str]:
+    """(layout, where it came from) for work on `repo`: the layout of the run whose overrides folder is active (resolved when
+    the run started), else what the repository resolves to (its .agentic/layout.yaml, a detected profile, the default)."""
+    from ..skills import current_overlay
+
+    overlay = current_overlay()
+    if overlay is not None and (overlay / "layout.yaml").is_file():
+        return current_layout(), "this run's layout"
+    return resolve(None, repo)
+
+
+def list_files(root: Path, is_git: bool) -> list[str]:
+    """Every file of the repository, in file-tree order: for a git repository the tracked files plus the untracked ones git
+    does not ignore, else the files on disk. Tool, cache and dependency folders (SKIP_DIRS) are left out."""
+    files: list[str] | None = None
+    if is_git:
+        proc = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root,
+                              capture_output=True, check=False)
+        if proc.returncode == 0:
+            files = list(dict.fromkeys(p for p in proc.stdout.decode("utf-8", errors="replace").split("\0") if p))
+    if files is None:
+        files = []
+        for folder, dirs, names in os.walk(root):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+            rel = Path(folder).relative_to(root)
+            files += [(rel / name).as_posix() for name in names]
+    return sorted((f for f in files if not any(part in SKIP_DIRS for part in f.split("/")[:-1])), key=lambda f: f.split("/"))
+
+
+def layout_components(layout: dict[str, Any], files: list[str], limit: int = 200) -> list[dict[str, Any]]:
+    """The component folders the layout recognises in a file list, outermost first (a folder inside one belongs to it):
+    [{id, kind, name, module_path, derived}]. Stands in for the architecture when project memory has none."""
+    dirs = {"/".join(parts[:i]) + "/" for f in files for parts in [f.split("/")] for i in range(1, len(parts))}
+    found: list[dict[str, Any]] = []
+    for d in sorted(dirs, key=lambda x: (x.count("/"), x)):
+        if len(found) >= limit:
+            break
+        if any(d.startswith(c["module_path"]) for c in found):
+            continue
+        for kind in L.kinds(layout):
+            hit = L.match(layout, kind, d)
+            if hit:
+                name = hit[1].get("module") or d.rstrip("/").rsplit("/", 1)[-1]
+                found.append({"id": f"DIR-{len(found) + 1:03d}", "kind": kind, "name": name, "module_path": d, "derived": True})
+                break
+    return found
+
+
+def layout_facts(layout: dict[str, Any], source: str, files: list[str], limit: int = 60) -> dict[str, Any]:
+    """What the intake agents get to know about the layout: its name, a one-line summary and the component folders found."""
+    comps: dict[str, list[str]] = {}
+    for c in layout_components(layout, files, limit):
+        comps.setdefault(c["kind"], []).append(c["module_path"])
+    return {"name": layout.get("name", ""), "summary": summary(layout, source), "component_folders": comps}
+
+
+def inspect_repo(repo: str | Path | None, rules: GitRules | None = None, max_files: int = 400,
+                 layout: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Facts about the target repository. Reads only; never writes. `files` is what the agents are shown (at most max_files,
+    product files first when the repository has more); `all_files` is every file, which the checks use. Product files are
+    those the layout does not call non-product (README placeholders, docs, CI, ...); `layout` defaults to the run's."""
     rules = rules or GitRules.load()
+    if layout:
+        source = layout.get("source") or "given"
+    else:
+        layout, source = run_layout_for(repo)
     if not repo or not Path(repo).exists():
-        return {"exists": False, "is_git": False, "branches": [], "files": [], "file_count": 0, "languages": {}, "routes": [],
-                "memory": {"files": []}, "open_hotfix_backmerges": []}
+        return {"exists": False, "is_git": False, "branches": [], "files": [], "all_files": [], "file_count": 0, "languages": {},
+                "routes": [], "memory": {"files": []}, "open_hotfix_backmerges": [], "layout": layout_facts(layout, source, [])}
     root = Path(repo)
     is_git = (root / ".git").exists()
-    files: list[str] = []
-    for path in sorted(root.rglob("*")):
-        rel = path.relative_to(root)
-        if any(part in SKIP_DIRS for part in rel.parts) or not path.is_file():
-            continue
-        files.append(str(rel).replace("\\", "/"))
+    files = list_files(root, is_git)
     langs = Counter(Path(f).suffix.lower() for f in files if Path(f).suffix)
     routes = []
     for f in files:
         if f.endswith(".py") and len(routes) < 200:
-            text = (root / f).read_text(encoding="utf-8", errors="ignore")
+            try:
+                text = (root / f).read_text(encoding="utf-8", errors="ignore")
+            except OSError:  # tracked but deleted in the working tree
+                continue
             routes += [{"method": m.upper(), "path": p, "file": f} for m, p in ROUTE.findall(text)]
     branches = sorted(b for b in _git(root, "branch", "--format=%(refname:short)").splitlines() if b) if is_git else []
     memory = read_memory(root)
@@ -67,10 +134,12 @@ def inspect_repo(repo: str | Path | None, rules: GitRules | None = None, max_fil
                                            capture_output=True, check=False).returncode == 0
         if hf in branches and not merged:
             open_backmerges.append(hf)
-    product = [f for f in files if not f.startswith(("docs/", ".github/")) and f not in ("README.md", ".gitignore", "pytest.ini")]
-    return {"exists": True, "is_git": is_git, "branches": branches, "files": files[:max_files], "file_count": len(files),
+    other = {f for f in files if L.non_product(layout, f)}
+    product = [f for f in files if f not in other]
+    shown = files if len(files) <= max_files else [*product, *(f for f in files if f in other)][:max_files]
+    return {"exists": True, "is_git": is_git, "branches": branches, "files": shown, "all_files": files, "file_count": len(files),
             "product_files": len(product), "languages": dict(langs.most_common(8)), "routes": routes, "memory": memory,
-            "open_hotfix_backmerges": open_backmerges}
+            "open_hotfix_backmerges": open_backmerges, "layout": layout_facts(layout, source, files)}
 
 
 def overlapping(branches: list[str], branch: str, rules: GitRules) -> list[str]:
@@ -101,14 +170,18 @@ def check_intake(intake: dict[str, Any], facts: dict[str, Any], rules: GitRules,
     if wt in ("enhancement", "bug_fix", "hot_fix") and not facts["exists"]:
         problems.append(f"{wt} needs an existing repository")
     add("N01", "work type fits the repository", problems)
-    problems = [] if re.fullmatch(rules.name_pattern, branch.split("/", 1)[-1]) and len(branch.split("/", 1)[-1]) <= rules.name_max_length \
-        else [f"branch name {branch!r} breaks the naming rules"]
+    if rules.topic:  # the layout names the topic branch (git.topic, e.g. agent/<run-id>)
+        problems = [f"branch name {branch!r} breaks the layout's naming rules: {p}" for p in validate_branch(rules, branch)]
+    else:
+        problems = [] if re.fullmatch(rules.name_pattern, branch.split("/", 1)[-1]) and len(branch.split("/", 1)[-1]) <= rules.name_max_length \
+            else [f"branch name {branch!r} breaks the naming rules"]
     add("N02", "branch name", problems)
     add("N03", "branch is free", [f"branch {branch} already exists"] if branch in facts["branches"] and wt != "new_development" else [])
-    known = set(facts["files"])
+    known = set(facts.get("all_files") or facts["files"])  # every file, not only those shown to the agents
     missing = [m for m in intake["affected_modules"] if not any(f == m or f.startswith(m.rstrip("/") + "/") for f in known)]
     add("N04", "affected modules exist", [f"{m} is not in the repository" for m in missing] if facts["exists"] else [])
-    overlaps = [b for b in overlapping(facts["branches"], branch, rules) if b != branch]
+    probe = branch if not rules.topic else "x/" + slugify(intake.get("name") or "", rules.name_max_length)  # run-id names say nothing
+    overlaps = [b for b in overlapping(facts["branches"], probe, rules) if b != branch]
     acknowledged = " ".join(intake["risks"]).lower()
     add("N05", "overlap scan", [f"{b} may already cover this need; mention it in risks" for b in overlaps if b.lower() not in acknowledged])
     add("N06", "hot-fix back-merges", [])  # informational; shown at the gate, never blocking
@@ -166,6 +239,8 @@ class IntakeStage(SkillRunner):
         calls: list[str] = []
         cost, problems = 0.0, feedback
         base = f"<need>\n{need}\n</need>\n\n<repository_facts>\n{json.dumps(self._facts_for_llm(facts), ensure_ascii=False, indent=1)}\n</repository_facts>"
+        if facts.get("layout"):  # the repository's own folders, so modules are named the way the repository names them
+            base += f"\n\n<task_context>\n{json.dumps({'layout': facts['layout']}, ensure_ascii=False, indent=1)}\n</task_context>"
         if hint:
             base += f"\n\n<work_type_hint>{hint}</work_type_hint>"
         context: dict[str, Any] | None = None
@@ -200,8 +275,10 @@ class IntakeStage(SkillRunner):
 
 def intake_executor(stage: IntakeStage, store: RunStore, need: str, repo: str | Path | None, hint: str = "", name: str = ""):
     async def execute(ctx: TaskContext) -> TaskOutcome:
+        stage.rules = for_layout(stage.rules, run_layout(store), store.run_id)  # a layout's git.topic (agent/<run-id>) names the branch
         facts = inspect_repo(repo, stage.rules)
-        store.write_artifact("repo_facts", {k: v for k, v in facts.items() if k != "memory"} | {"memory_files": facts["memory"]["files"]})
+        store.write_artifact("repo_facts", {k: v for k, v in facts.items() if k not in ("memory", "all_files")}
+                             | {"memory_files": facts["memory"]["files"]})
         if facts["memory"].get("architecture"):
             store.write_artifact("current_architecture", facts["memory"]["architecture"])
         intake, attempts, cost, _ = await stage.run(need, facts, hint=hint, name=name, feedback=ctx.feedback, run_id=ctx.run_id)
@@ -214,11 +291,12 @@ def intake_executor(stage: IntakeStage, store: RunStore, need: str, repo: str | 
 
 def finalize_on_approval(store: RunStore, rules: GitRules | None = None):
     """G-INTAKE: decision.data may correct work_type and name; writes intake_approved, intake.md, context.md and sets the run state."""
-    rules = rules or GitRules.load()
+    base_rules = rules or GitRules.load()
 
     def finalize(stage: str, decision: GateDecision | None) -> None:
         if stage != "S1" or decision is None:
             return
+        rules = for_layout(base_rules, run_layout(store), store.run_id)  # a corrected name keeps the layout's branch rule
         intake = dict(store.read_artifact("intake"))
         wt = decision.data.get("work_type") or intake["work_type"]
         if wt not in WORK_TYPES:

@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "layout",
+  "title": "Repository layout profile (patterns/layouts/*.yaml, a repository's .agentic/layout.yaml)",
+  "type": "object",
+  "required": ["name", "components"],
+  "properties": {
+    "name": {"type": "string", "minLength": 1},
+    "label": {"type": "string"},
+    "description": {"type": "string"},
+    "extends": {"type": "string"},
+    "source": {"type": "string"},
+    "detect": {"type": "array", "items": {"type": "string"}},
+    "reserved": {"type": "array", "items": {"type": "string"}},
+    "components": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["code"],
+          "properties": {
+            "code": {"type": "string", "minLength": 1},
+            "package_is_module": {"type": "boolean"},
+            "import_root": {"type": ["string", "null"]},
+            "tests": {"type": "string"},
+            "ux": {"type": "string"},
+            "migrations": {"type": "string"},
+            "contract_tests": {"type": "string"},
+            "docs": {"type": "string"},
+            "files": {"type": "object", "additionalProperties": {"type": "string"}}
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "test_folders": {"type": "array", "items": {"type": "string"}},
+    "app_entry": {
+      "type": "object",
+      "properties": {
+        "default": {"type": "object", "properties": {"module": {"type": "string"}, "object": {"type": "string"}}},
+        "module": {"type": "string"},
+        "object": {"type": "string"},
+        "file": {"type": "string"},
+        "import_root": {"type": "string"},
+        "shell": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "python": {
+      "type": "object",
+      "properties": {
+        "pythonpath": {"type": "array", "items": {"type": "string"}},
+        "testpaths": {"type": "array", "items": {"type": "string"}},
+        "coverage": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "packaging": {"type": "object", "additionalProperties": {"type": "string"}},
+    "docs": {"type": "object", "properties": {"root": {"type": ["string", "null"]}, "fallback": {"type": ["string", "null"]}}},
+    "release": {"type": "object", "properties": {"infra_dir": {"type": "string"}, "workflows": {"type": "boolean"}}},
+    "brand_dir": {"type": "string"},
+    "isolate_modules": {"type": "boolean"},
+    "memory": {"type": "boolean"},
+    "git": {"type": "object", "properties": {"topic": {"type": "string", "minLength": 1}}, "additionalProperties": false},
+    "non_product": {"type": "array", "items": {"type": "string"}}
+  }
+}

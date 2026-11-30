@@ -10,15 +10,19 @@ The first runnable pieces of the platform, below the Langflow canvas. Everything
 | [`platform_core/runstore.py`](../platform_core/runstore.py) | `runs/<run-id>/`: state, hashed artifacts, approvals, event log | §11 |
 | [`platform_core/preflight.py`](../platform_core/preflight.py) | Stage P: checks prerequisites in parallel, installs nothing | §5 |
 | [`platform_core/prereqs.py`](../platform_core/prereqs.py) | Stage P setup from [`config/prerequisites.yaml`](../config/prerequisites.yaml): check, auto install (never keys, accounts or administrator steps) or manual PowerShell steps, per phase; the **P** node of the GUI pipeline ([details](platform-services.md#prerequisites-setup-stage-p-check-auto-manual)) | §5 |
-| [`platform_core/overrides.py`](../platform_core/overrides.py) | Per-run choices from [`patterns/stack_options.yaml`](../patterns/stack_options.yaml): application type (which groups apply), domain, compliance, stack, Auto / Other; writes the run's `stack.yaml` and skill notes; S3b / G-STACK | §14 |
-| [`governance/git_naming.py`](../governance/git_naming.py) | Branch names from [`config/git.yaml`](../config/git.yaml): `feature/`, `bug_fix/`, `hot_fix/`, `infra/`, `cicd/`, task and sub-agent branches | §12 |
+| [`platform_core/overrides.py`](../platform_core/overrides.py) | Per-run choices from [`patterns/stack_options.yaml`](../patterns/stack_options.yaml): application type (which groups apply), domain, compliance, stack, Auto / Other; writes the run's `stack.yaml` and skill notes; S3b / G-STACK (also shows the run's repository layout, read only) | §14 |
+| [`governance/layout.py`](../governance/layout.py) | Repository layout profiles from [`patterns/layouts/`](../patterns/layouts) (pure): from a component's `module_path` its tests, UX, migrations, contract tests, import root and package; the application entry and shell; pytest's paths; packaging files; documents and release folders; detection; the architect's prompt block | — |
+| [`platform_core/layout.py`](../platform_core/layout.py) | Which layout a run uses, resolved once at Run Settings (`start_run`) and kept in `runs/<id>/overrides/layout.yaml`: the repository's `.agentic/layout.yaml` (`extends:` a profile), else the Run Settings choice, else a detected profile, else `python-web-v1`; `run_layout(store)` (the approved architecture's copy first) and `current_layout()` for the stages | — |
+| [`governance/git_naming.py`](../governance/git_naming.py) | Branch names from [`config/git.yaml`](../config/git.yaml): `feature/`, `bug_fix/`, `hot_fix/`, `infra/`, `cicd/`, task and sub-agent branches (a layout's `git.topic`, e.g. `agent/{run_id}`, names the topic branch instead) | §12 |
 | [`governance/contracts.py`](../governance/contracts.py) | Contract check (V1) against [`contracts/*.schema.json`](../contracts) | §7 |
 | [`platform_core/stages/urs.py`](../platform_core/stages/urs.py) | Stage S2 URS: A1 with three skill sub-agents, checks C01–C12, A2 validator, G-URS answers guard ([details](stages/urs.md)) | §7.1 |
 | [`platform_core/stages/requirements.py`](../platform_core/stages/requirements.py) | Stage S3 Requirements: FR/NFR, parallel acceptance-criteria sub-agents, checks R01–R10 with two-way traceability ([details](stages/requirements.md)) | §7.2 |
+| [`platform_core/stages/brand.py`](../platform_core/stages/brand.py) | Stage S3c Logo & brand (A22, after G-STACK): None passes through; Auto designs 4 concepts (chosen on the run page); Manual checks the person's files; G-BRAND records `brand_approved`; `publish_brand` commits the files into the layout's `brand_dir` at the start of Build and records `brand_published`; `build_context` gives the UX and UI agents the brand only after that ([details](stages/brand.md)) | — |
+| [`governance/brand_checks.py`](../governance/brand_checks.py) | Brand checks, no LLM: B01 contract, B02 safe SVG, B03 SVG size and square mark/favicon, B04 palette and text contrast, B05 four different concepts; M01 the person's files (types, sizes, safe SVG, no hidden files or symlinks, limits) | — |
 | [`platform_core/stages/architecture.py`](../platform_core/stages/architecture.py) | Stage S4 Architecture (A18): solution first, then data, API, security, deployment sub-agents in parallel; checks A01–A11; OpenAPI; G-ARCH | §7.3 |
 | [`platform_core/stages/plan.py`](../platform_core/stages/plan.py) | Stage S5 Plan (A0): build-phase DAG derived from the architecture, refined by A0; checks P01–P08; G-PLAN | §7.4 |
 | [`platform_core/pipeline.py`](../platform_core/pipeline.py) | Design phase S2→S5 as one scheduler run with four gates; `python -m platform_core.pipeline` asks you at each gate in the terminal | §2 |
-| [`platform_core/stages/build.py`](../platform_core/stages/build.py) | Build stages S6–S10 on one engine: skill sub-agents, code checks K01–K09/U01, task worktrees, Integrator ([details](stages/build.md)) | §8 |
+| [`platform_core/stages/build.py`](../platform_core/stages/build.py) | Build stages S6–S10 on one engine: skill sub-agents, code checks K01–K12/U01, task worktrees, Integrator ([details](stages/build.md)) | §8 |
 | [`platform_core/workspace.py`](../platform_core/workspace.py) | A12 Repo Setup, task worktrees, A16 Integrator (real git) | §5.3 |
 | [`platform_core/stages/delivery.py`](../platform_core/stages/delivery.py) | Delivery S11–S15: review (scanners + A8), test run (real pytest), package (A10), local run with security and performance, local acceptance, PR ([details](stages/delivery.md)) | §9 |
 | [`platform_core/tools.py`](../platform_core/tools.py) | Tool runner: scanners, pytest, docker; secrets stripped; missing tools reported as not_run | §9.1 |
@@ -43,6 +47,32 @@ The first runnable pieces of the platform, below the Langflow canvas. Everything
 - `stop_requested()` is polled; a stop (or a cancelled run, e.g. its Langflow job stopped) cancels running tasks, so no LLM
   call keeps running and spending.
 - Every event, artifact and gate decision is written to the run store; a decision is refused if an artifact changed after the request.
+
+## Repository layouts (where the run builds)
+
+The platform builds into the target repository's own folder structure. A profile in `patterns/layouts/` (schema
+`contracts/layout.schema.json`) gives each kind of component a code pattern (`{module}`, `{package}`, `{path}`, `{slug}`,
+`{code}` placeholders) and derives the rest from a component's `module_path`; two ship:
+
+- `python-web-v1`, the default and the platform's original layout (`backend/app/`, `frontend/`, `tests/<component>/`, packaging
+  at the root, `infra/`, `.github/workflows/`, documents in `docs/`): every path is what it was before layouts;
+- `modular-monorepo` (AIMosaic, ADR-0001): `modules/<m>/src/<m>/` with `modules/<m>/tests/{unit,boundary}`, the API app in
+  `apps/api/src/api/` (a fixed entry `api.main:app`, `routers/`, `middleware/`), `apps/web/features/<f>/src/`,
+  `db/migrations/<m>/`, `infra/docker/api.Dockerfile`, `infra/local/compose.yaml`, `config/env/api/.env.example`, cross-module
+  tests in `tests/`, workers in `apps/workers/<w>/src/`; agents never touch `.github/`, the run's documents are not published
+  into the repository, project memory is not committed (`memory: false`), the topic branch is `agent/<run-id>`
+  (`git.topic`), and a module may not import another module's package (`isolate_modules: true`, check K12).
+
+Both profiles have a `worker` kind and a `brand_dir` (`frontend/brand/`, `apps/web/public/brand/`). `python-web-v1` sets
+neither `memory` (true by default), `git` (the topic comes from `config/git.yaml`) nor `isolate_modules`. Every path in a layout,
+including a repository's own `.agentic/layout.yaml`, must be relative and stay inside the repository (no absolute paths, drive
+letters or `..`).
+
+The run's layout is resolved once when it starts (`platform_core.layout.start_run`, from the Run Settings node; precedence: the
+repository's `.agentic/layout.yaml`, the Run Settings choice, detection, the default) and saved in
+`runs/<id>/overrides/layout.yaml`; a continuing run keeps it. The architecture stage designs with it and stores a copy
+(`arch["layout"]`); later stages read it with `governance.layout.of(arch)`, else `platform_core.layout.run_layout(store)` or
+`current_layout()`, and never re-derive paths from fixed strings. Details: [user manual](user-manual.md#39-repository-layout-profiles).
 
 ## Running on Langflow ([`platform_core/langflow/`](../platform_core/langflow))
 

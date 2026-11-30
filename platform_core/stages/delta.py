@@ -3,12 +3,15 @@
 The architect receives the current architecture (requirement references removed: they belong to earlier runs) and returns the
 full updated architecture. architecture_delta() compares the two deterministically; the planner then builds only the affected
 components. A component is affected when it is new, its definition changed, it owns a requirement of this change, or one of
-its endpoints is new or changed.
+its endpoints is new or changed. A change of repository layout (arch["layout"]; an architecture from before layouts used the
+platform default) is reported as layout_changed: every module path may have moved.
 """
 
 from __future__ import annotations
 
 from typing import Any
+
+from governance import layout as L
 
 COMPONENT_FIELDS = ("name", "kind", "responsibility", "module_path", "depends_on")
 ENDPOINT_FIELDS = ("summary", "component_id", "request_fields", "response_fields", "auth")
@@ -33,11 +36,19 @@ def _diff(old: dict[str, dict], new: dict[str, dict], fields: tuple[str, ...]) -
     return {"added": added, "changed": changed, "removed": removed, "unchanged": unchanged}
 
 
+def layout_name(arch: dict[str, Any] | None) -> str:
+    """The name of the repository layout an architecture was designed with (the default for one from before layouts)."""
+    return str(L.of(arch).get("name") or L.DEFAULT)
+
+
 def architecture_delta(current: dict[str, Any] | None, new: dict[str, Any]) -> dict[str, Any]:
     if not current:
         ids = [c["id"] for c in new["components"]]
         return {"baseline": False, "components": {"added": ids, "changed": [], "removed": [], "unchanged": []},
-                "endpoints": {}, "tables": {}, "affected_components": ids, "no_change": False}
+                "endpoints": {}, "tables": {}, "affected_components": ids, "no_change": False, "layout_changed": False,
+                "layout": {"from": None, "to": layout_name(new)}}
+    layouts = {"from": layout_name(current), "to": layout_name(new)}
+    layout_changed = layouts["from"] != layouts["to"]
     comps = _diff({c["id"]: c for c in current["components"]}, {c["id"]: c for c in new["components"]}, COMPONENT_FIELDS)
     eps_old = {f"{e['method']} {e['path']}": e for e in current.get("endpoints", [])}
     eps_new = {f"{e['method']} {e['path']}": e for e in new["endpoints"]}
@@ -52,7 +63,8 @@ def architecture_delta(current: dict[str, Any] | None, new: dict[str, Any]) -> d
     known = {c["id"] for c in new["components"]}
     affected &= known
     return {"baseline": True, "components": comps, "endpoints": eps, "tables": tables, "affected_components": sorted(affected),
-            "no_change": not affected and not comps["removed"]}
+            "no_change": not affected and not comps["removed"] and not layout_changed, "layout_changed": layout_changed,
+            "layout": layouts}
 
 
 def delta_summary(delta: dict[str, Any]) -> str:
@@ -61,6 +73,8 @@ def delta_summary(delta: dict[str, Any]) -> str:
     c, e, t = delta["components"], delta["endpoints"], delta["tables"]
     if delta["no_change"]:
         return "no change to the architecture (confirm at the gate that nothing was missed)"
+    moved = (f"; the repository layout changed from {delta['layout']['from']} to {delta['layout']['to']} (check every module path)"
+             if delta.get("layout_changed") else "")
     return (f"delta: components +{len(c['added'])} ~{len(c['changed'])} -{len(c['removed'])}, endpoints +{len(e['added'])} "
             f"~{len(e['changed'])} -{len(e['removed'])}, tables +{len(t['added'])} ~{len(t['changed'])}; build only "
-            f"{', '.join(delta['affected_components'])}")
+            f"{', '.join(delta['affected_components'])}{moved}")

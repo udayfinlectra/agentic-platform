@@ -423,6 +423,10 @@
           "type": "string"
         }
       }
+    },
+    "layout": {
+      "type": "object",
+      "description": "the repository layout profile the architecture was designed with"
     }
   }
 }

@@ -34,17 +34,31 @@ SKILLS = {
                            "(endpoint, screen), every acceptance criterion has a test, and nothing outside scope was built. Report "
                            "gaps with `category: traceability` and the requirement ids.")),
     "dockerize": ("code_bundle",
-                  ("Write `Dockerfile` (python:3.13-slim base, non-root user, `pip install -r requirements.txt`, uvicorn on the "
-                  "port the deployment view gives), `requirements.txt` for the application, `compose.yaml` with exactly the "
-                  "services, ports, depends_on, volumes and environment variable names of the deployment view (values come from "
-                  "`.env`), a `/health` route if the backend has none (put it in `backend/app/health.py`), and `.env.example` "
-                  "listing every variable name with an empty value.")),
+                  ("Write the packaging files at exactly the paths in `<context>.packaging` (the folders and file names of the "
+                  "run's repository layout, `<context>.layout`; in the platform's default layout `Dockerfile`, `compose.yaml`, "
+                  "`requirements.txt` and `.env.example` at the repository root) and no file outside `<context>.file_scope`:\n"
+                  "- `packaging.dockerfile`: python:3.13-slim base, non-root user, the repository copied into the image's "
+                  "working directory, `pip install -r <packaging.requirements>`, `PYTHONPATH` set to the folders in "
+                  "`<context>.pythonpath` inside that working directory (\".\" is the working directory itself), and "
+                  "`uvicorn <app_entry.target>` on the port the deployment view gives.\n"
+                  "- `packaging.requirements`: the application's Python dependencies.\n"
+                  "- `packaging.compose`: exactly the services, ports, depends_on, volumes and environment variable names of "
+                  "the deployment view (values come from `.env`). Docker Compose runs it with `--project-directory` at the "
+                  "repository root, so every relative path in it (build context `.`, `dockerfile: <packaging.dockerfile>`, "
+                  "volumes, env files) is relative to the repository root, not to the compose file's folder.\n"
+                  "- `packaging.env_example`: every variable name with an empty value.\n\n"
+                  "The application at `app_entry` already answers `/health`; add the route in `packaging.health` only if it "
+                  "does not (when `packaging.health` is empty, the application shell owns `/health`: write nothing for it).")),
     "release-notes": ("code_bundle",
-                      ("Write `RELEASE_NOTES.md`: what the release delivers in user terms (from the URS and requirements), the "
-                      "requirement ids covered, known limitations, and how to run it locally (`docker compose up`).")),
+                      ("Write the release notes at `<context>.packaging.release_notes` (the folders and file names of the run's "
+                      "repository layout; `RELEASE_NOTES.md` in the platform's default layout): what the release delivers in user "
+                      "terms (from the URS and requirements), the requirement ids covered, known limitations, and how to run it "
+                      "locally from the repository root (`docker compose -f <packaging.compose> --project-directory . up "
+                      "--build`; plain `docker compose up` when the compose file is `compose.yaml` at the root).")),
 }
 
-PACKAGE_SCOPE = "Dockerfile, compose.yaml, requirements.txt, .env.example, RELEASE_NOTES.md, backend/app/health.py"
+PACKAGE_SCOPE = ("the packaging files of the run's layout (default Dockerfile, compose.yaml, requirements.txt, .env.example, "
+                 "RELEASE_NOTES.md, backend/app/health.py)")
 
 
 def main() -> None:

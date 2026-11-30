@@ -1,3 +1,3 @@
 agent: w5-infra
 skills:
-  - {name: terraform-authoring, version: 1.0.0}
+  - {name: terraform-authoring, version: 1.1.0}

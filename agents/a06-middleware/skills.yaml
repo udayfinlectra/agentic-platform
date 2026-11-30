@@ -1,4 +1,4 @@
 agent: a06-middleware
 skills:
-  - {name: middleware-security, version: 1.0.0}
-  - {name: error-handling, version: 1.0.0}
+  - {name: middleware-security, version: 1.1.0}
+  - {name: error-handling, version: 1.1.0}

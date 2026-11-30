@@ -1,6 +1,6 @@
 name: terraform-authoring
-version: 1.0.0
+version: 1.1.0
 output_contract: code_bundle
 tools: [git.commit]
-file_scope: infra/**
+file_scope: the Terraform folder of the repository layout (release.infra_dir, python-web-v1 infra/**)
 evals: evals/skills/terraform-authoring/

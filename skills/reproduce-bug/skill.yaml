@@ -1,6 +1,6 @@
 name: reproduce-bug
-version: 1.0.0
+version: 1.1.0
 output_contract: code_bundle
 tools: [git.commit]
-file_scope: tests/**
+file_scope: the test folders in task_context.layout
 evals: evals/skills/reproduce-bug/

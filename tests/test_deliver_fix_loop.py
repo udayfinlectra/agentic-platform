@@ -269,8 +269,9 @@ def test_k10_the_entry_owner_must_write_the_entry():
             "components": [{"id": "COMP-05", "kind": "backend", "module_path": "backend/app/core/"},
                            {"id": "COMP-04", "kind": "middleware", "module_path": "backend/app/middleware/"}]}
     entry = entry_point(arch)
-    assert entry["target"] == "backend.app.core.main:app" and entry["routers"] == ["backend/app/core/router.py"]
-    assert entry["middleware"] == ["backend/app/middleware/"]
+    assert entry["target"] == "backend.app.core.main:app" and entry["file"] == "backend/app/core/main.py"
+    assert entry["routers"] == [{"file": "backend/app/core/router.py", "module": "backend.app.core.router"}]
+    assert entry["middleware"] == [{"path": "backend/app/middleware/", "module": "backend.app.middleware"}]
     ok = {"files": [{"path": "backend/app/core/main.py", "content": "from fastapi import FastAPI\n\napp: FastAPI = FastAPI()\n"}]}
     assert check_app_entry(ok, entry).ok
     assert "does not define `app`" in check_app_entry({"files": [{"path": "backend/app/core/main.py", "content": "x = 1\n"}]}, entry).problems[0]

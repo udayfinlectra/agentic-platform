@@ -1,10 +1,12 @@
 """Build stages S6–S10 (blueprint §8) on one generic engine.
 
 Per task (from the approved build plan):
-  1. context from approved artifacts: component, endpoints, data model, FRs + ACs, threats, UX spec
+  1. context from approved artifacts: component, endpoints, data model, FRs + ACs, threats, UX spec, the application entry
+     and the component's folders and file names in the architecture's repository layout (task_context.layout)
   2. skill sub-agents: the first selected skill alone, the rest in parallel with its files as context
-     (S6: ux-spec -> structured spec, then wireframing; the spec is also rendered to docs/ux/<group>/spec.md)
-  3. checks K01–K06 for every bundle, plus K07 routes (S7), K08 UI calls (S9), K09 AC coverage (S10), U01 (S6)
+     (S6: ux-spec -> structured spec, then wireframing; the spec is also rendered to <layout ux folder>spec.md)
+  3. checks K01–K06 for every bundle, plus K07 routes and K10 app entry (S7), K08 UI calls (S9), K09 AC coverage and K11 test
+     folders (S10), U01 (S6)
   4. failures go back to the agent (max_attempts, then E2)
   5. the files are committed on the task's own branch/worktree (<topic>--<task>)
 On stage approval, integrate_on_approval() merges the stage's task branches into the topic branch (A16; E5 on conflict).
@@ -17,12 +19,14 @@ import json
 import re
 from typing import Any
 
-from governance.architecture_checks import entry_point
+from governance import layout as L
 from governance.code_checks import (
     check_ac_coverage,
     check_app_entry,
     check_bundle,
+    check_imports,
     check_routes,
+    check_test_folders,
     check_ui_calls,
     check_ux,
 )
@@ -44,6 +48,21 @@ COMMIT_TYPE = {"S6": "docs", "S7": "feat", "S7c": "feat", "S8": "feat", "S9": "f
 
 def component_of(task_id: str) -> str:
     return task_id.split("-", 1)[1].upper()
+
+
+def layout_context(layout: dict[str, Any], comp: dict[str, Any]) -> dict[str, Any]:
+    """The component's folders and file names in the repository layout, for the agents (task_context.layout): name, code,
+    import_root ("" = repository root, None = not Python), package (dotted import name), tests, ux, migrations,
+    contract_tests, docs (folders, or None), files (name hints inside code, e.g. router: api/router.py) and test_folders
+    (sub-folders of tests for generated tests; none when the tests folder already is one, e.g. apps/api/tests/unit/x/)."""
+    p = L.component_paths(layout, comp)
+    folders = [f.strip("/") for f in layout.get("test_folders") or []]
+    parts = (p["tests"] or "").strip("/").split("/")
+    below = parts[len(parts) - parts[::-1].index("tests"):] if "tests" in parts else parts  # sub-folders of the last tests/
+    if set(folders) & set(below):
+        folders = []
+    return {"name": layout.get("name"), **{k: p[k] for k in ("code", "import_root", "package", "tests", "ux", "migrations",
+                                                             "contract_tests", "docs", "files")}, "test_folders": folders}
 
 
 def render_ux_spec(spec: dict[str, Any], component: dict[str, Any]) -> str:
@@ -73,6 +92,7 @@ class BuildStage(SkillRunner):
         comp = next(c for c in arch["components"] if c["id"] == component_of(task.id))
         frs = [f for f in req["functional"] if f["id"] in comp["fr_refs"]]
         fr_ids = {f["id"] for f in frs}
+        entry = L.entry_point(arch)
         ctx: dict[str, Any] = {
             "component": comp,
             "file_scope": list(task.payload.get("file_scope", [])),
@@ -83,7 +103,8 @@ class BuildStage(SkillRunner):
             "all_endpoints": arch["endpoints"],
             "threats": [t for t in arch["threats"] if comp["id"] in t["component_ids"]],
             "middleware_paths": [c["module_path"] for c in arch["components"] if c["kind"] == "middleware"],
-            "app_entry": {**entry_point(arch), "you_write_it": entry_point(arch)["component_id"] == comp["id"] and task.stage == "S7"},
+            "app_entry": {**entry, "you_write_it": entry["component_id"] == comp["id"] and task.stage == "S7"},
+            "layout": layout_context(L.of(arch), comp),
         }
         if comp["kind"] in ("backend", "integration") or task.stage == "S10":
             ctx["data_model"] = arch["data_model"]
@@ -92,6 +113,12 @@ class BuildStage(SkillRunner):
                 ctx["ux_spec"] = self._store.read_artifact(f"ux-spec-{comp['id'].lower()}")
             except FileNotFoundError:
                 ctx["ux_spec"] = None
+        if task.stage in ("S6", "S9"):  # the logo and brand chosen at G-BRAND (committed at the start of Build)
+            from .brand import build_context
+
+            brand = build_context(self._store, L.of(arch).get("brand_dir") or "brand/")
+            if brand:
+                ctx["brand"] = brand
         return ctx
 
     @staticmethod
@@ -111,7 +138,7 @@ class BuildStage(SkillRunner):
             raise StageFailed(f"task {task.id} has no skills in the approved plan")
         if task.stage == "S6":
             spec, cost = await self.run_skill(task.agent_id, "ux-spec", self._user(ctx, feedback), run_id, calls)
-            group = ctx["file_scope"][0].removesuffix("**")
+            group = (ctx.get("layout") or {}).get("ux") or ctx["file_scope"][0].removesuffix("**")  # the layout's UX folder
             bundle = {"files": [{"path": f"{group}spec.md", "content": render_ux_spec(spec, ctx["component"]),
                                  "purpose": "UX specification"}], "notes": spec["notes"]}
             if "wireframing" in skills:
@@ -151,10 +178,21 @@ class BuildStage(SkillRunner):
                 results.append(check_ui_calls(bundle, ctx["all_endpoints"]))
             elif task.stage == "S10":
                 results.append(check_ac_coverage(bundle, [a["id"] for a in ctx["acceptance_criteria"]]))
+                layout = ctx.get("layout") or {}
+                if layout.get("tests") and layout.get("test_folders"):
+                    results.append(check_test_folders(bundle, layout["tests"], layout["test_folders"]))
             elif task.stage == "S6" and spec is not None:
                 results.append(check_ux(spec, ctx["component"]["fr_refs"], {e["id"] for e in ctx["all_endpoints"]}))
             elif task.stage == "S7c":
                 results += check_integration(bundle, ctx["component"], payment=is_payment(ctx["component"], ctx["requirements"]))
+            if task.stage in ("S7", "S7c"):  # K12: modules are isolated in this layout (isolate_modules)
+                try:
+                    arch = self._store.read_artifact("architecture_approved")
+                except FileNotFoundError:
+                    arch = None
+                forbidden = L.isolated_packages(L.of(arch), arch, ctx["component"]) if arch else []
+                if forbidden:
+                    results.append(check_imports(bundle, L.component_paths(L.of(arch), ctx["component"])["code"], forbidden))
         return failures(results)
 
     # -- sub-agent branches (blueprint §14.2) ----------------------------------------------------

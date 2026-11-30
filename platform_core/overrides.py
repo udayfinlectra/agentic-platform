@@ -7,6 +7,8 @@ and can change them before they are used.
 - Scope "run" (default): written under runs/<id>/overrides/ and used only by this run (skills.use_overlay).
   Scope "catalog": written to skills/<name>/SKILL.md with the skill's patch version bumped and every agent pin updated.
 - Every change is appended to runs/<id>/overrides/edits.jsonl (who, when, what, fingerprints before and after).
+- The run's repository layout (platform_core.layout, resolved when the run starts) is shown with the stack, read only:
+  choosing stack options never changes it.
 """
 
 from __future__ import annotations
@@ -176,6 +178,22 @@ def skill_text(store, name: str) -> tuple[str, bool]:
     return (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8"), False
 
 
+def layout_view(store) -> dict[str, Any]:
+    """The run's repository layout as G-STACK shows it (read only: it is resolved when the run starts, platform_core.layout):
+    its name, label, where it came from and the code folder pattern of each kind of component."""
+    from .layout import run_layout, summary
+
+    layout = run_layout(store)
+    source = layout.get("source") or ""
+    if not source:  # the approved architecture's copy has no source: the one saved when the run started says it
+        saved = overlay_dir(store) / "layout.yaml"
+        source = (yaml.safe_load(saved.read_text(encoding="utf-8")) or {}).get("source", "") if saved.exists() else ""
+    source = source or "the platform default"
+    code = {kind: [v["code"] for v in variants] for kind, variants in (layout.get("components") or {}).items() if variants}
+    return {"name": layout.get("name", ""), "label": layout.get("label") or layout.get("name", ""), "source": source, "code": code,
+            "summary": summary(layout, source)}
+
+
 def listing(store) -> dict[str, Any]:
     """Everything the Stack & skills page shows."""
     users = _agents_of()
@@ -189,7 +207,7 @@ def listing(store) -> dict[str, Any]:
         skills.append({"name": folder.name, "version": str(meta["version"]), "contract": meta.get("output_contract"),
                        "agents": users.get(folder.name, []), "stages": stages, "edited": edited, "text": text, "sha": _sha(text)[:12]})
     return {"run_id": store.run_id, "stack": current_stack(store), "stack_edited": (overlay_dir(store) / "stack.yaml").exists(),
-            "options": options()["groups"], "choices": current_choices(store), "skills": skills}
+            "options": options()["groups"], "choices": current_choices(store), "skills": skills, "layout": layout_view(store)}
 
 
 # ---- changing -----------------------------------------------------------------------------------
@@ -355,9 +373,11 @@ def edits(store) -> list[dict[str, Any]]:
 
 def snapshot(store) -> dict[str, Any]:
     data = listing(store)
+    layout = data["layout"]
     return {"stack": data["stack"], "stack_edited": data["stack_edited"], "choices": data["choices"],
             "skills": [{"name": s["name"], "version": s["version"], "edited": s["edited"], "sha": s["sha"]} for s in data["skills"]
                        if s["stages"]],
+            "layout": {k: layout[k] for k in ("name", "source", "code")},
             "edits": len(edits(store))}
 
 
@@ -372,6 +392,11 @@ def review_markdown(store, inbox_url: str = "http://127.0.0.1:7870") -> str:
             lines.append(f"| {key} | {value} |")
     lines += ["", ("The business domain and compliance choices shaped the URS and requirements from the start of the run; changing "
               "them here affects the architecture and everything after it.")]
+    layout = data["layout"]
+    lines += ["", (f"**Repository layout**: {layout['name']} ({layout['source']}). Set when the run started (Run Settings → "
+                   "Repository layout, or the repository's own .agentic/layout.yaml) and kept for the whole run; the architect "
+                   "places every component in these folders:"), ""]
+    lines += [f"- {kind}: {', '.join(f'`{p}`' for p in patterns)}" for kind, patterns in layout["code"].items()]
     risky = experimental_choices(store)
     if risky:
         lines += ["", (f"**Experimental choices**: {'; '.join(risky)}. The agents are instructed for them, but some automated checks "
@@ -392,6 +417,7 @@ def stack_executor(store):
         risky = experimental_choices(store)
         return TaskOutcome(artifacts={"stack_and_skills": snap}, summary=(
             f"stack {snap['stack'].get('name')}: UI {snap['stack'].get('frontend', '')[:40]}; database {snap['stack'].get('database', '')[:30]}; "
+            f"repository layout {snap['layout']['name']}; "
             f"{len(snap['skills'])} skills for the next stages" + (f"; edited for this run: {', '.join(edited)}" if edited else "")
             + (f"; EXPERIMENTAL: {'; '.join(risky)}" if risky else "")))
     return execute

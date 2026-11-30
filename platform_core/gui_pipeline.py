@@ -30,6 +30,7 @@ STAGES: dict[str, tuple[str, str, str]] = {
     "S2": ("G-URS", "gate_s2", "urs_approved"),
     "S3": ("G-REQ", "gate_s3", "requirements_approved"),
     "S3b": ("G-STACK", "gate_s3b", "stack_and_skills_approved"),
+    "S3c": ("G-BRAND", "gate_s3c", "brand_approved"),
     "S4": ("G-ARCH", "gate_s4", "architecture_approved"),
     "S5": ("G-PLAN", "gate_s5", "run_plan_approved"),
     "S2b": ("G-BUG", "gate_s2b", "bug_investigation_approved"),
@@ -40,7 +41,7 @@ PHASES: dict[str, tuple[str, str, str]] = {  # phase -> (gate after it, gate nod
     "deliver": ("G-MERGE", "gate_deliver", "deliver_done"),
     "release": ("", "", "release_done"),
 }
-AGENTS = {"S1": "a11-intake", "S2": "a01-urs-author", "S3": "a03-requirements", "S3b": "platform", "S4": "a18-architect", "S5": "a00-planner",
+AGENTS = {"S1": "a11-intake", "S2": "a01-urs-author", "S3": "a03-requirements", "S3b": "platform", "S3c": "a22-brand", "S4": "a18-architect", "S5": "a00-planner",
           "S2b": "a14-bug-investigator", "S7b": "a05-backend"}
 
 
@@ -53,7 +54,8 @@ NEXT_STEP = {"G-INTAKE": "Check the work type, branch name and scope.", "G-URS":
              "G-STACK": "Check the stack and the skills; change them in the Approval Inbox (Stack & skills) before approving.",
              "G-ARCH": "Check components, data, API, threats and deployment.", "G-PLAN": "Check tasks, file scopes and the budget.",
              "G-MERGE": "Merge the pull request into development first.", "G-BUG": "Check the reproduction, root cause and fix plan.",
-             "G-FIX": "Check the fix stays in scope and the failing test passes."}
+             "G-FIX": "Check the fix stays in scope and the failing test passes.",
+             "G-BRAND": "Choose a concept (or check your own files) on the run page, Outputs -> S3c Logo & brand, before approving."}
 
 
 def pack_text(pack: dict[str, Any]) -> str:
@@ -183,10 +185,10 @@ def bugfix_for(store, run: dict[str, Any], llm=None):
 def finalize(stage: str, store, run: dict[str, Any], decision, llm=None) -> None:
     """The step the scheduler runs when a stage's gate is approved."""
     from platform_core import overrides
-    from platform_core.stages import architecture, intake, plan, requirements, urs
+    from platform_core.stages import architecture, brand, intake, plan, requirements, urs
 
     hooks = {"S1": intake.finalize_on_approval, "S2": lambda st: urs.finalize_on_approval(st, allow_unanswered=True),
-             "S3": requirements.finalize_on_approval, "S3b": overrides.finalize_on_approval,
+             "S3": requirements.finalize_on_approval, "S3b": overrides.finalize_on_approval, "S3c": brand.finalize_on_approval,
              "S4": architecture.finalize_on_approval, "S5": plan.finalize_on_approval}
     if run.get("work_type") in ("bug_fix", "hot_fix") and stage in ("S1", "S2b", "S7b"):
         bugfix_for(store, run, llm).on_stage_approved(stage, decision)
@@ -214,18 +216,23 @@ def record_previous(pack: dict[str, Any], graph, llm=None) -> None:
     raw = injected_decision(graph, node)
     decision = GateDecision("approve", reviewer=str(raw.get("reviewer") or "langflow"), comment=str(raw.get("comment") or ""),
                             data={k: v for k, v in raw.items() if k not in ("action_id", "reviewer", "comment", "auto")})
-    store.write_gate_decision(gate, round_, {"decision": "approve", "reviewer": decision.reviewer, "comment": decision.comment,
-                                             "artifacts": pack.get("artifacts", {}), "data": decision.data, "via": "langflow"})
-    if prev in STAGES:
+    record = {"decision": "approve", "reviewer": decision.reviewer, "comment": decision.comment, "artifacts": pack.get("artifacts", {}),
+              "data": decision.data, "via": "langflow"}
+    if prev == "S3c":  # finalize first: an approve it refuses (no concept chosen, unusable files) leaves no approve record
         finalize(prev, store, run, decision, llm)
+        store.write_gate_decision(gate, round_, record)
+    else:
+        store.write_gate_decision(gate, round_, record)
+        if prev in STAGES:
+            finalize(prev, store, run, decision, llm)
     store.append_event({"event": "gate_decided", "gate": gate, "stage": prev, "decision": "approve", "via": "langflow"})
 
 
-EXPECTED_CALLS = {"S1": 2, "S2": 4, "S3": 3, "S3b": 1, "S4": 5, "S5": 1, "S2b": 2, "S7b": 1}  # agent calls in one clean attempt
+EXPECTED_CALLS = {"S1": 2, "S2": 4, "S3": 3, "S3b": 1, "S3c": 1, "S4": 5, "S5": 1, "S2b": 2, "S7b": 1}  # agent calls in one clean attempt
 
 # ---- tokens and cost (from the gateway's ledger, runs/ledger.jsonl) ---------------------------------
 
-AGENT_STAGE = {"a11-intake": "S1", "a13-context": "S1", "a01-urs-author": "S2", "a02-urs-validator": "S2", "a03-requirements": "S3",
+AGENT_STAGE = {"a22-brand": "S3c", "a11-intake": "S1", "a13-context": "S1", "a01-urs-author": "S2", "a02-urs-validator": "S2", "a03-requirements": "S3",
                "a18-architect": "S4", "a00-planner": "S5", "a14-bug-investigator": "S2b", "a04-ux": "build", "a05-backend": "build",
                "a06-middleware": "build", "a07-ui": "build", "a09-test": "build", "a19-integration": "build", "a08-code-review": "deliver",
                "a10-devops": "deliver", "a17-local-runner": "deliver", "a20-security": "deliver", "a21-performance": "deliver",
@@ -331,10 +338,27 @@ def bar(done: float, total: float, width: int = 10) -> str:
     return f"{'▓' * full}{'░' * (width - full)} {round(frac * 100)}%"
 
 
+def stage_done(store, stage: str, state: dict[str, Any] | None = None) -> bool:
+    """Whether a stage of the run plan is done: its approved artifact (a gated stage) or its done marker (a phase). S3c also
+    counts as done for a run that passed it without a brand_approved: one from before S3c existed or on a flow without the
+    S3c node (architecture_approved exists), or one with Logo and brand = None that is past G-STACK."""
+    state = store.load_state() if state is None else state
+    if stage not in STAGES:
+        return bool(state.get(PHASES[stage][2]))
+    if has(store, STAGES[stage][2]):
+        return True
+    if stage == "S3c":
+        from platform_core.stages.brand import mode_of
+
+        return has(store, "architecture_approved") or (mode_of(brand_settings(store, {})) == "none"
+                                                         and has(store, "stack_and_skills_approved"))
+    return False
+
+
 def overall_progress(store, kind: str, current: str | None = None) -> str:
     stages = PLAN_STAGES[kind]
     state = store.load_state()
-    done = sum(1 for s in stages if (has(store, STAGES[s][2]) if s in STAGES else bool(state.get(PHASES[s][2]))))
+    done = sum(1 for s in stages if stage_done(store, s, state))
     now = f" · now {current} {TITLES.get(current, '')}".rstrip() if current else ""
     return f"Overall {bar(done, len(stages))} · {done} of {len(stages)} stages done{now}"
 
@@ -530,6 +554,10 @@ async def _run_stage(stage: str, run: dict[str, Any], llm=None, on_progress=None
         execute = urs.urs_executor(urs.URSStage(llm), run["need"], context)
     elif stage == "S3b":
         execute = overrides.stack_executor(store)
+    elif stage == "S3c":
+        from platform_core.stages import brand
+
+        execute = brand.brand_executor(brand.BrandStage(llm), store, brand_settings(store, run))
     elif stage == "S3":
         execute = requirements.requirements_executor(requirements.RequirementsStage(llm), store)
     elif stage == "S4":
@@ -552,8 +580,14 @@ async def _run_stage(stage: str, run: dict[str, Any], llm=None, on_progress=None
         n = len(outcome.artifacts["urs"]["open_questions"])
         summary += (f"\nApprove accepts the URS assumptions for the {n} open question(s) (recorded as not answered). To answer "
                     "them, send answers in the resume request or use the Approval Inbox.")
+    data = {}
+    if stage == "S3c" and "brand" in outcome.artifacts:  # the run page shows the concepts or files from this request too
+        from platform_core.stages import brand
+
+        data = brand.gate_data(outcome.artifacts["brand"])
+        summary += f"\nRun page: {inbox_url()}/outputs?run={store.run_id}#S3c"
     store.write_gate_request(gate, round_, {"stage": stage, "summary": summary, "artifacts": hashes,
-                                            "allowed": ["approve", "request_changes", "reject"], "data": {}, "via": "langflow"})
+                                            "allowed": ["approve", "request_changes", "reject"], "data": data, "via": "langflow"})
     state = store.load_state()
     store.update_state(feedback={k: v for k, v in state.get("feedback", {}).items() if k != stage},
                        spent_usd=round(float(state.get("spent_usd", 0)) + outcome.cost_usd, 6))
@@ -562,7 +596,7 @@ async def _run_stage(stage: str, run: dict[str, Any], llm=None, on_progress=None
             "cost_usd": outcome.cost_usd, "usage": usage, "report": for_chat(stage_report(stage, outcome.artifacts, store))}
 
 
-TITLES = {"S1": "Intake", "S2": "URS", "S3": "Requirements", "S3b": "Stack & skills", "S4": "Architecture", "S5": "Plan", "S2b": "Bug investigation",
+TITLES = {"S1": "Intake", "S2": "URS", "S3": "Requirements", "S3b": "Stack & skills", "S3c": "Logo & brand", "S4": "Architecture", "S5": "Plan", "S2b": "Bug investigation",
           "S7b": "Scoped fix", "build": "Build phase", "deliver": "Delivery phase", "release": "Release phase"}
 
 
@@ -581,6 +615,10 @@ def stage_report(stage: str, artifacts: dict[str, Any], store, limit: int = 3000
             text = urs.render_markdown(artifacts["urs"], artifacts.get("urs_validation"))
         elif stage == "S3b":
             text = overrides.review_markdown(store, inbox_url())
+        elif stage == "S3c" and "brand" in artifacts:
+            from platform_core.stages import brand
+
+            text = brand.render_markdown(artifacts["brand"], read("brand_approved") or None)
         elif stage == "S3" and "requirements" in artifacts:
             text = requirements.render_markdown(artifacts["requirements"], read("urs_approved"))
         elif stage == "S4" and "architecture" in artifacts:
@@ -625,7 +663,7 @@ async def post(component, title: str, text: str, usage: dict[str, Any] | None = 
 
 # ---- run plan and lineage (shown in the Playground) ----------------------------------------------
 
-PLAN_STAGES = {"delivery": ["S1", "S2", "S3", "S3b", "S4", "S5", "build", "deliver", "release"],
+PLAN_STAGES = {"delivery": ["S1", "S2", "S3", "S3b", "S3c", "S4", "S5", "build", "deliver", "release"],
                "bugfix": ["S1", "S2b", "S7b", "deliver"]}
 
 
@@ -636,11 +674,8 @@ def run_plan_table(store, kind: str = "delivery") -> str:
     rows = []
     for stage in PLAN_STAGES[kind]:
         gate = STAGES[stage][0] if stage in STAGES else PHASES[stage][0] or "(gates in the Approval Inbox)"
-        if stage in STAGES:
-            rounds = store.gate_rounds(gate)
-            done = has(store, STAGES[stage][2])
-        else:
-            rounds, done = 0, bool(state.get(PHASES[stage][2]))
+        rounds = store.gate_rounds(gate) if stage in STAGES else 0
+        done = stage_done(store, stage, state)
         if stage in feedback:
             where = f"to rework: {feedback[stage][:60]}"
         elif stage == paused:
@@ -660,6 +695,7 @@ LINEAGE = [  # (stage, approved artifact, built on, field in the artifact naming
     ("S2", "urs_approved", "intake_approved", None),
     ("S3", "requirements_approved", "urs_approved", "urs_sha256"),
     ("S3b", "stack_and_skills_approved", "requirements_approved", None),
+    ("S3c", "brand_approved", "requirements_approved", None),
     ("S4", "architecture_approved", "requirements_approved", "requirements_sha256"),
     ("S5", "run_plan_approved", "architecture_approved", None),
 ]
@@ -762,6 +798,10 @@ async def _run_phase(phase: str, run: dict[str, Any], llm=None, on_gate=None) ->
     ws = workspace_for(store, run["repo"])
     if phase == "build":
         publish_docs(store, ws, "design approved")
+        from platform_core.layout import run_layout
+        from platform_core.stages.brand import publish_brand
+
+        publish_brand(store, ws, run_layout(store).get("brand_dir") or "brand/")  # the chosen logo and brand, before the UI is built
         result = await run_build_phase(store, ws, llm, reviewer, scheduler_kwargs=orch.scheduler_kwargs("build"),
                                        subagents=SubagentPolicy.load())
     elif phase == "deliver":
@@ -799,27 +839,105 @@ def app_repo(store) -> str:
         return ""
 
 
+CODE_LABELS = {"backend": "Backend code", "frontend": "Frontend", "middleware": "Middleware", "integration": "Integrations"}
+PACKAGING_FILES = ("dockerfile", "compose", "requirements", "env_example", "release_notes")  # shown in this order
+MAX_LISTED = 8  # folders listed per row of the output map before "and N more"
+
+
+def _readable(pattern: str) -> str:
+    """A layout pattern with its placeholders as <name> ("modules/{module}/src/" -> "modules/<module>/src/")."""
+    import re
+
+    return re.sub(r"\{(\w+)\}", r"<\1>", pattern)
+
+
+def _kind_root(pattern: str) -> str:
+    """The folder a code pattern stands for: its fixed start when only sub-folders vary ("backend/app/{path}" ->
+    "backend/app/"), else the pattern with readable placeholders ("modules/<module>/src/<package>/")."""
+    head = pattern.split("{", 1)[0]
+    return head if pattern[len(head):] in ("", "{path}") else _readable(pattern)
+
+
+def _run_architecture(store) -> dict[str, Any] | None:
+    """The approved architecture, else the one waiting at G-ARCH, else None (its components fill in the output map)."""
+    for name in ("architecture_approved", "architecture"):
+        if has(store, name):
+            try:
+                return store.read_artifact(name)
+            except Exception:  # noqa: BLE001 - the output map must never fail a node
+                return None
+    return None
+
+
+def layout_folders(layout: dict[str, Any], arch: dict[str, Any] | None) -> dict[str, list[str]]:
+    """Folders of the application per row of the output map, from the run's repository layout: the code folder of each kind
+    of component (each component's own folder when the layout has one per module and the architecture names them), and the
+    test folders (the layout's test paths, plus the components' own when they are elsewhere). Paths are repository-relative."""
+    from governance.layout import component_paths, expand, norm_dir
+
+    comps = [c for c in (arch or {}).get("components", []) if c.get("kind") and c.get("module_path")]
+    roots = [norm_dir(t) for t in (layout.get("python") or {}).get("testpaths") or []]
+    out: dict[str, list[str]] = {}
+    own_tests: list[str] = []
+    for kind, variants in (layout.get("components") or {}).items():
+        if not variants:
+            continue
+        mine = [component_paths(layout, c) for c in comps if c["kind"] == kind]
+        code = [_kind_root(v["code"]) for v in variants]
+        if comps and any("<" in c for c in code):  # one folder per module: the architecture's components say which (or none)
+            code = [p["code"] for p in mine]
+        tests = ([p["tests"] for p in mine] if comps else
+                 [_readable(expand(v["tests"], {"code": _kind_root(v["code"])}) or "") for v in variants if v.get("tests")])
+        own_tests += [t for t in tests if t and not any(t.startswith(r) for r in roots)]
+        if kind in CODE_LABELS:
+            out[kind] = list(dict.fromkeys(code))
+    out["tests"] = list(dict.fromkeys(own_tests + roots))
+    return out
+
+
+def _listed(R: Path, folders: list[str]) -> str:
+    shown = ", ".join(f"`{R / f}`" for f in folders[:MAX_LISTED])
+    return shown + (f" and {len(folders) - MAX_LISTED} more" if len(folders) > MAX_LISTED else "")
+
+
 def output_map(store) -> str:
-    """Where this run's application outputs are: code, packaging, infrastructure, memory, documents, artifacts, records."""
-    from platform_core.overrides import current_stack
+    """Where this run's application outputs are: code, packaging, infrastructure, memory, documents, artifacts, records. The
+    folders come from the run's repository layout (platform_core.layout.run_layout); python-web-v1 gives backend/app/,
+    frontend/, tests/, the packaging files at the root, infra/ and docs/."""
+    from governance.layout import DEFAULT, load_profile, packaging
+    from platform_core.layout import run_layout
 
     state = store.load_state()
     repo = app_repo(store)
     topic = state.get("topic_branch") or (state.get("run_settings") or {}).get("topic") or "decided at G-INTAKE"
-    roots = current_stack(store).get("module_roots") or {}
+    layout = run_layout(store)
     R = Path(repo) if repo else None
     rows = [("Application repository", f"`{repo}` on branch `{topic}` (merged into `development` at G-MERGE)" if repo
              else "set Repository in Run Settings (an existing product's folder)")]
+    if {k: v for k, v in layout.items() if k != "source"} != load_profile(DEFAULT):  # the default layout is not repeated
+        from platform_core.overrides import layout_view
+
+        view = layout_view(store)
+        rows.append(("Repository layout", f"{view['name']} ({view['source']})"))
     if R is not None:
-        labels = {"backend": "Backend code", "frontend": "Frontend", "middleware": "Middleware", "integration": "Integrations",
-                  "tests": "Tests"}
-        for key, label in labels.items():
-            if roots.get(key):
-                rows.append((label, f"`{R / roots[key]}`"))
-        rows += [("Packaging (Deliver)", f"`{R}` : Dockerfile, compose.yaml, requirements.txt, .env.example, RELEASE_NOTES.md"),
-                 ("Infrastructure / CI/CD (Release)", f"`{R / 'infra'}` on branch `infra/…`; `{R / '.github' / 'workflows'}` on `cicd/…`"),
-                 ("Project memory", f"`{R / '.agentic' / 'memory'}`"),
-                 ("Documents in the app", f"`{R / 'docs'}` (approved copies, committed on `{topic}`)")]
+        folders = layout_folders(layout, _run_architecture(store))
+        for key, label in (*CODE_LABELS.items(), ("tests", "Tests")):
+            if folders.get(key):
+                rows.append((label, _listed(R, folders[key])))
+        pack = packaging(layout)
+        release = layout.get("release") or {}
+        docs_root = (layout.get("docs") or {}).get("root")
+        rows.append(("Packaging (Deliver)", f"`{R}` : " + ", ".join(pack[k] for k in PACKAGING_FILES if pack.get(k))))
+        if release.get("infra_dir"):
+            cicd = (f"`{R / '.github' / 'workflows'}` on `cicd/…`" if release.get("workflows")
+                    else "CI/CD workflows are not changed (the repository's `.github/` is its own)")
+            rows.append(("Infrastructure / CI/CD (Release)", f"`{R / release['infra_dir']}` on branch `infra/…`; {cicd}"))
+        from platform_core.memory import memory_enabled
+
+        rows += [("Project memory", f"`{R / '.agentic' / 'memory'}`" if memory_enabled(layout) else
+                  "not committed: this layout keeps project memory and the run's records in the run folder (Run records below)"),
+                 ("Documents in the app", f"`{R / docs_root}` (approved copies, committed on `{topic}`)" if docs_root else
+                  "not published: this layout keeps the run's documents in the run folder (Documents (run) below)")]
     local = store.path / "artifacts" / "local_env.json"
     if local.exists():
         url = json.loads(local.read_text(encoding="utf-8")).get("url")
@@ -834,26 +952,39 @@ DOCS_COMMIT = "docs: approved documents of run"
 
 
 def publish_docs(store, ws, when: str) -> list[str]:
-    """Commit the run's approved documents into the app repository's docs/ on the topic branch, so they go into the pull
-    request with the code. A checkout with uncommitted changes is left alone; the prerequisites report (about this machine,
-    not the application) is not copied. A document the repository already has and the platform did not write (e.g. a
-    hand-written docs/architecture/overview.md) is never overwritten: the run's version goes to docs/agentic/ instead."""
+    """Commit the run's approved documents into the app repository's documents folder on the topic branch, so they go into
+    the pull request with the code. The folders come from the run's repository layout (docs.root, docs.fallback; python-web-v1:
+    docs/ and docs/agentic/); a layout without docs.root (modular-monorepo) keeps them in the run folder and nothing is
+    published. A checkout with uncommitted changes is left alone; the prerequisites report (about this machine, not the
+    application) is not copied. A document the repository already has and the platform did not write (e.g. a hand-written
+    docs/architecture/overview.md) is never overwritten: the run's version goes to the fallback folder instead (or is not
+    copied when the layout has none)."""
+    from governance.layout import inside, norm_dir
+    from platform_core.layout import run_layout
+
+    docs = run_layout(store).get("docs") or {}
+    root = Path(norm_dir(docs["root"])) if docs.get("root") else None
+    fallback = Path(norm_dir(docs["fallback"])) if docs.get("fallback") else None
     src = store.path / "docs"
-    if not src.exists() or ws.topic not in ws.branches():
+    if root is None or not src.exists() or ws.topic not in ws.branches():
         return []
     current = ws.git("branch", "--show-current", check=False)
     if current != ws.topic:
         if ws.git("status", "--porcelain", check=False):
             return []
         ws.git("checkout", "-q", ws.topic)
-    copied = []
+    copied, folders = [], [root.as_posix()]
     try:
         for f in sorted(src.rglob("*.md")):
             if f.name == "prerequisites.md":
                 continue
-            rel = Path("docs") / f.relative_to(src)
+            rel = root / f.relative_to(src)
             if (ws.repo / rel).exists() and not ws.git("log", "-1", "--format=%s", "--", rel.as_posix(), check=False).startswith(DOCS_COMMIT):
-                rel = Path("docs") / "agentic" / f.relative_to(src)  # the project's own document stays as it is
+                if fallback is None:
+                    continue  # the project's own document stays as it is, and this layout has no other folder for the run's
+                rel = fallback / f.relative_to(src)  # the project's own document stays as it is
+                if not inside(fallback.as_posix(), root.as_posix()) and fallback.as_posix() not in folders:
+                    folders.append(fallback.as_posix())
             target = ws.repo / rel
             text = f.read_text(encoding="utf-8")
             if not target.exists() or target.read_text(encoding="utf-8") != text:
@@ -861,7 +992,7 @@ def publish_docs(store, ws, when: str) -> list[str]:
                 target.write_text(text, encoding="utf-8")
                 copied.append(rel.as_posix())
         if copied:
-            ws.git("add", "docs")
+            ws.git("add", *(d for d in folders if (ws.repo / d).exists()))
             ws.git("commit", "-q", "-m", f"{DOCS_COMMIT} {store.run_id} ({when})")
     finally:
         if current and current != ws.topic:
@@ -969,7 +1100,7 @@ def run_card(runs_root: str | Path, run_id: str) -> dict[str, Any]:
     events = store.events()
     stages = []
     for stage in PLAN_STAGES[kind]:
-        done = has(store, STAGES[stage][2]) if stage in STAGES else bool(state.get(PHASES[stage][2]))
+        done = stage_done(store, stage, state)
         waiting = stage in STAGES and not done and store.gate_rounds(STAGES[stage][0]) > 0
         status, detail = ("done" if done else "waiting" if waiting else "todo"), ""
         if stage in PHASE_SUB_RUN and not done:
@@ -1056,6 +1187,7 @@ def phase_progress(events: list[dict[str, Any]], sub_run: str) -> tuple[int, int
 
 
 STAGE_ARTIFACTS = {"S1": ("intake",), "S2": ("urs", "urs_validation"), "S3": ("requirements",), "S3b": ("stack_and_skills",),
+                   "S3c": ("brand",),
                    "S4": ("architecture",), "S5": ("run_plan", "plan_meta"), "S2b": ("bug_investigation",), "S7b": ("fix",)}
 FLOW_FOR_KIND = {"delivery": "agentic-delivery-pipeline", "bugfix": "agentic-bug-fix"}
 FLOW_IDS_FILE = "langflow-flows.json"  # in the runs folder; written by platform_core.langflow.setup
@@ -1106,3 +1238,31 @@ def run_outputs(runs_root: str | Path, run_id: str) -> dict[str, Any]:
     state = store.load_state()
     return {**{k: card[k] for k in ("run_id", "work_type", "status", "need", "done", "total", "total_usage")},
             "langflow_url": langflow_url(root, state.get("run_settings") or {}, kind), "sections": sections}
+
+
+def skip_reason(store, stage: str, run: dict[str, Any]) -> str | None:
+    """A design stage this run does not need (S3c with Logo and brand = None): recorded as passed, so its gate does not wait."""
+    if stage != "S3c":
+        return None
+    from platform_core.stages.brand import mode_of
+
+    if mode_of(brand_settings(store, run)) != "none":
+        return None
+    if not has(store, "brand_approved"):
+        store.write_artifact("brand", {"mode": "none"})
+        store.write_artifact("brand_approved", {"mode": "none", "approved_by": "run settings"})
+    return "Logo and brand is not part of this run (Run Settings: Logo and brand = None)"
+
+
+def brand_settings(store, run: dict[str, Any]) -> dict[str, Any]:
+    """The run settings S3c works with. Logo and brand is fixed for a run (Run Settings keeps the first choice); a run whose S3c
+    already made concepts or checked files (a 'brand' artifact with mode auto or manual) keeps that mode, so a flow sent with
+    Logo and brand = None never drops them or writes a 'none' approval over them."""
+    settings = {**(store.load_state().get("run_settings") or {}), **run}
+    try:
+        made = str((store.read_artifact("brand") or {}).get("mode") or "") if has(store, "brand") else ""
+    except (FileNotFoundError, ValueError):
+        made = ""
+    if made in ("auto", "manual"):
+        settings["brand_mode"] = made
+    return settings
