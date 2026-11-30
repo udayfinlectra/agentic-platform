@@ -461,7 +461,7 @@ def _quote(text: str, limit: int = 400) -> str:
 
 
 def phase_gate_message(run_id: str, req, decision=None, limit: int = 1500, refused: str | None = None,
-                       withdrawn: bool = False) -> tuple[str, str]:
+                       withdrawn: bool = False, item: str = "") -> tuple[str, str]:
     """(title, Markdown text) of the chat message for a phase gate that is waiting (decision None), was decided (the reviewer's
     choice), whose decision was refused (refused = the reason), or that stopped waiting because the phase ended (withdrawn)."""
     where = " · ".join(x for x in (req.stage, f"round {req.round}" if req.round > 1 else "") if x)
@@ -475,7 +475,13 @@ def phase_gate_message(run_id: str, req, decision=None, limit: int = 1500, refus
         if req.gate in PHASE_GATE_HINTS:
             lines += ["", f"To review: {PHASE_GATE_HINTS[req.gate]}"]
         options = " · ".join(decision_word(req.gate, a) for a in req.allowed)
-        lines += ["", f"Decide in the run page's Approvals tab: {page} (or the Approval Inbox {inbox_url()}). Options: {options}."]
+        if item:  # one click from the chat: a page with only this gate and its buttons
+            link = f"**[Decide {req.gate} now]({inbox_url()}/gate?id={run_id}/{item})**"
+            lines += ["", f"{link} ({options}), or in the run page's Approvals tab: {page}"]
+        else:
+            lines += ["", f"Decide in the run page's Approvals tab: {page} (or the Approval Inbox {inbox_url()}). Options: {options}."]
+        start = r"`.\.venv\Scripts\python.exe -m platform_core.inbox` in D:\GIT\agentic-platform"
+        lines += ["", f"The page needs the Approval Inbox running ({inbox_url()}; start it with {start})."]
         return f"{req.gate} waiting", "\n".join(lines)
     word = decision_word(req.gate, decision.decision)
     who = decision.reviewer or "the reviewer"
@@ -529,7 +535,7 @@ class ChatGates:
         await asyncio.sleep(0)  # the Inbox writes its request before its first wait: the gate exists before the chat says so
         try:
             if not pending.done():
-                await self._say(req)
+                await self._say(req, item=getattr(self._inner, "stems", {}).get((req.gate, req.stage, req.round), ""))
             decision = await pending
         except asyncio.CancelledError:
             pending.cancel()

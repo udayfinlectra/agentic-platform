@@ -4,6 +4,7 @@
 
 GET  /                      the page: waiting gates grouped by run, with the inputs each gate needs
 GET  /api/pending           waiting gate requests (JSON)
+GET  /gate?id=<run>/<request>   one waiting gate with its inputs and buttons (linked from the gate's chat message)
 GET  /api/artifact?run=&name=   one artifact of a run (JSON), for reviewing before deciding
 GET  /outputs?run=          Langflow with a side bar (hide / show): the run's outputs and its approvals
 GET  /api/outputs?run=      the run's overview, prerequisites report and stage documents (Markdown, JSON)
@@ -62,6 +63,10 @@ def make_handler(runs_root: Path):
                 from ..gui_pipeline import runs_overview
 
                 return self._json(200, runs_overview(runs_root))
+            if url.path == "/gate":  # one gate with its buttons, opened from the gate's message in the Playground chat
+                from .gate_page import GATE_PAGE
+
+                return self._send(200, GATE_PAGE.encode("utf-8"), "text/html; charset=utf-8")
             if url.path == "/outputs":  # every output of a run, beside the stage list (or beside Langflow)
                 return self._send(200, OUTPUTS_PAGE.encode("utf-8"), "text/html; charset=utf-8")
             if url.path == "/api/outputs":
