@@ -56,12 +56,12 @@ def stage_scopes(arch: dict[str, Any], comp: dict[str, Any], layout: dict[str, A
     """The file scope of each build task of one component, from the architecture's repository layout:
     S7 the code folder, plus the migrations folder when it is outside the code, plus the app shell (entry_point()["shell"])
     when the component owns an app entry the layout fixes; S7c code and contract tests; S8 and S9 code; S6 the UX folder;
-    S10 the tests folder. Kinds without build tasks (worker) get none."""
+    S10 the tests folder. A worker (background jobs) is built like a backend component (S7, no app shell) and tested (S10)."""
     layout = layout if layout is not None else L.of(arch)
     paths = L.component_paths(layout, comp)
     code = [paths["code"] + "**"]
     kind = comp["kind"]
-    if kind not in ("backend", "integration", "middleware", "frontend"):
+    if kind not in ("backend", "integration", "middleware", "frontend", "worker"):
         return {}
     tests = [_folder(layout, paths, comp, "tests") + "**"]
     if kind == "backend":
@@ -72,6 +72,8 @@ def stage_scopes(arch: dict[str, Any], comp: dict[str, Any], layout: dict[str, A
         if entry["fixed_by_layout"] and entry["component_id"] == comp["id"]:
             scope += [g for g in entry["shell"] if g not in scope]
         return {"S7": scope, "S10": tests}
+    if kind == "worker":
+        return {"S7": list(code), "S10": tests}
     if kind == "integration":
         return {"S7c": [*code, _folder(layout, paths, comp, "contract_tests") + "**"], "S10": tests}
     if kind == "middleware":
@@ -98,6 +100,8 @@ def derive_skeleton(arch: dict[str, Any], only: set[str] | None = None) -> list[
 
     for comp in by_kind.get("backend", []):
         add("S7", comp, "be")
+    for comp in by_kind.get("worker", []):  # background jobs: written by the backend agent like a backend component
+        add("S7", comp, "wk")
     for comp in by_kind.get("integration", []):  # S7c runs in parallel with S7 (blueprint §8.1)
         add("S7c", comp, "int")
     backend_ids = [t["id"] for t in tasks if t["stage"] == "S7"]
@@ -107,8 +111,8 @@ def derive_skeleton(arch: dict[str, Any], only: set[str] | None = None) -> list[
         add("S6", comp, "ux")
         add("S9", comp, "ui", [f"ux-{comp['id'].lower()}"])
     # every component that carries code gets a test task (middleware too: threats often live there)
-    for comp in [*by_kind.get("backend", []), *by_kind.get("integration", []), *by_kind.get("middleware", []),
-                 *by_kind.get("frontend", [])]:
+    for comp in [*by_kind.get("backend", []), *by_kind.get("worker", []), *by_kind.get("integration", []),
+                 *by_kind.get("middleware", []), *by_kind.get("frontend", [])]:
         add("S10", comp, "test")
     return tasks
 
@@ -164,7 +168,7 @@ def check_plan(arch: dict[str, Any], req: dict[str, Any], plan: dict[str, Any], 
 
     comps = {c["id"]: c for c in arch["components"]}
     tasks = {t["id"]: t for t in plan["tasks"]}
-    build_frs = {f for t in plan["tasks"] if t["stage"] in ("S7", "S7c", "S9") for f in comps[t["id"].split("-", 1)[1].upper()]["fr_refs"]}
+    build_frs = {f for t in plan["tasks"] if t["stage"] in ("S7", "S7c", "S8", "S9") for f in comps[t["id"].split("-", 1)[1].upper()]["fr_refs"]}
     test_frs = {f for t in plan["tasks"] if t["stage"] == "S10" for f in comps[t["id"].split("-", 1)[1].upper()]["fr_refs"]}
     fr_ids = [f["id"] for f in req["functional"]]
     add("P05", "FR coverage", [f"{f} has no build task" for f in fr_ids if f not in build_frs]

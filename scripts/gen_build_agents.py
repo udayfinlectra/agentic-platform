@@ -30,7 +30,7 @@ AGENTS = {
 }
 
 # skill -> version written to skills/<name>/skill.yaml and pinned in agents/*/skills.yaml (bump it with the SKILL.md text)
-VERSIONS = {"ux-spec": "1.1.0", "wireframing": "1.1.0", "sqlalchemy-models": "1.1.0", "fastapi-backend": "1.2.0", "db-migrations": "1.1.0",
+VERSIONS = {"ux-spec": "1.1.0", "wireframing": "1.1.0", "sqlalchemy-models": "1.1.0", "fastapi-backend": "1.2.1", "db-migrations": "1.1.0",
             "middleware-security": "1.1.0", "error-handling": "1.1.0", "frontend-ui": "1.2.0", "api-client": "1.1.0",
             "test-authoring": "1.2.0"}
 
@@ -96,7 +96,11 @@ SKILLS = {
          "`app_entry.middleware`), serves the frontend files (`app_entry.frontend`), and answers `GET /health` with "
          "200. Also write the other files `app_entry.shell` lists (e.g. the package's `__init__.py`, `health.py`, "
          "one module per router in `routers/`); they are in your file scope. Everyone imports the application from "
-         "there (`app_entry.target`); do not create another one.")),
+         "there (`app_entry.target`); do not create another one.\n"
+         "\n"
+         "For a worker component (`component.kind` is `worker`) write its background jobs instead of routes: one handler "
+         "module per job in `layout.code`, its typed settings from environment variables, and a small entry point that runs "
+         "the jobs; no FastAPI router.")),
     "db-migrations": (
         "code_bundle", "task_context.layout.migrations",
         ("Write an Alembic migration for the component's tables in its migrations folder `layout.migrations` (the "

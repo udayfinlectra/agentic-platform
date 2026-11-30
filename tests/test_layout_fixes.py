@@ -63,11 +63,13 @@ def test_modular_monorepo_worker_in_apps_workers():
     assert L.match(MM, "worker", "modules/ingest/src/ingest/") is None
 
 
-async def test_workers_get_no_build_tasks():
+async def test_workers_are_built_and_tested_like_backend_components():
     from platform_core.stages.plan import derive_skeleton
 
     arch = await with_worker(WEB, "backend/app/jobs/")
-    assert not any(t["id"].endswith("comp-09") and not t["id"].startswith("test-") for t in derive_skeleton(arch))
+    ids = {t["id"]: t for t in derive_skeleton(arch)}
+    assert ids["wk-comp-09"]["stage"] == "S7" and ids["wk-comp-09"]["file_scope"] == ["backend/app/jobs/**"]
+    assert "test-comp-09" in ids
 
 
 def test_python_web_v1_backend_wins_over_worker_for_intake():
