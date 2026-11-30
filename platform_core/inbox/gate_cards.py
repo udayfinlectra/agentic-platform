@@ -13,7 +13,7 @@ const fmt = n => Number(n || 0).toLocaleString();
 let reviewer = ""; try { reviewer = localStorage.getItem("inbox-reviewer") || ""; } catch (e) {}
 let fieldSeq = 0;
 const DECISION_LABELS = {approve: "Approve", request_changes: "Request changes", reject: "Reject", raise_budget: "Raise budget", stop: "Stop",
-                         send_back: "Send back to Build", accept: "Accept"};
+                         send_back: "Send back to Build", accept: "Accept", retry: "Retry"};
 const SEND_BACK_TO_BUILD = ["G-REVIEW", "G-TESTRUN"];  // E6 sends the Terraform plan back to the infra agent instead
 const decisionLabel = (gate, a) => a === "send_back" && !SEND_BACK_TO_BUILD.includes(gate) ? "Send back (new plan)" : (DECISION_LABELS[a] || a.replace("_", " "));
 function field(card, label, key, type = "text", opts) {

@@ -32,6 +32,23 @@ class FinalFailure(StageFailed):
     retry = False
 
 
+def _activity(agent: str, skill: str):
+    """Record that a skill sub-agent starts or ends for the scheduler task this coroutine runs in (run page: sub-agent
+    progress). Best effort: no task, no store or a write problem never affects the work."""
+    from ..scheduler import CURRENT_TASK
+
+    current = CURRENT_TASK.get()
+
+    def note(event: str) -> None:
+        if current is None or current[0] is None:
+            return
+        try:
+            current[0].append_event({"event": event, "run_id": current[1], "task": current[2], "agent": agent, "skill": skill})
+        except Exception:  # noqa: BLE001, S110
+            pass
+    return note
+
+
 class SkillRunner:
     def __init__(self, caller: AgentCaller, catalog: SkillCatalog | None = None):
         self._caller = caller
@@ -39,7 +56,14 @@ class SkillRunner:
 
     async def run_skill(self, agent: str, skill: str, user: str, run_id: str | None, calls: list[str]) -> tuple[Any, float]:
         spec = self._catalog.skill(skill)
-        result = await self._caller.call(agent, self._catalog.system_prompt(agent, skill), user, spec.schema(), run_id)
+        note = _activity(agent, skill)
+        note("skill_started")
+        try:
+            result = await self._caller.call(agent, self._catalog.system_prompt(agent, skill), user, spec.schema(), run_id)
+        except BaseException:
+            note("skill_failed")
+            raise
+        note("skill_done")
         check = check_contract(spec.output_contract, result.data)
         if not check.ok:
             raise ValueError(f"{skill} output breaks {spec.output_contract}: {'; '.join(check.errors[:3])}")

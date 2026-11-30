@@ -210,7 +210,7 @@ async def test_runs_overview_for_the_inbox_side_bar(tmp_path):
         encoding="utf-8")
     [ov] = N.runs_overview(tmp_path / "runs")
     assert ov["run_id"] == "run-side" and ov["done"] == 1 and ov["total"] == 10
-    assert ov["stages"][0] == {"stage": "S1", "title": "Intake", "status": "done", "detail": ""} and ov["stages"][1]["status"] == "todo"
+    assert ov["stages"][0] == {"stage": "S1", "title": "Intake", "status": "done", "detail": "", "activity": []} and ov["stages"][1]["status"] == "todo"
     assert ov["usage"][0]["stage"] == "S1" and ov["total_usage"]["input"] == 900 and ov["total_usage"]["cost"] == 0.02
     assert ov["status"] == "in progress"  # not the run store's "created"
     await N.run_stage("S2", run, caller)
