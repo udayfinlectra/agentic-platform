@@ -32,7 +32,7 @@ from ..memory import read_memory
 from ..runstore import RunStore
 from ..scheduler import TaskContext, TaskOutcome
 from ..skills import SkillCatalog
-from .base import SkillRunner, StageFailed
+from .base import SkillRunner, StageFailed, failed_with  # noqa: F401 - StageFailed is imported from here by callers
 from .callers import AgentCaller
 
 INTAKE, CONTEXT = "a11-intake", "a13-context"
@@ -261,7 +261,8 @@ class IntakeStage(SkillRunner):
             if not failed:
                 return intake, attempt, round(cost, 6), calls
             problems = "The automated intake checks failed:\n- " + "\n- ".join(failed)
-        raise StageFailed(f"Intake not accepted after {self.max_attempts} attempts (E2). Last problems:\n{problems}")
+        raise failed_with(f"Intake not accepted after {self.max_attempts} attempts (E2). Last problems:\n{problems}",
+                          {"intake": locals().get("intake")}, cost)
 
     def assemble(self, cls: dict[str, Any], context: dict[str, Any] | None, facts: dict[str, Any], name: str = "") -> dict[str, Any]:
         wt = cls["work_type"]

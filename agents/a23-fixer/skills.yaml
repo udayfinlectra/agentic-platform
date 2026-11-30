@@ -1,0 +1,3 @@
+agent: a23-fixer
+skills:
+  - {name: output-fix, version: 1.0.0}

@@ -236,7 +236,7 @@ def test_the_brand_chooser_keeps_its_state_and_ignores_stale_fetches():
     from platform_core.inbox import outputs_page as O
 
     page = next(v for v in vars(O).values() if isinstance(v, str) and "brandChooser" in v)
-    chooser = page.split("async function brandChooser", 1)[1].split("async function renderDoc", 1)[0]
+    chooser = page.split("async function brandChooser", 1)[1].split("let editing = null", 1)[0]
     assert "seq !== renderSeq" in chooser and "const seq = ++renderSeq" in page  # a newer render wins
     assert "memo.typed" in chooser and "memo.msg" in chooser  # typed path and message survive a re-render
     location = chooser.split("/api/brand/location", 1)[1]

@@ -1,0 +1,6 @@
+name: output-fix
+version: 1.0.0
+output_contract: fixed_output
+tools: []            # LLM-only skill; the result is checked by the stage's own automated checks
+file_scope: none (returns the corrected stage output)
+evals: evals/skills/output-fix/

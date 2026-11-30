@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fixed_output",
+  "title": "Output of output-fix: the corrected stage output and the changes made",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["output", "changes"],
+  "properties": {
+    "output": {"type": "object"},
+    "changes": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+  }
+}

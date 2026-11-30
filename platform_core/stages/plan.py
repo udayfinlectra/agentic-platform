@@ -26,7 +26,7 @@ from ..gates import GateDecision
 from ..runstore import RunStore, sha256_of
 from ..scheduler import PlanError, RunPlan, TaskContext, TaskOutcome
 from ..skills import SkillCatalog
-from .base import SkillRunner, StageFailed
+from .base import SkillRunner, StageFailed, failed_with
 from .callers import AgentCaller
 
 PLANNER = "a00-planner"
@@ -252,7 +252,11 @@ class PlanStage(SkillRunner):
                         "risks": refinement["risks"], "assumptions": refinement["assumptions"]}
                 return plan, meta, attempt, round(cost, 6), calls
             problems = "The automated plan checks failed:\n- " + "\n- ".join(failed)
-        raise StageFailed(f"Plan not accepted after {self._max_attempts} attempts (E2). Last problems:\n{problems}")
+        last = locals().get("refinement")
+        meta = ({"architecture_sha256": sha256_of(arch), "descriptions": {t["task_id"]: t.get("description", "") for t in last["tasks"]},
+                 "risks": last.get("risks", []), "assumptions": last.get("assumptions", [])} if last else None)
+        raise failed_with(f"Plan not accepted after {self._max_attempts} attempts (E2). Last problems:\n{problems}",
+                          {"run_plan": locals().get("plan"), "plan_meta": meta}, cost)
 
 
 def render_markdown(plan: dict[str, Any], meta: dict[str, Any]) -> str:

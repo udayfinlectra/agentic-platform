@@ -18,7 +18,7 @@ from ..gates import GateDecision
 from ..runstore import RunStore, sha256_of
 from ..scheduler import TaskContext, TaskOutcome
 from ..skills import SkillCatalog
-from .base import SkillRunner, StageFailed
+from .base import SkillRunner, StageFailed, failed_with  # noqa: F401 - StageFailed is imported from here by callers
 from .callers import AgentCaller
 
 ANALYST = "a03-requirements"
@@ -80,7 +80,8 @@ class RequirementsStage(SkillRunner):
             if not failed:
                 return req, attempt, round(cost, 6), calls
             problems = "The automated requirements checks failed:\n- " + "\n- ".join(failed)
-        raise StageFailed(f"Requirements not accepted after {self._max_attempts} attempts (E2). Last problems:\n{problems}")
+        raise failed_with(f"Requirements not accepted after {self._max_attempts} attempts (E2). Last problems:\n{problems}",
+                          {"requirements": locals().get("req")}, cost)
 
 
 def render_markdown(req: dict[str, Any], urs: dict[str, Any]) -> str:

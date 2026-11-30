@@ -65,7 +65,7 @@ def pack_text(pack: dict[str, Any]) -> str:
     tag = {"run_id": run["run_id"]}
     if run.get("runs_dir") and Path(run["runs_dir"]) != Path(DEFAULT_RUNS):
         tag["runs_dir"] = run["runs_dir"]
-    tag.update({k: pack[k] for k in ("stage", "gate", "round", "skipped") if k in pack})
+    tag.update({k: pack[k] for k in ("stage", "gate", "round", "skipped", "failed") if k in pack})
     if "stage" not in pack:  # Run Settings -> first stage
         return f"Run {run['run_id']} · {run['work_type']} · {run['need'][:200]}\n\n{TAG_START}{json.dumps(tag)}{TAG_END}"
     lines = [f"{pack.get('gate') or pack['stage']} · {pack['stage']} · run {run['run_id']}" + (f" · round {pack['round']}" if pack.get("round", 1) > 1 else ""),
@@ -205,6 +205,11 @@ def record_previous(pack: dict[str, Any], graph, llm=None) -> None:
     prev = pack.get("stage")
     if not prev or pack.get("skipped"):
         return
+    if pack.get("failed") and not stage_fixed(pack):
+        gate = STAGES[prev][0] if prev in STAGES else prev
+        raise FailedStageApproval(f"{prev} failed, so there is nothing to approve at {gate} yet. Fix it on the run page (Fix with "
+                                  f"agent, or edit it) and approve again, or run the flow again with Run ID "
+                                  f"{pack['run']['run_id']} and choose Rerun at {gate}.")
     run, store = pack["run"], store_for(pack["run"])
     gate, node = (STAGES[prev][0], STAGES[prev][1]) if prev in STAGES else (PHASES[prev][0], PHASES[prev][1])
     if not gate:
@@ -1036,6 +1041,13 @@ def record_outcome(pack: dict[str, Any], outcome: str, graph) -> tuple[str, dict
     node = STAGES[stage][1] if stage in STAGES else PHASES[stage][1]
     raw = injected_decision(graph, node)
     comment = str(raw.get("comment") or "").strip() or DEFAULT_COMMENTS[outcome]
+    if pack.get("failed") and outcome in ("rerun", "request_changes"):  # retry after a failure: say what went wrong
+        error = ""
+        req = store.path / "approvals" / f"{gate}-request-r{round_}.json"
+        if req.exists():
+            error = (json.loads(req.read_text(encoding="utf-8")).get("data") or {}).get("error", "")
+        typed = str(raw.get("comment") or "").strip()
+        comment = (f"{typed}\n\n" if typed else "") + f"The previous attempt failed: {error or 'see the run log'}"
     reviewer = str(raw.get("reviewer") or "langflow")
     if outcome == "stop":  # no decision on the output: it is reviewed again later at the same round
         store.update_state(status="stopped", paused_at={"stage": stage, "gate": gate, "round": round_})
@@ -1266,3 +1278,55 @@ def brand_settings(store, run: dict[str, Any]) -> dict[str, Any]:
     if made in ("auto", "manual"):
         settings["brand_mode"] = made
     return settings
+
+
+class FailedStageApproval(ValueError):
+    """Approve was chosen at the gate of a stage that failed: there is nothing to approve."""
+
+
+def failed_stage_pack(stage: str, run: dict[str, Any], error: BaseException) -> dict[str, Any]:
+    """A design stage failed (its checks still objected after the retries, an agent call failed, ...): instead of ending the
+    flow, its gate opens with the error so the person can retry (Rerun, or Request Changes with guidance), stop or restart."""
+    store = store_for(run)
+    gate = STAGES[stage][0]
+    round_ = store.gate_rounds(gate) + 1
+    text = str(error).strip() or type(error).__name__
+    outputs = getattr(error, "last_outputs", None) or {}
+    hashes = {name: store.write_artifact(name, data) for name, data in outputs.items()}  # the last attempt, to fix
+    fixable = bool(hashes)
+    page = f"{inbox_url()}/outputs?run={store.run_id}#{stage}"
+    summary = (f"{stage} {TITLES.get(stage, '')} FAILED: {text[:2500]}\n\nRerun: the agents start again with this error as "
+               "guidance (Request Changes: with what to do differently)."
+               + (f" Fix and retry: on the run page ({page}) fix the last attempt with Fix with agent or by editing it, then "
+                  "Approve here." if fixable else "")
+               + " Stop pauses here; Restart starts a fresh run. Approve works only after a fix passed the checks.")
+    store.write_gate_request(gate, round_, {"stage": stage, "summary": summary, "artifacts": hashes, "allowed": ["request_changes", "reject"],
+                                            "data": {"failed": True, "fixable": fixable, "error": text[:4000]}, "via": "langflow"})
+    store.append_event({"event": "stage_failed", "stage": stage, "gate": gate, "round": round_, "error": text[:1000]})
+    return {"run": run, "stage": stage, "gate": gate, "round": round_, "summary": summary, "artifacts": hashes, "failed": True,
+            "fixable": fixable, "error": text[:4000]}
+
+
+def fixed_waiting_pack(store, stage: str, run: dict[str, Any]) -> dict[str, Any] | None:
+    """When the flow runs again after a failed stage was fixed on the run page: show that fixed output at the gate again
+    (not redone), so Approve continues with it."""
+    if stage not in STAGES or has(store, STAGES[stage][2]):
+        return None
+    gate = STAGES[stage][0]
+    round_ = store.gate_rounds(gate)
+    req_path = store.path / "approvals" / f"{gate}-request-r{round_}.json"
+    if not round_ or not req_path.exists() or (store.path / "approvals" / f"{gate}-decision-r{round_}.json").exists():
+        return None
+    req = json.loads(req_path.read_text(encoding="utf-8"))
+    if not (req.get("data") or {}).get("fixed"):
+        return None
+    return {"run": run, "stage": stage, "gate": gate, "round": round_, "summary": req.get("summary", ""),
+            "artifacts": req.get("artifacts", {}), "failed": True, "fixed": True}
+
+
+def stage_fixed(pack: dict[str, Any]) -> bool:
+    """A failed stage whose last attempt was fixed on the run page (fixer agent or by hand) and passed the checks."""
+    store = store_for(pack["run"])
+    gate = STAGES[pack["stage"]][0] if pack["stage"] in STAGES else ""
+    req = store.path / "approvals" / f"{gate}-request-r{pack.get('round', 1)}.json"
+    return req.exists() and bool((json.loads(req.read_text(encoding="utf-8")).get("data") or {}).get("fixed"))

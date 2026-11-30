@@ -88,6 +88,9 @@ a{color:var(--accent)}
 #ap button.approve,#ap button.accept,#ap button.raise_budget{background:var(--accent);border-color:var(--accent);color:#fff}#ap button.reject,#ap button.stop{color:var(--bad)}
 #ap .arts a{margin-right:10px;font-size:13px}#ap .err{color:var(--bad);font-size:13px;margin-top:6px}
 .empty{color:var(--mute);padding:24px 0;text-align:center}
+.editbox{border:1px solid var(--line);border-radius:10px;padding:12px;margin:8px 0 16px;background:var(--card)}.editbox.failed{border-color:var(--bad)}
+.editbox h3{margin:0 0 8px;font-size:15px}.editbox textarea{width:100%;box-sizing:border-box;margin:6px 0}.editbox .btns{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
+.editbox button.primary{background:var(--accent);border-color:var(--accent);color:#fff}.jsonedit{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;line-height:1.45}
 .brandbox{border:1px solid var(--line);border-radius:10px;padding:12px;margin:8px 0 16px;background:var(--card)}.brandbox h3{margin:0 0 10px;font-size:15px}
 .brandgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
 .brandcard{display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:8px;padding:10px;background:#fff;color:#1d1d1b}
@@ -243,10 +246,66 @@ async function brandChooser(doc, seq) {  // S3c: choose one of the 4 logo and br
   doc.append(box);
 }
 let renderSeq = 0;  // the latest renderDoc: an earlier one still awaiting a fetch stops instead of mixing into the new document
+let editing = null;  // {run, stage}: the editor is open; the 4-second refresh leaves the section alone
+async function stageEditor(doc, stage, seq) {  // edit and approve a waiting stage; fix and retry a failed one (agent or by hand)
+  let st; try { st = await (await fetch(`/api/stage?run=${encodeURIComponent(run)}&stage=${stage}`)).json(); } catch (e) { return; }
+  if (seq !== renderSeq || !st || (!st.editable && !st.failed)) return;
+  const box = $("section", {class: "editbox" + (st.failed && !st.fixed ? " failed" : ""), "aria-label": `${stage} edit and fix`});
+  const msg = $("p", {class: "meta", role: "status"});
+  const post = async (path, body) => {
+    const res = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({run, stage, reviewer, ...body})});
+    const out = await res.json(); if (!res.ok) throw new Error(out.error || res.statusText); return out;
+  };
+  const done = (out, what) => {
+    const a = out.approval;
+    msg.textContent = `${what}.` + (a ? (a.approved ? ` ${a.gate} approved; the flow continues.` : ` ${a.hint}`) : ` Approve at ${st.gate} in the Playground to continue.`);
+    editing = null; shown = ""; setTimeout(() => refresh(), 1500);
+  };
+  if (st.failed && !st.fixed) {
+    box.append($("h3", {text: `${stage} failed: fix and retry`}), $("p", {text: st.error.slice(0, 1200)}));
+    if (st.problems && st.problems.length) { const ul = $("ul"); st.problems.slice(0, 20).forEach(p => ul.append($("li", {text: p}))); box.append($("p", {class: "meta", text: "The last attempt still has these problems:"}), ul); }
+    if (!st.editable) { box.append($("p", {class: "meta", text: st.reason})); doc.append(box); return; }
+    const cid = `fixc-${stage}`;
+    box.append($("label", {for: cid, text: "Comment for the fixer agent (optional)"}));
+    const comment = $("textarea", {id: cid, rows: "2"});
+    const fix = $("button", {type: "button", class: "primary", text: "Fix with agent"});
+    const fixApprove = $("button", {type: "button", text: "Fix with agent and approve"});
+    for (const [btn, approve] of [[fix, false], [fixApprove, true]]) btn.onclick = async () => {
+      btn.disabled = true; msg.textContent = "The fixer agent is working (about a minute)…";
+      try { const out = await post("/api/stage/fix", {comment: comment.value, approve});
+            if (out.fixed) done(out, `Fixed by the agent ($${out.cost_usd.toFixed(2)}): ${out.changes.join("; ")}`);
+            else msg.textContent = out.note || `Still not passing after the agent's tries ($${out.cost_usd.toFixed(2)}): ${out.problems.slice(0, 5).join("; ")}. Edit by hand or Rerun at the gate.`;
+      } catch (e) { msg.textContent = e.message; } finally { btn.disabled = false; }
+    };
+    box.append(comment, $("div", {class: "btns"}, fix, fixApprove));
+  } else if (st.editable) {
+    box.append($("h3", {text: st.fixed ? `${stage} fixed: approve ${st.gate} to continue, or edit again` : `Edit ${stage} before approving ${st.gate}`}));
+  } else { return; }
+  const open = $("button", {type: "button", text: st.failed && !st.fixed ? "Edit by hand" : "Edit"});
+  open.onclick = () => {
+    editing = {run, stage}; open.hidden = true;
+    const tid = `edit-${stage}`;
+    const area = $("textarea", {id: tid, class: "jsonedit", spellcheck: "false", rows: "22"}); area.value = st.text;
+    const save = $("button", {type: "button", class: "primary", text: "Save"});
+    const saveApprove = $("button", {type: "button", text: "Save and approve"});
+    const cancel = $("button", {type: "button", text: "Cancel"});
+    for (const [btn, approve] of [[save, false], [saveApprove, true]]) btn.onclick = async () => {
+      btn.disabled = true;
+      try { done(await post("/api/stage/save", {text: area.value, approve}), "Saved: it passed the checks"); }
+      catch (e) { msg.textContent = e.message; } finally { btn.disabled = false; }
+    };
+    cancel.onclick = () => { editing = null; shown = ""; renderDoc(); };
+    box.append($("label", {for: tid, text: `${st.artifact} (JSON, checked with the same rules as the agents' output)`}), area,
+               $("div", {class: "btns"}, save, saveApprove, cancel));
+  };
+  box.append(open, msg);
+  doc.append(box);
+}
 async function renderDoc() {
   const s = data.sections.find(x => x.id === selected) || data.sections[0];
   const key = s.id + "\u0000" + s.markdown;
   if (key === shown) return;
+  if (editing && editing.run === run && editing.stage === s.id) return;  // keep what is being typed across the refresh
   shown = key;
   const seq = ++renderSeq;
   const doc = document.getElementById("doc"); doc.innerHTML = "";
@@ -256,6 +315,7 @@ async function renderDoc() {
   if (s.usage) head.append($("span", {text: `${s.usage.calls} calls · ${s.usage.input.toLocaleString()} in / ${s.usage.output.toLocaleString()} out · $${s.usage.cost.toFixed(2)}`}));
   doc.append(head);
   if (s.id === "S3c") { await brandChooser(doc, seq); if (seq !== renderSeq) return; }  // another section was opened meanwhile
+  if (["S1", "S2", "S3", "S4", "S5"].includes(s.id)) { await stageEditor(doc, s.id, seq); if (seq !== renderSeq) return; }
   const body = $("div");
   if (canRender) {
     body.innerHTML = DOMPurify.sanitize(marked.parse(s.markdown));  // agent text: sanitised before it is shown

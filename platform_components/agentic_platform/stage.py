@@ -11,6 +11,8 @@ from platform_core.gui_pipeline import (
     TITLES,
     auto_approve,
     bar,
+    failed_stage_pack,
+    fixed_waiting_pack,
     has,
     inbox_url,
     lineage_table,
@@ -70,6 +72,11 @@ class AgenticStageComponent(Component):
             await post(self, title, f"{title}: stopped earlier at {gate}; showing the same review again (not redone).")
             self.status = f"{gate}: review again after Stop"
             return Message(text=pack_text({"run": run, **resumed}))
+        fixed = fixed_waiting_pack(store, self.stage, run)
+        if fixed:
+            await post(self, title, f"{title}: fixed on the run page; showing it at {gate} again. Approve continues with the fix.")
+            self.status = f"{gate}: fixed output waiting for approval"
+            return Message(text=pack_text(fixed))
         skipped = skip_reason(store, self.stage, run)
         if skipped:
             auto_approve(graph, node)
@@ -89,7 +96,15 @@ class AgenticStageComponent(Component):
             self.status = line
             await post(self, f"{title} progress", line)
 
-        out = await run_stage(self.stage, run, on_progress=progress)
+        try:
+            out = await run_stage(self.stage, run, on_progress=progress)
+        except Exception as exc:  # noqa: BLE001 - a failed stage waits at its gate for a retry instead of ending the flow
+            failed = failed_stage_pack(self.stage, run, exc)
+            await post(self, f"{title} failed", f"**{title} failed**: {failed['error'][:1500]}\n\nIt waits at **{gate}**: choose "
+                                                f"**Rerun** to try again (the agents get this error), **Request Changes** with "
+                                                f"guidance, **Stop**, or **Restart**. Approve is not possible.")
+            self.status = f"{title} failed: waiting at {gate} for a retry"
+            return Message(text=pack_text(failed))
         link = f"\n\n[Full output with diagrams]({inbox_url()}/outputs?run={run['run_id']}#{self.stage})"
         await post(self, f"{title} result", f"{title} {bar(1, 1)} · done, waiting at {gate}\n\n" + out.pop("report", out["summary"]) + link,
                    usage=out.get("usage"))

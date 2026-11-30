@@ -13,6 +13,9 @@ POST /api/run/stop|resume|fresh   {run, reviewer}: stop the run now, resume it, 
 GET  /api/brand?run=        the S3c logo and brand concepts (previews) or the person's files, and the current choice
 POST /api/brand/choose      {run, concept, reviewer}: the concept to take when G-BRAND is approved
 POST /api/brand/location    {run, location, reviewer}: the folder or file of the person's own brand files (checked)
+GET  /api/stage?run=&stage= a design stage's output for the editor (S1-S5), whether it can be edited or fixed, its problems
+POST /api/stage/save        {run, stage, text, reviewer, approve}: check and save an edited or fixed output (and approve the gate)
+POST /api/stage/fix         {run, stage, reviewer, comment, approve}: the fixer agent repairs the output until it passes the checks
 """
 
 from __future__ import annotations
@@ -77,6 +80,15 @@ def make_handler(runs_root: Path):
                 except FileNotFoundError as exc:
                     return self._json(404, {"error": str(exc)})
                 return self._json(200, run_messages(runs_root, store.run_id))
+            if url.path == "/api/stage":  # the run page's editor (edit and approve; fix and retry)
+                from .. import stage_edit
+
+                q = parse_qs(url.query)
+                try:
+                    store = self._store(q.get("run", [""])[0])
+                except FileNotFoundError as exc:
+                    return self._json(404, {"error": str(exc)})
+                return self._json(200, stage_edit.status(store, q.get("stage", [""])[0]))
             if url.path == "/api/brand":  # the run page's S3c chooser
                 from ..stages import brand
 
@@ -117,7 +129,8 @@ def make_handler(runs_root: Path):
         def do_POST(self):
             path = urlparse(self.path).path
             if path not in ("/api/decide", "/api/skills/choices", "/api/skills/save", "/api/skills/revert", "/api/run/stop",
-                            "/api/run/resume", "/api/run/fresh", "/api/brand/choose", "/api/brand/location"):
+                            "/api/run/resume", "/api/run/fresh", "/api/brand/choose", "/api/brand/location", "/api/stage/save",
+                            "/api/stage/fix"):
                 return self._json(404, {"error": "not found"})
             if self.headers.get("Origin") not in (None, "null") and not re.match(r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
                                                                                  self.headers.get("Origin", "")):
@@ -128,6 +141,19 @@ def make_handler(runs_root: Path):
                 if path == "/api/decide":
                     record = decide(runs_root, str(body["id"]), str(body["decision"]), str(body.get("reviewer", "")),
                                     str(body.get("comment", "")), body.get("data") if isinstance(body.get("data"), dict) else {})
+                elif path.startswith("/api/stage/"):
+                    import asyncio
+
+                    from .. import stage_edit
+
+                    store = self._store(str(body.get("run", "")))
+                    stage, by = str(body.get("stage", "")), str(body.get("reviewer", "")).strip() or "run page"
+                    if path == "/api/stage/save":
+                        record = stage_edit.save(store, stage, str(body.get("text", "")), by)
+                    else:
+                        record = asyncio.run(stage_edit.agent_fix(store, stage, by, str(body.get("comment", ""))))
+                    if body.get("approve") and record.get("saved", record.get("fixed")):
+                        record["approval"] = asyncio.run(stage_edit.approve_waiting(store, stage, by))
                 elif path.startswith("/api/brand/"):
                     from ..stages import brand
 
