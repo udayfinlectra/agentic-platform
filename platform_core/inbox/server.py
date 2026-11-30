@@ -10,6 +10,9 @@ GET  /api/outputs?run=      the run's overview, prerequisites report and stage d
 GET  /api/messages?run=     the run's Playground messages from Langflow (the run page's Live tab)
 POST /api/decide            {id, decision, reviewer, comment, data}
 POST /api/run/stop|resume|fresh   {run, reviewer}: stop the run now, resume it, or start it fresh (platform_core.run_control)
+GET  /api/brand?run=        the S3c logo and brand concepts (previews) or the person's files, and the current choice
+POST /api/brand/choose      {run, concept, reviewer}: the concept to take when G-BRAND is approved
+POST /api/brand/location    {run, location, reviewer}: the folder or file of the person's own brand files (checked)
 """
 
 from __future__ import annotations
@@ -74,6 +77,14 @@ def make_handler(runs_root: Path):
                 except FileNotFoundError as exc:
                     return self._json(404, {"error": str(exc)})
                 return self._json(200, run_messages(runs_root, store.run_id))
+            if url.path == "/api/brand":  # the run page's S3c chooser
+                from ..stages import brand
+
+                try:
+                    store = self._store(parse_qs(url.query).get("run", [""])[0])
+                except FileNotFoundError as exc:
+                    return self._json(404, {"error": str(exc)})
+                return self._json(200, brand.page_data(store))
             if url.path == "/skills":  # Stack & skills editor (G-STACK)
                 return self._send(200, SKILLS_PAGE.encode("utf-8"), "text/html; charset=utf-8")
             if url.path == "/api/skills":
@@ -106,7 +117,7 @@ def make_handler(runs_root: Path):
         def do_POST(self):
             path = urlparse(self.path).path
             if path not in ("/api/decide", "/api/skills/choices", "/api/skills/save", "/api/skills/revert", "/api/run/stop",
-                            "/api/run/resume", "/api/run/fresh"):
+                            "/api/run/resume", "/api/run/fresh", "/api/brand/choose", "/api/brand/location"):
                 return self._json(404, {"error": "not found"})
             if self.headers.get("Origin") not in (None, "null") and not re.match(r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
                                                                                  self.headers.get("Origin", "")):
@@ -117,6 +128,15 @@ def make_handler(runs_root: Path):
                 if path == "/api/decide":
                     record = decide(runs_root, str(body["id"]), str(body["decision"]), str(body.get("reviewer", "")),
                                     str(body.get("comment", "")), body.get("data") if isinstance(body.get("data"), dict) else {})
+                elif path.startswith("/api/brand/"):
+                    from ..stages import brand
+
+                    store = self._store(str(body.get("run", "")))
+                    by = str(body.get("reviewer", "")).strip() or "run page"
+                    if path == "/api/brand/choose":
+                        record = brand.choose(store, int(body.get("concept") or 0), by)
+                    else:
+                        record = brand.set_location(store, str(body.get("location", "")), by)
                 elif path.startswith("/api/run/"):
                     import asyncio
 
@@ -261,6 +281,7 @@ to the catalog. Approve G-STACK (Langflow Playground or the Inbox) when it is ri
 <div class="row"><label class="mute" for="who">Reviewer</label><input id="who" type="text" autocomplete="name"></div>
 <h2>Application type, domain and stack</h2><div id="warn"></div><form id="stack"></form>
 <div class="row"><button class="primary" id="savestack" type="button">Apply domain and stack choices</button><span id="stackmsg" class="msg"></span></div>
+<h2>Repository layout</h2><div id="layout" class="card">-</div>
 <h2>Skills by stage</h2><div id="skills"></div>
 <h2>Recent changes</h2><div id="edits" class="card mute">-</div>
 </div>
@@ -354,6 +375,14 @@ function renderSkills(d) {
     root.append(card);
   }
 }
+// Read only: the layout is resolved when the run starts (Run Settings -> Repository layout, or the repository's .agentic/layout.yaml).
+function renderLayout(d) {
+  const box = document.getElementById("layout"); box.innerHTML = ""; const l = d.layout || {};
+  box.append($("p", {}, $("strong", {text: l.label || l.name || "-"}), $("span", {class: "mute", text: ` · ${l.name || ""} · ${l.source || ""}`})));
+  const ul = $("ul");
+  for (const [kind, codes] of Object.entries(l.code || {})) ul.append($("li", {}, $("span", {text: kind + ": "}), $("code", {text: codes.join(", ")})));
+  box.append(ul, $("p", {class: "mute", text: "Set when the run started and kept for the whole run; the architect places every component in these folders."}));
+}
 function renderEdits(d) {
   const box = document.getElementById("edits");
   box.textContent = (d.edits || []).slice().reverse().map(e => `${e.at} · ${e.reviewer} · ${e.kind}${e.skill ? " " + e.skill : ""}${e.scope ? " (" + e.scope + ")" : ""}`).join("\n") || "-";
@@ -376,7 +405,7 @@ document.getElementById("savestack").onclick = () => {
 async function load() {
   const res = await fetch(`/api/skills?run=${encodeURIComponent(run)}`); const d = await res.json();
   if (!res.ok) { document.getElementById("stack").textContent = d.error; return; }
-  window.__data = d; renderStack(d); renderSkills(d); renderEdits(d);
+  window.__data = d; renderStack(d); renderLayout(d); renderSkills(d); renderEdits(d);
 }
 load();
 </script></body></html>

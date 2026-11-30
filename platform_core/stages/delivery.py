@@ -10,6 +10,11 @@ fix_rounds rounds of A14 failure-triage + A5/A7 scoped-fix run on a fix branch (
 test-run fixes are merged into the topic when G-TESTRUN is approved; G-TESTRUN offers no approve while tests still fail
 (request changes = more fix rounds with the comment, send back = rebuild the named build tasks). Local-run fixes are merged at
 once when they make the application run, and listed at G-LOCAL. A failure that the same run would repeat is not retried.
+
+Repository layout (governance/layout.py): the approved architecture's layout names the packaging files (Dockerfile, compose
+file, requirements, env example, release notes, health route), the test folders, pytest's pythonpath and the coverage folders.
+Every `docker compose` call names the layout's compose file with -f and the repository (or worktree) as --project-directory, so
+paths inside the compose file are relative to the repository root wherever the file lives.
 """
 
 from __future__ import annotations
@@ -25,11 +30,13 @@ from typing import Any
 
 import yaml
 
+from governance import layout as L
 from governance.architecture_checks import entry_point
 from governance.code_checks import check_bundle
 from governance.urs_checks import failures
 
 from ..gates import GateDecision
+from ..layout import run_layout
 from ..runstore import RunStore
 from ..scheduler import RunPlan, TaskContext, TaskOutcome
 from ..skills import SkillCatalog
@@ -40,7 +47,6 @@ from .base import FinalFailure, SkillRunner, StageFailed
 from .callers import AgentCaller
 
 REVIEWER, DEVOPS = "a08-code-review", "a10-devops"
-PACKAGE_SCOPE = ["Dockerfile", "compose.yaml", "requirements.txt", ".env.example", "RELEASE_NOTES.md", "backend/app/health.py"]
 HttpGet = Callable[[str], int]
 
 
@@ -95,7 +101,9 @@ class Delivery(SkillRunner):
         self.store, self.ws, self.runner, self.http_get, self.push = store, workspace, runner, http_get, push
         self.coverage_threshold, self.batch_chars, self.max_attempts = coverage_threshold, review_batch_chars, max_attempts
         self.fix_rounds, self.health_tries = fix_rounds, health_tries
-        self.fixer = AutoFixer(caller, workspace, catalog)
+        arch = self._artifact("architecture_approved")
+        self.layout = L.of(arch) if arch else run_layout(store)  # the repository layout the application is built in
+        self.fixer = AutoFixer(caller, workspace, catalog, layout=self.layout, arch=arch)
         self._last_tests: dict[str, Any] = {}
         self._last_env: dict[str, Any] = {}
 
@@ -104,6 +112,18 @@ class Delivery(SkillRunner):
             return self.store.read_artifact(name)
         except FileNotFoundError:
             return default
+
+    def _pytest_setup(self, repo: Path) -> dict[str, list[str]]:
+        """Test folders, pythonpath and coverage folders of the layout that exist in `repo` (governance.layout.pytest_setup)."""
+        return L.pytest_setup(self.layout, self._artifact("architecture_approved"), exists=lambda p: (Path(repo) / p).exists())
+
+    def _compose(self, cwd: Path, *args: str, project: str | None = None, need_file: bool = False) -> list[str]:
+        """`docker compose` for the layout's compose file with `cwd` (the repository or a worktree) as the project directory,
+        so the file's relative paths (build context, dockerfile, volumes) are relative to the repository root. -f is left out
+        only when the file is not there and the command does not need it (down, logs and images find the project by name)."""
+        compose = L.packaging(self.layout).get("compose") or "compose.yaml"
+        files = ["-f", compose] if need_file or (Path(cwd) / compose).is_file() else []
+        return ["docker", "compose", *(["-p", project] if project else []), *files, "--project-directory", str(cwd), *args]
 
     def _arch(self) -> dict[str, Any]:
         arch = self._artifact("architecture_approved")
@@ -133,7 +153,7 @@ class Delivery(SkillRunner):
 
     async def review(self, ctx: TaskContext) -> TaskOutcome:
         repo = self._topic_checkout()
-        scans = await asyncio.to_thread(run_scanners, repo, self.runner)
+        scans = await asyncio.to_thread(run_scanners, repo, self.runner, self._pytest_setup(repo)["tests"])
         files, batches = self._diff_batches()
         arch, req = self._artifact("architecture_approved", {}), self._artifact("requirements_approved", {})
         context = json.dumps({"threats": arch.get("threats", []), "endpoints": arch.get("endpoints", []),
@@ -169,7 +189,7 @@ class Delivery(SkillRunner):
                 "acceptance_criteria": [a["id"] for a in req.get("acceptance_criteria", [])]}
 
     async def _test_check(self, path: Path) -> Check:
-        result = await asyncio.to_thread(run_pytest, path, self.runner)
+        result = await asyncio.to_thread(run_pytest, path, self.runner, 900, self._pytest_setup(path))
         self._last_tests = result
         failing = set(result["failed_tests"])
         if result["tests"] == 0:
@@ -194,8 +214,9 @@ class Delivery(SkillRunner):
         try:
             final = await self._test_check(wt.path)
             if (not final.ok or ctx.feedback) and self.fix_rounds:
+                context = {**self._fix_context(), "pytest": self._pytest_setup(wt.path)}
                 outcome = await self.fixer.fix(wt, self._test_check, final, kind="test run", run_id=ctx.run_id, rounds=self.fix_rounds,
-                                               feedback=ctx.feedback, context=self._fix_context(),
+                                               feedback=ctx.feedback, context=context,
                                                always_read=[entry_point(self._artifact("architecture_approved", {}))["file"]])
                 final = outcome.final
                 if outcome.rounds and outcome.rounds[-1].result == "reverted":
@@ -272,40 +293,52 @@ class Delivery(SkillRunner):
     # ---- S13 Package --------------------------------------------------------------------------
 
     def check_package(self, bundle: dict[str, Any], arch: dict[str, Any]) -> list[str]:
-        problems = failures(check_bundle(bundle, PACKAGE_SCOPE))
+        """The packaging files are where the architecture's layout puts them (python-web-v1: Dockerfile, compose.yaml and
+        .env.example at the root), the compose file has exactly the deployment view's services and ports, and the env example
+        names every variable without a value."""
+        layout = L.of(arch)
+        pack = L.packaging(layout)
+        dockerfile, compose_file, env_file = pack.get("dockerfile"), pack.get("compose"), pack.get("env_example")
+        problems = failures(check_bundle(bundle, L.package_scope(layout)))
         files = {f["path"]: f["content"] for f in bundle["files"]}
-        for required in ("Dockerfile", "compose.yaml", ".env.example"):
-            if required not in files:
+        for required in (dockerfile, compose_file, env_file):
+            if required and required not in files:
                 problems.append(f"P {required} is missing")
-        if "compose.yaml" in files:
+        if compose_file in files:
             try:
-                compose = yaml.safe_load(files["compose.yaml"]) or {}
+                compose = yaml.safe_load(files[compose_file]) or {}
             except yaml.YAMLError as exc:
-                return [*problems, f"P compose.yaml is not valid YAML: {exc}"]
+                return [*problems, f"P {compose_file} is not valid YAML: {exc}"]
             services = compose.get("services") or {}
             for s in arch["deployment"]["services"]:
                 svc = services.get(s["name"])
                 if svc is None:
-                    problems.append(f"P compose.yaml has no service {s['name']!r}")
+                    problems.append(f"P {compose_file} has no service {s['name']!r}")
                     continue
                 ports = [str(p) for p in svc.get("ports", [])]
                 problems += [f"P service {s['name']} must publish {p}" for p in s["ports"] if p not in ports]
             extra = set(services) - {s["name"] for s in arch["deployment"]["services"]}
-            problems += [f"P compose.yaml has unexpected service {e!r}" for e in sorted(extra)]
-        if ".env.example" in files:
-            entries = dict(line.split("=", 1) for line in files[".env.example"].splitlines() if "=" in line and not line.startswith("#"))
+            problems += [f"P {compose_file} has unexpected service {e!r}" for e in sorted(extra)]
+        if env_file in files:
+            entries = dict(line.split("=", 1) for line in files[env_file].splitlines() if "=" in line and not line.startswith("#"))
             needed = {v for s in arch["deployment"]["services"] for v in s["env_vars"]}
-            problems += [f"P .env.example is missing {v}" for v in sorted(needed - set(entries))]
-            problems += [f"P .env.example must not contain a value for {k}" for k, v in entries.items() if v.strip()]
+            problems += [f"P {env_file} is missing {v}" for v in sorted(needed - set(entries))]
+            problems += [f"P {env_file} must not contain a value for {k}" for k, v in entries.items() if v.strip()]
         return problems
 
     async def package(self, ctx: TaskContext) -> TaskOutcome:
         arch = self._arch()
+        layout = L.of(arch)
         urs, req = self._artifact("urs_approved", {}), self._artifact("requirements_approved", {})
+        on_topic = self.ws.files_on_topic()
+        folders = {f.rsplit("/", i)[0] for f in on_topic for i in range(1, f.count("/") + 1)}
+        pythonpath = L.pytest_setup(layout, arch, exists=lambda p: p in folders)["pythonpath"]
         context = json.dumps({"deployment": arch["deployment"], "components": arch["components"], "endpoints": arch["endpoints"],
                               "app_entry": entry_point(arch),
                               "stack": arch["stack"], "title": urs.get("title"), "requirements": req.get("functional", []),
-                              "files_on_topic": self.ws.files_on_topic(), "file_scope": PACKAGE_SCOPE}, ensure_ascii=False)
+                              "files_on_topic": on_topic, "file_scope": L.package_scope(layout),
+                              "layout": layout.get("name"), "packaging": L.packaging(layout), "pythonpath": pythonpath},
+                             ensure_ascii=False)
         calls: list[str] = []
         cost, problems = 0.0, ctx.feedback
         for attempt in range(1, self.max_attempts + 1):
@@ -321,7 +354,7 @@ class Delivery(SkillRunner):
                 info = {"branch": wt.branch, "commit": commit, "files": [f["path"] for f in bundle["files"]], "attempts": attempt}
                 ok, why = docker_available(self.runner)
                 if ok:
-                    probe = self.runner(["docker", "compose", "-f", "compose.yaml", "config", "-q"], wt.path, 60)
+                    probe = self.runner(self._compose(wt.path, "config", "-q", need_file=True), wt.path, 60)
                     info["compose_config"] = "valid" if probe.code == 0 else f"invalid: {probe.stderr[:200]}"
                 else:
                     info["compose_config"] = f"not_run: {why}"
@@ -343,7 +376,7 @@ class Delivery(SkillRunner):
     async def _run_check(self, path: Path, project: str) -> Check:
         """docker compose up in `path`, then /health and the GET smoke checks; on failure the application's logs."""
         base = f"http://127.0.0.1:{self._app_port()}"
-        up = self.runner(["docker", "compose", "-p", project, "-f", "compose.yaml", "up", "-d", "--build"], path, 900)
+        up = self.runner(self._compose(path, "up", "-d", "--build", project=project, need_file=True), path, 900)
         self._last_env = {"project": project, "url": base, "health": 0, "smoke": [], "ok": False}
         if up.code != 0:
             out = (up.stderr or up.stdout)[-6000:]
@@ -361,13 +394,13 @@ class Delivery(SkillRunner):
         self._last_env = {"project": project, "url": base, "health": status, "smoke": smoke, "ok": not failing}
         if not failing:
             return Check(True, frozenset(), "", f"app up at {base}")
-        logs = self.runner(["docker", "compose", "-p", project, "logs", "--no-color", "--tail", "150"], path, 120)
+        logs = self.runner(self._compose(path, "logs", "--no-color", "--tail", "150", project=project), path, 120)
         report = (f"health {base}/health -> {status}\nsmoke: {smoke}\n\ndocker compose logs (end):\n"
                   f"{(logs.stdout + logs.stderr)[-8000:]}")
         return Check(False, frozenset(failing), report, f"the application does not answer: {', '.join(sorted(failing)[:5])}")
 
     def _down(self, project: str, cwd: Path) -> None:
-        self.runner(["docker", "compose", "-p", project, "down", "-v"], cwd, 300)
+        self.runner(self._compose(cwd, "down", "-v", project=project), cwd, 300)
 
     async def local_env(self, ctx: TaskContext) -> TaskOutcome:
         """Start the application with Docker Compose and check it answers. When it does not, the bug-fix agent works on
@@ -388,10 +421,12 @@ class Delivery(SkillRunner):
             self._down(project, repo)
             wt = self.ws.fix_worktree("runfix")
             try:
-                deploy_files = ["compose.yaml", "Dockerfile", "requirements.txt", ".env.example"]
+                pack = L.packaging(self.layout)
+                deploy_files = [pack[k] for k in ("compose", "dockerfile", "requirements", "env_example") if pack.get(k)]
                 outcome = await self.fixer.fix(wt, lambda p: self._run_check(p, project), check, kind="local run", run_id=ctx.run_id,
                                                rounds=self.fix_rounds, context={**self._fix_context(),
-                                                                                "deployment": self._arch()["deployment"]},
+                                                                                "deployment": self._arch()["deployment"],
+                                                                                "packaging": pack},
                                                always_read=[*deploy_files, entry_point(self._arch())["file"]])
             finally:
                 self._down(project, wt.path)
@@ -422,7 +457,7 @@ class Delivery(SkillRunner):
         project = self._artifact("local_env", {}).get("project", "")
         if not project:
             return []
-        listed = self.runner(["docker", "compose", "-p", project, "images", "--format", "json"], self.ws.repo, 60)
+        listed = self.runner(self._compose(self.ws.repo, "images", "--format", "json", project=project), self.ws.repo, 60)
         if listed.code != 0:
             return []
         try:
@@ -435,7 +470,7 @@ class Delivery(SkillRunner):
     async def security_test(self, ctx: TaskContext) -> TaskOutcome:
         arch = self._arch()
         tests = "\n".join(Path(self.ws.repo, p).read_text(encoding="utf-8", errors="ignore") for p in self.ws.files_on_topic()
-                          if p.startswith("tests/") and p.endswith(".py"))
+                          if p.endswith(".py") and L.is_test_path(self.layout, p, arch))
         missing = [t["test_id"] for t in arch["threats"] if f"test_{t['test_id'].lower().replace('-', '_')}" not in tests.lower()]
         review = self._artifact("review_report", {"scanners": []})
         zap = {"tool": "owasp-zap", "status": "not_run", "detail": "image zaproxy/zap-stable not present (pull it to enable)"}
@@ -526,7 +561,7 @@ class Delivery(SkillRunner):
         if self.ws.git("rev-parse", "-q", "--verify", "REBASE_HEAD", check=False) or (self.ws.repo / ".git" / "rebase-merge").exists():
             self.ws.git("rebase", "--abort", check=False)
             raise StageFailed(f"E5: rebasing {self.ws.topic} onto {target} conflicts; resolve by hand. {out[:300]}")
-        tests = run_pytest(self.ws.repo, self.runner)
+        tests = run_pytest(self.ws.repo, self.runner, setup=self._pytest_setup(self.ws.repo))
         result = {"status": "rebased", "onto": head, "topic_head": self.ws.head(self.ws.topic),
                   "tests": tests["tests"], "failures": tests["failures"] + tests["errors"], "failed_tests": tests["failed_tests"][:20]}
         if result["failures"]:
@@ -606,7 +641,7 @@ class Delivery(SkillRunner):
         elif stage == "S14c":
             env = self._artifact("local_env")
             if env:
-                self.runner(["docker", "compose", "-p", env["project"], "down", "-v"], self.ws.repo, 300)
+                self._down(env["project"], self.ws.repo)
         elif stage == "S15":
             (docs / "pr.md").write_text(self.store.read_artifact("pull_request")["body"], encoding="utf-8")
 

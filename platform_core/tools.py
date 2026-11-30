@@ -6,14 +6,16 @@
 
 from __future__ import annotations
 
+import configparser
 import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -111,11 +113,14 @@ def _available(exe: str, module: str | None = None) -> list[str] | None:
     return tool_command(exe)
 
 
-def scan_bandit(repo: Path, runner: Runner = default_runner) -> ScanResult:
+def scan_bandit(repo: Path, runner: Runner = default_runner, tests: Sequence[str] | None = None) -> ScanResult:
+    """bandit on the repository, without its test folders (`tests`: the layout's, from governance.layout.pytest_setup;
+    default tests/) and the virtual environment."""
     base = _available("bandit", "bandit")
     if not base:
         return ScanResult("bandit", "not_run", detail="bandit is not installed")
-    res = runner([*base, "-r", ".", "-f", "json", "-q", "-x", "./tests,./.venv"], repo, 300)
+    skip = [f"./{t.strip('/')}" for t in (tests or ["tests"]) if t.strip("/") not in ("", ".")]
+    res = runner([*base, "-r", ".", "-f", "json", "-q", "-x", ",".join([*skip, "./.venv"])], repo, 300)
     try:
         data = json.loads(res.stdout or "{}")
     except ValueError:
@@ -161,8 +166,9 @@ def scan_semgrep(repo: Path, runner: Runner = default_runner) -> ScanResult:
 SCANNERS = (scan_bandit, scan_semgrep, scan_gitleaks)
 
 
-def run_scanners(repo: Path, runner: Runner = default_runner) -> list[ScanResult]:
-    return [scanner(repo, runner) for scanner in SCANNERS]
+def run_scanners(repo: Path, runner: Runner = default_runner, tests: Sequence[str] | None = None) -> list[ScanResult]:
+    """Every scanner; `tests` are the test folders bandit leaves out."""
+    return [scan_bandit(repo, runner, tests) if scanner is scan_bandit else scanner(repo, runner) for scanner in SCANNERS]
 
 
 APP_PYTEST_INI = Path(__file__).resolve().parents[1] / "config" / "app-pytest.ini"
@@ -179,21 +185,61 @@ def app_pytest_config(repo: Path) -> Path:
     return APP_PYTEST_INI
 
 
-def pytest_command(repo: Path, *args: str) -> list[str]:
+def configured_pythonpath(config: Path) -> list[str]:
+    """The pythonpath entries of a pytest configuration file, absolute (pytest resolves them against the file's folder)."""
+    try:
+        if config.name == "pyproject.toml":
+            import tomllib
+
+            tool = tomllib.loads(config.read_text(encoding="utf-8")).get("tool", {}).get("pytest", {})
+            value = tool.get("ini_options", {}).get("pythonpath", tool.get("pythonpath", []))
+        else:
+            parser = configparser.ConfigParser(interpolation=None)
+            parser.read(config, encoding="utf-8")
+            value = parser.get("tool:pytest" if config.name == "setup.cfg" else "pytest", "pythonpath", fallback="")
+    except (OSError, ValueError, configparser.Error):
+        return []
+    entries = shlex.split(value) if isinstance(value, str) else [str(v) for v in value or []]
+    return [(config.parent / e).resolve().as_posix() for e in entries]
+
+
+def pytest_command(repo: Path, *args: str, pythonpath: Sequence[str] = ()) -> list[str]:
     """pytest for the application in `repo`, rooted there and with the application's configuration. Without --rootdir and -c
     pytest walks up from the tests and takes the first configuration it finds, e.g. the platform's own pyproject.toml when the
     application sits inside the platform folder. importlib mode: generated test folders are per component (hyphenated names,
-    repeated file names)."""
-    return [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--import-mode=importlib",
-            f"--rootdir={Path(repo).resolve()}", "-c", str(app_pytest_config(repo).resolve()), *args]
+    repeated file names).
+
+    `pythonpath` (folders relative to `repo`, e.g. modules/gateway/src) is given to pytest as `-o pythonpath=...`: absolute,
+    forward slashes, shell-quoted (pytest splits the value with shlex, so a folder with spaces stays one entry). The override
+    replaces the configuration's own pythonpath, so the application's own entries are kept in front."""
+    root = Path(repo).resolve()
+    config = app_pytest_config(repo)
+    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--import-mode=importlib", f"--rootdir={root}",
+           "-c", str(config.resolve())]
+    if pythonpath:
+        own = configured_pythonpath(config) if config != APP_PYTEST_INI else []
+        paths = list(dict.fromkeys([*own, *((root / p).resolve().as_posix() for p in pythonpath)]))
+        cmd += ["-o", "pythonpath=" + " ".join(shlex.quote(p) for p in paths)]
+    return [*cmd, *args]
 
 
-def run_pytest(repo: Path, runner: Runner = default_runner, timeout: int = 900) -> dict[str, Any]:
-    """Run the application's tests in a separate process; parse the JUnit XML report."""
+def run_pytest(repo: Path, runner: Runner = default_runner, timeout: int = 900,
+               setup: dict[str, list[str]] | None = None) -> dict[str, Any]:
+    """Run the application's tests in a separate process; parse the JUnit XML report.
+
+    `setup` is governance.layout.pytest_setup(...) for the repository's layout: the test folders to collect (default tests/),
+    the pythonpath (only passed on when it has more than the repository root, which `python -m` already puts on sys.path) and
+    the folders to measure coverage on (default backend/; an empty list measures none). Without it, or for the platform's
+    default layout, the command is the one the platform has always run."""
+    setup = setup or {}
     report = repo / ".pytest-report.xml"
-    cmd = pytest_command(repo, f"--junitxml={report}", "tests")
-    if importlib.util.find_spec("pytest_cov"):
-        cmd += ["--cov=backend", "--cov-report=json:.coverage.json"]
+    pythonpath = list(setup.get("pythonpath") or [])
+    if all(p in ("", ".") for p in pythonpath):
+        pythonpath = []
+    cmd = pytest_command(repo, f"--junitxml={report}", *(setup.get("tests") or ["tests"]), pythonpath=pythonpath)
+    coverage = list(setup["coverage"]) if "coverage" in setup else ["backend"]
+    if coverage and importlib.util.find_spec("pytest_cov"):
+        cmd += [*(f"--cov={c}" for c in coverage), "--cov-report=json:.coverage.json"]
     res = runner(cmd, repo, timeout)
     summary: dict[str, Any] = {"exit_code": res.code, "timed_out": res.timed_out, "tests": 0, "failures": 0, "errors": 0,
                                "skipped": 0, "failed_tests": [], "failure_details": [], "coverage_percent": None,

@@ -11,10 +11,15 @@ K08 UI calls       frontend: every /api/... path in the code matches an endpoint
 K09 AC coverage    tests: every acceptance criterion of the component's FRs has a test naming it
 U01 UX coverage    UX: every FR of the component is on a screen; every action calls an existing endpoint
 K10 app entry      the component that owns the architecture's app_entry writes that file and defines the object in it
+K11 test folders   tests: when the repository layout names test folders (e.g. unit, boundary), every test file in the
+                   component's tests folder is inside one of them
+K12 module imports when the repository layout isolates its modules (isolate_modules), the code of a backend or integration
+                   component (S7, S7c) imports no other backend or integration component's package
 """
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import re
 from typing import Any
@@ -120,6 +125,51 @@ def check_app_entry(bundle: dict[str, Any], entry: dict[str, Any]) -> CheckResul
                          rf"class\s+{re.escape(entry['object'])}\b)", re.MULTILINE)
     ok = defined.search(files[entry["file"]])
     return _result("K10", "app entry", [] if ok else [f"{entry['file']} does not define `{entry['object']}`"])
+
+
+def _is_test_file(name: str) -> bool:
+    return name.startswith("test_") or name.endswith("_test.py") or re.search(r"\.(test|spec)\.[cm]?[jt]sx?$", name) is not None
+
+
+def check_test_folders(bundle: dict[str, Any], tests_dir: str, folders: list[str]) -> CheckResult:
+    """Test files in the component's tests folder sit in one of the layout's test folders (tests_dir/<folder>/...); shared
+    files (conftest.py, __init__.py, fixtures) may be anywhere in the tests folder."""
+    base = tests_dir.replace("\\", "/").rstrip("/") + "/"
+    roots = tuple(f"{base}{f.strip('/')}/" for f in folders)
+    problems = [f"{f['path']} is a test outside the test folders {', '.join(roots)} of the repository layout" for f in bundle["files"]
+                if f["path"].startswith(base) and _is_test_file(f["path"].rsplit("/", 1)[-1]) and not f["path"].startswith(roots)]
+    return _result("K11", "test folders", problems)
+
+
+def _imported(source: str) -> list[tuple[int, str]]:
+    """(line, dotted name) of every absolute import in Python source (none when it does not parse; K04 reports that)."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return []
+    out = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            out += [(node.lineno, a.name) for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            out.append((node.lineno, node.module))
+    return out
+
+
+def check_imports(bundle: dict[str, Any], code_dir: str, forbidden: list[str]) -> CheckResult:
+    """Python files in the component's code folder do not import any of the `forbidden` packages (the other modules'
+    packages when the layout isolates modules). Files outside the code folder (the app shell that wires the modules) may."""
+    base = code_dir.replace("\\", "/").rstrip("/") + "/"
+    problems = []
+    for f in bundle["files"]:
+        if not f["path"].endswith(".py") or not f["path"].replace("\\", "/").startswith(base):
+            continue
+        for line, name in _imported(f["content"]):
+            hit = next((pkg for pkg in forbidden if name == pkg or name.startswith(pkg + ".")), None)
+            if hit:
+                problems.append(f"{f['path']}:{line} imports {name}, another module's package ({hit}); modules are isolated in "
+                                "this repository layout: use that module's endpoints or events instead")
+    return _result("K12", "module imports", problems)
 
 
 def check_ux(spec: dict[str, Any], fr_ids: list[str], endpoint_ids: set[str]) -> CheckResult:

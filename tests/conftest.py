@@ -31,3 +31,16 @@ def _hermetic_tools(request, monkeypatch):
     monkeypatch.setattr(tools_module, "tool_command", tool_command)
     monkeypatch.setattr(release_module, "find_tool", find_tool)
     monkeypatch.setattr(release_module, "tool_command", tool_command)
+
+
+@pytest.fixture(autouse=True)
+def _restore_environment():
+    """Code under test may load the machine's .env into os.environ (platform_core.envfile.load_env); undo it after every
+    test, so no test sees another test's (or the machine's) Langflow sign-in or keys."""
+    import os
+
+    saved = dict(os.environ)
+    yield
+    for key in set(os.environ) - set(saved):
+        del os.environ[key]
+    os.environ.update(saved)

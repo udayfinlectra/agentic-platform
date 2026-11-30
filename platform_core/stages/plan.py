@@ -4,9 +4,12 @@ derive_skeleton(): deterministic task DAG for the build phase from the approved 
   - S6 UX (a04-ux) and S9 UI (a07-ui) per frontend component; S9 depends on its S6 task
   - S7 Backend (a05-backend) per backend component; S8 Middleware (a06-middleware) per middleware
     component, depending on every S7 task (blueprint §8)
-  - S10 Test authoring (a09-test) per backend/frontend component
-  - file scope = the component's module path (A05 guarantees no overlap); tests get tests/<component>/
-A0 (skill task-dag-planning) adds description, skills subset and budget per task; checks P01–P08; G-PLAN.
+  - S7c Integration (a19-integration) per integration component, in parallel with S7
+  - S10 Test authoring (a09-test) per component that carries code (backend, integration, middleware, frontend)
+  - file scopes come from the architecture's repository layout (governance/layout.py, stage_scopes()): the component's code
+    folder (A05 guarantees no overlap); S7 also its migrations folder when that is outside the code, and the app shell when
+    the component owns an app entry the layout fixes; S7c also its contract tests; S6 its UX folder; S10 its tests folder
+A0 (skill task-dag-planning) adds description, skills subset and budget per task; checks P01–P09; G-PLAN.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ import json
 import re
 from typing import Any
 
+from governance import layout as L
 from governance.contracts import check_contract
 from governance.urs_checks import CheckResult, failures
 
@@ -37,48 +41,91 @@ BUILD_STAGES = {
 }
 
 
-def _slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+class LayoutGap(ValueError):
+    """The repository layout has no folder for something a build task must write (e.g. no tests folder for a kind)."""
+
+
+def _folder(layout: dict[str, Any], paths: dict[str, Any], comp: dict[str, Any], key: str) -> str:
+    if not paths[key]:
+        raise LayoutGap(f"the {layout.get('name')} layout gives {comp['kind']} components no {key} folder ({comp['id']} at "
+                        f"{paths['code']}); add `{key}:` to components.{comp['kind']} in the layout")
+    return paths[key]
+
+
+def stage_scopes(arch: dict[str, Any], comp: dict[str, Any], layout: dict[str, Any] | None = None) -> dict[str, list[str]]:
+    """The file scope of each build task of one component, from the architecture's repository layout:
+    S7 the code folder, plus the migrations folder when it is outside the code, plus the app shell (entry_point()["shell"])
+    when the component owns an app entry the layout fixes; S7c code and contract tests; S8 and S9 code; S6 the UX folder;
+    S10 the tests folder. Kinds without build tasks (worker) get none."""
+    layout = layout if layout is not None else L.of(arch)
+    paths = L.component_paths(layout, comp)
+    code = [paths["code"] + "**"]
+    kind = comp["kind"]
+    if kind not in ("backend", "integration", "middleware", "frontend"):
+        return {}
+    tests = [_folder(layout, paths, comp, "tests") + "**"]
+    if kind == "backend":
+        scope = list(code)
+        if paths["migrations"] and not L.inside(paths["migrations"], paths["code"]):
+            scope.append(paths["migrations"] + "**")
+        entry = L.entry_point(arch)
+        if entry["fixed_by_layout"] and entry["component_id"] == comp["id"]:
+            scope += [g for g in entry["shell"] if g not in scope]
+        return {"S7": scope, "S10": tests}
+    if kind == "integration":
+        return {"S7c": [*code, _folder(layout, paths, comp, "contract_tests") + "**"], "S10": tests}
+    if kind == "middleware":
+        return {"S8": code, "S10": tests}
+    return {"S6": [_folder(layout, paths, comp, "ux") + "**"], "S9": code, "S10": tests}
 
 
 def derive_skeleton(arch: dict[str, Any], only: set[str] | None = None) -> list[dict[str, Any]]:
-    """`only`: component ids to build (W2 enhancement delta); None builds every component."""
+    """`only`: component ids to build (W2 enhancement delta); None builds every component. Raises LayoutGap when the
+    layout has no folder for a task."""
+    layout = L.of(arch)
     tasks: list[dict[str, Any]] = []
     by_kind: dict[str, list[dict[str, Any]]] = {}
     for comp in arch["components"]:
         if only is not None and comp["id"] not in only:
             continue
         by_kind.setdefault(comp["kind"], []).append(comp)
+    scopes = {c["id"]: stage_scopes(arch, c, layout) for comps in by_kind.values() for c in comps}
 
-    def add(stage, comp, prefix, scope, deps=()):
+    def add(stage, comp, prefix, deps=()):
         tasks.append({"id": f"{prefix}-{comp['id'].lower()}", "stage": stage, "agent_id": BUILD_STAGES[stage]["agent"],
-                      "component_id": comp["id"], "file_scope": scope, "depends_on": list(deps),
+                      "component_id": comp["id"], "file_scope": list(scopes[comp["id"]][stage]), "depends_on": list(deps),
                       "allowed_skills": BUILD_STAGES[stage]["skills"]})
 
     for comp in by_kind.get("backend", []):
-        add("S7", comp, "be", [comp["module_path"] + "**"])
+        add("S7", comp, "be")
     for comp in by_kind.get("integration", []):  # S7c runs in parallel with S7 (blueprint §8.1)
-        add("S7c", comp, "int", [comp["module_path"] + "**", f"tests/{_slug(comp['name'])}-contract/**"])
+        add("S7c", comp, "int")
     backend_ids = [t["id"] for t in tasks if t["stage"] == "S7"]
     for comp in by_kind.get("middleware", []):
-        add("S8", comp, "mw", [comp["module_path"] + "**"], backend_ids)
+        add("S8", comp, "mw", backend_ids)
     for comp in by_kind.get("frontend", []):
-        add("S6", comp, "ux", [f"docs/ux/{_slug(comp['name'])}/**"])
-        add("S9", comp, "ui", [comp["module_path"] + "**"], [f"ux-{comp['id'].lower()}"])
+        add("S6", comp, "ux")
+        add("S9", comp, "ui", [f"ux-{comp['id'].lower()}"])
     # every component that carries code gets a test task (middleware too: threats often live there)
     for comp in [*by_kind.get("backend", []), *by_kind.get("integration", []), *by_kind.get("middleware", []),
                  *by_kind.get("frontend", [])]:
-        add("S10", comp, "test", [f"tests/{_slug(comp['name'])}/**"])
+        add("S10", comp, "test")
     return tasks
 
 
 def _scope_root(glob: str) -> str:
-    return glob.removesuffix("**").rstrip("/") + "/"
+    """What a file-scope glob covers, as a prefix: "a/b/**" -> "a/b/"; a plain file stands for itself ("a/main.py" ->
+    "a/main.py/"); a glob with another wildcard for the folder that holds it ("a/*.py" -> "a/")."""
+    head = glob.replace("\\", "/").removesuffix("**")
+    cut = re.search(r"[*?\[]", head)
+    if cut:
+        head = head[:head.rfind("/", 0, cut.start()) + 1]
+    return head.rstrip("/") + "/" if head.rstrip("/") else ""
 
 
 def check_plan(arch: dict[str, Any], req: dict[str, Any], plan: dict[str, Any], skeleton: list[dict[str, Any]],
                refinement: dict[str, Any]) -> list[CheckResult]:
-    """P01–P08."""
+    """P01–P09. File scopes (P06, P07) follow the architecture's repository layout."""
     results: list[CheckResult] = []
 
     def add(cid: str, name: str, problems: list[str]) -> None:
@@ -131,12 +178,20 @@ def check_plan(arch: dict[str, Any], req: dict[str, Any], plan: dict[str, Any], 
                 problems.append(f"file scope of {tb} ({b}) overlaps {ta} ({a})")
     add("P06", "file scopes", problems)
 
+    layout = L.of(arch)
     problems = []
     for tid, t in tasks.items():
         comp = comps.get(tid.split("-", 1)[1].upper())
-        if t["stage"] in ("S7", "S8", "S9") and comp and not all(_scope_root(g).startswith(comp["module_path"])
-                                                                for g in t["file_scope"]):
-            problems.append(f"{tid} file scope is outside its component path {comp['module_path']}")
+        own: list[str] = []
+        if comp:  # every glob inside what the repository layout gives this component for the task's stage
+            try:
+                own = [_scope_root(g) for g in stage_scopes(arch, comp, layout).get(t["stage"], [])]
+            except LayoutGap as exc:
+                problems.append(f"{tid}: {exc}")
+            outside = [g for g in t.get("file_scope", []) if not any(_scope_root(g).startswith(r) for r in own)]
+            if outside:
+                problems.append(f"{tid} file scope {', '.join(outside)} is outside its component's folders for {t['stage']} in the "
+                                f"{layout.get('name')} layout ({', '.join(own) or 'none'})")
         if t["agent_id"] != BUILD_STAGES[t["stage"]]["agent"]:
             problems.append(f"{tid} uses agent {t['agent_id']} but {t['stage']} needs {BUILD_STAGES[t['stage']]['agent']}")
     add("P07", "stage agents and scopes", problems)
@@ -168,7 +223,10 @@ class PlanStage(SkillRunner):
 
     async def run(self, arch, req, *, run_id: str, work_type: str, topic: str, budget: float,
                   feedback: str | None = None, only: set[str] | None = None) -> tuple[dict[str, Any], dict[str, Any], int, float, list[str]]:
-        skeleton = derive_skeleton(arch, only)
+        try:
+            skeleton = derive_skeleton(arch, only)
+        except LayoutGap as exc:
+            raise StageFailed(f"the build plan cannot be derived: {exc}") from exc
         if not skeleton:
             raise StageFailed("no component is affected by this change (W2 'no change'); reject at G-ARCH or revise the requirements"
                               if only is not None else "the architecture has no buildable components")

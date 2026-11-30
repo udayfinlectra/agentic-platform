@@ -88,6 +88,12 @@ a{color:var(--accent)}
 #ap button.approve,#ap button.accept,#ap button.raise_budget{background:var(--accent);border-color:var(--accent);color:#fff}#ap button.reject,#ap button.stop{color:var(--bad)}
 #ap .arts a{margin-right:10px;font-size:13px}#ap .err{color:var(--bad);font-size:13px;margin-top:6px}
 .empty{color:var(--mute);padding:24px 0;text-align:center}
+.brandbox{border:1px solid var(--line);border-radius:10px;padding:12px;margin:8px 0 16px;background:var(--card)}.brandbox h3{margin:0 0 10px;font-size:15px}
+.brandgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
+.brandcard{display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:8px;padding:10px;background:#fff;color:#1d1d1b}
+.brandcard.chosen{outline:3px solid var(--accent)}.brandcard img{width:100%;height:72px;object-fit:contain}.brandcard .meta{color:#6b6b66}
+.swatches{display:flex;gap:4px}.swatches i{width:18px;height:18px;border-radius:4px;border:1px solid rgba(0,0,0,.15)}
+.brandpreview{max-height:96px;max-width:45%;margin:4px;background:#fff;border-radius:6px}.brandbox input{width:100%;margin:6px 0}
 @media (max-width:760px){.layout,.layout.closed{grid-template-columns:minmax(0,1fr)}#lf,#handle{display:none}#edge{display:none}}
 </style></head><body>
 <header><h1>Run</h1>
@@ -171,17 +177,85 @@ function renderRail() {
     if (s.detail || cls === "running") rail.append($("div", {class: "st-detail", text: [cls === "running" ? "in progress" : "", s.detail].filter(Boolean).join(" · ")}));
   }
 }
+let brandState = {run: "", typed: null, msg: "", report: null};  // the location box's text, message and last check: kept across re-renders
+function brandMemo() { if (brandState.run !== run) brandState = {run, typed: null, msg: "", report: null}; return brandState; }
+async function brandChooser(doc, seq) {  // S3c: choose one of the 4 logo and brand concepts, or give the folder of your own files
+  const forRun = run;
+  let b; try { b = await (await fetch(`/api/brand?run=${encodeURIComponent(forRun)}`)).json(); } catch (e) { return; }
+  if (seq !== renderSeq || run !== forRun) return;  // another section (or run) was opened, or rendered again, during the fetch
+  if (!b.ready || b.brand_mode === "none") return;
+  const memo = brandMemo();
+  const box = $("section", {class: "brandbox", "aria-label": "Logo and brand choice"}), msg = $("p", {class: "meta", role: "status"});
+  const post = async (path, body) => {
+    const res = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({run, reviewer, ...body})});
+    const out = await res.json(); if (!res.ok) throw new Error(out.error || res.statusText); return out;
+  };
+  if (b.brand_mode === "auto") {
+    box.append($("h3", {text: b.approved ? `Chosen: concept ${b.choice.concept || "?"} (approved at G-BRAND)` :
+                              "Choose a concept, then Approve G-BRAND on the canvas"}));
+    const grid = $("div", {class: "brandgrid"});
+    for (const c of b.concepts || []) {
+      const chosen = (b.choice || {}).concept === c.n;
+      const card = $("div", {class: "brandcard" + (chosen ? " chosen" : "")});
+      card.append($("img", {src: c.logo, alt: `Concept ${c.n} logo: ${c.name}`}), $("strong", {text: `${c.n}. ${c.name}`}),
+                  $("span", {class: "meta", text: c.tagline}), $("span", {text: c.idea}));
+      const sw = $("div", {class: "swatches"});
+      for (const p of c.palette || []) { const i = $("i", {title: `${p.role} ${p.hex}`}); i.style.background = p.hex; sw.append(i); }
+      card.append(sw);
+      if (!b.approved) {
+        const btn = $("button", {type: "button", "aria-pressed": String(chosen), text: chosen ? "Chosen" : "Choose"});
+        btn.onclick = async () => { try { await post("/api/brand/choose", {concept: c.n}); shown = ""; renderDoc(); } catch (e) { msg.textContent = e.message; } };
+        card.append(btn);
+      }
+      grid.append(card);
+    }
+    box.append(grid);
+  } else {
+    box.append($("h3", {text: b.approved ? "Your brand files (approved at G-BRAND)" : "Your logo and brand files, then Approve G-BRAND on the canvas"}));
+    const chosen = (b.choice || {}).location || "";
+    // the last check made here, while it is still the location in use: its files and previews are newer than the stage's
+    const r = !b.approved && memo.report && memo.report.location === chosen && !memo.report.problems.length ? memo.report : b;
+    for (const p of r.previews || []) box.append($("img", {src: p.src, alt: p.name, class: "brandpreview"}));
+    if (r.files && r.files.length) box.append($("p", {class: "meta", text: r.files.map(f => f.name).join(", ")}));
+    if (!b.approved) {
+      const id = "brandloc";
+      box.append($("label", {for: id, text: "Folder or file with your logo, icons, fonts or brand guide"}));
+      const input = $("input", {id, type: "text", value: memo.typed !== null ? memo.typed : chosen || b.brand_location || ""});
+      input.oninput = () => { memo.typed = input.value; };
+      const btn = $("button", {type: "button", text: "Check and use these files"});
+      btn.onclick = async () => {
+        const location = input.value.trim(), forKey = shown;
+        memo.typed = input.value;
+        try { const res = await post("/api/brand/location", {location});
+              if (memo !== brandState) return;  // another run was opened meanwhile
+              memo.report = {...res, location};
+              memo.msg = res.problems.length ? "Problems: " + res.problems.join("; ") : `${res.files.length} file(s) checked; approve G-BRAND to commit them.`;
+              if (!res.problems.length) { memo.typed = null; if (shown === forKey) { shown = ""; renderDoc(); } return; }  // show the new files
+        } catch (e) { if (memo !== brandState) return; memo.msg = e.message; }
+        msg.textContent = memo.msg;  // a failed check keeps the typed path and its message: nothing is re-rendered
+      };
+      box.append(input, btn);
+    }
+    if (r === b && !chosen && (b.problems || []).length) msg.textContent = "Problems: " + b.problems.join("; ");
+    if (memo.msg && !b.approved) msg.textContent = memo.msg;
+  }
+  box.append(msg);
+  doc.append(box);
+}
+let renderSeq = 0;  // the latest renderDoc: an earlier one still awaiting a fetch stops instead of mixing into the new document
 async function renderDoc() {
   const s = data.sections.find(x => x.id === selected) || data.sections[0];
   const key = s.id + "\u0000" + s.markdown;
   if (key === shown) return;
   shown = key;
+  const seq = ++renderSeq;
   const doc = document.getElementById("doc"); doc.innerHTML = "";
   const head = $("div", {class: "head"}, $("span", {text: s.title}));
   if (s.gate) head.append($("span", {text: "gate " + s.gate}));
   head.append($("span", {text: s.status || ""}));
   if (s.usage) head.append($("span", {text: `${s.usage.calls} calls · ${s.usage.input.toLocaleString()} in / ${s.usage.output.toLocaleString()} out · $${s.usage.cost.toFixed(2)}`}));
   doc.append(head);
+  if (s.id === "S3c") { await brandChooser(doc, seq); if (seq !== renderSeq) return; }  // another section was opened meanwhile
   const body = $("div");
   if (canRender) {
     body.innerHTML = DOMPurify.sanitize(marked.parse(s.markdown));  // agent text: sanitised before it is shown

@@ -2,12 +2,18 @@
 W6 CI/CD (GitHub Actions), then apply with a smoke test and rollback.
 
     S16 G-DELIVERY  the merged code must be in `development`; the person picks scope: both · infra · cicd · skip
-    S17 W5 Infra    Terraform under infra/ on branch infra/<name>; checks T01–T07; fmt, init, validate, plan
-                    (tflint / checkov when installed); a plan that deletes or replaces resources opens E6
-    S18 W6 CI/CD    workflows under .github/workflows/ on branch cicd/<name>; checks C01–C08; actionlint when installed
+                    (only infra · skip when the repository layout does not allow CI/CD workflows, e.g. modular-monorepo)
+    S17 W5 Infra    Terraform in the layout's Terraform folder (release.infra_dir; python-web-v1: infra/) on branch
+                    infra/<name>; checks T01–T07; fmt, init, validate, plan (tflint / checkov when installed); a plan
+                    that deletes or replaces resources opens E6
+    S18 W6 CI/CD    workflows under .github/workflows/ on branch cicd/<name>; checks C01–C08; actionlint when installed;
+                    never offered, and nothing under .github/ written, when the layout's release.workflows is false
     S19 G-APPLY     the person approves the apply
     S19b            terraform apply of the approved commit, smoke test; on failure roll back to the last applied
                     commit, or remove the new resources when nothing was applied before
+
+The repository layout comes from the approved architecture (platform_core.layout.run_layout); the packaging files the agents
+are shown (Dockerfile, compose file, .env.example, requirements) are the layout's (governance.layout.packaging).
 
 Honesty rules: nothing is applied before G-APPLY; a missing tool is reported as not_run, never faked; Terraform state
 stays outside the repository; secret values come from the project's `.env` into a temporary *.auto.tfvars.json that is
@@ -25,12 +31,15 @@ from typing import Any
 
 import yaml
 
-from governance.cicd_checks import check_workflows
+from governance import layout as L
+from governance.cicd_checks import WORKFLOWS_DIR, check_workflows, workflows_allowed
 from governance.git_naming import topic_branch
 from governance.infra_checks import check_terraform, destructive_changes, hcl_blocks, plan_summary
+from governance.infra_checks import infra_dir as layout_infra_dir
 from governance.urs_checks import failures
 
 from ..gates import GateDecision, GateRequest, GateService
+from ..layout import run_layout
 from ..runstore import RunStore
 from ..scheduler import RunPlan, TaskContext, TaskOutcome
 from ..skills import SkillCatalog
@@ -68,9 +77,28 @@ def load_config(path: Path = CONFIG) -> dict[str, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-def in_scope(scope: str, stage: str) -> bool:
+def in_scope(scope: str, stage: str, workflows: bool = True) -> bool:
+    """The stage runs for this scope (CI/CD never runs when the layout does not allow workflows)."""
     need = NEEDS.get(stage)
+    if need == "cicd" and not workflows:
+        return False
     return need is None or scope == "both" or scope == need
+
+
+def offered_scopes(layout: dict[str, Any]) -> tuple[str, ...]:
+    """The scopes G-DELIVERY offers: all of them, or only infra and skip when the layout does not allow CI/CD workflows."""
+    return SCOPES if workflows_allowed(layout) else tuple(s for s in SCOPES if s not in ("both", "cicd"))
+
+
+def no_workflows(layout: dict[str, Any]) -> str:
+    return (f"CI/CD is not offered: the repository layout {layout.get('name', '')} does not allow workflows "
+            "(agents never change .github/ there)")
+
+
+def repo_root_from(folder: str) -> str:
+    """The repository root seen from a repo-relative folder: infra/ -> .., infra/terraform/envs/local/ -> ../../../.."""
+    depth = len([p for p in folder.split("/") if p])
+    return "/".join([".."] * depth) or "."
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -104,9 +132,16 @@ class ReleaseGates:
     config/delivery.yaml, local). Asked again without a valid scope or with a target that is not available. Gates of
     stages outside the scope are approved by the platform without asking (recorded by the RecordingGates around this)."""
 
-    def __init__(self, inner: GateService, store: RunStore, max_asks: int = 3, config: dict[str, Any] | None = None):
+    def __init__(self, inner: GateService, store: RunStore, max_asks: int = 3, config: dict[str, Any] | None = None,
+                 layout: dict[str, Any] | None = None):
         self._inner, self._store, self._max_asks = inner, store, max_asks
         self._cfg = config or load_config()
+        self._layout = layout
+
+    @property
+    def layout(self) -> dict[str, Any]:
+        """The run's repository layout: the one given, else the approved architecture's (run_layout)."""
+        return self._layout if self._layout is not None else run_layout(self._store)
 
     def scope(self) -> str:
         try:
@@ -115,15 +150,19 @@ class ReleaseGates:
             return "both"
 
     async def request(self, req: GateRequest) -> GateDecision:
+        layout = self.layout
+        workflows = workflows_allowed(layout)
         if req.gate == "G-DELIVERY":
             default = default_target(self._cfg)
+            scopes = offered_scopes(layout)
             offered = {t: (self._cfg.get("targets") or {}).get(t, {}) for t in TARGETS}
             lines = [f"  {t}: {o.get('label', t)}" + ("" if not target_problem(self._cfg, t) else f" (not available: {o.get('reason', '')})")
                      for t, o in offered.items()]
-            note = ("\nChoose scope: both · infra · cicd · skip (decision.data.scope)."
-                    f"\nChoose target: local · cloud (decision.data.target; blank = {default}).\n" + "\n".join(lines))
-            data = {**req.data, "scopes": SCOPES, "targets": TARGETS, "default_target": default,
-                    "available_targets": [t for t in TARGETS if not target_problem(self._cfg, t)]}
+            note = (f"\nChoose scope: {' · '.join(scopes)} (decision.data.scope)." + ("" if workflows else f" {no_workflows(layout)}.")
+                    + f"\nChoose target: local · cloud (decision.data.target; blank = {default}).\n" + "\n".join(lines))
+            data = {**req.data, "scopes": scopes, "targets": TARGETS, "default_target": default,
+                    "available_targets": [t for t in TARGETS if not target_problem(self._cfg, t)],
+                    "infra_dir": layout_infra_dir(layout), "workflows": workflows}
             current = GateRequest(req.gate, req.stage, req.round, req.summary + note, req.artifacts, req.allowed, data)
             decision = None
             for _ in range(self._max_asks):
@@ -131,7 +170,10 @@ class ReleaseGates:
                 if decision.decision != "approve":
                     return decision
                 target = str(decision.data.get("target") or "").strip() or default
-                problems = [] if decision.data.get("scope") in SCOPES else ["a valid scope"]
+                scope = decision.data.get("scope")
+                problems = [] if scope in scopes else [
+                    f"a valid scope ({scope} needs CI/CD; {no_workflows(layout)}; choose {' or '.join(scopes)})" if scope in SCOPES
+                    else "a valid scope"]
                 if decision.data.get("scope") != "skip" and (why := target_problem(self._cfg, target)):
                     problems.append(f"a target that is available ({why})")
                 if not problems:
@@ -142,16 +184,20 @@ class ReleaseGates:
                                       req.artifacts, req.allowed, data)
             return GateDecision("request_changes", reviewer=decision.reviewer if decision else "unknown",
                                 comment="no valid delivery scope and target given")
-        if req.stage and not in_scope(self.scope(), req.stage):
-            return GateDecision("approve", reviewer="platform", comment=f"skipped at G-DELIVERY (scope={self.scope()})")
+        if req.stage and not in_scope(self.scope(), req.stage, workflows):
+            not_offered = NEEDS.get(req.stage) == "cicd" and not workflows
+            reason = no_workflows(layout) if not_offered else f"skipped at G-DELIVERY (scope={self.scope()})"
+            return GateDecision("approve", reviewer="platform", comment=reason)
         return await self._inner.request(req)
 
 
 class Release(SkillRunner):
     def __init__(self, caller: AgentCaller, store: RunStore, workspace: Workspace, gates: GateService,
                  catalog: SkillCatalog | None = None, runner: Runner = default_runner, http_get: HttpGet = http_status,
-                 config: dict[str, Any] | None = None, push: bool = False, max_attempts: int = 2):
+                 config: dict[str, Any] | None = None, push: bool = False, max_attempts: int = 2,
+                 layout: dict[str, Any] | None = None):
         super().__init__(caller, catalog)
+        self._layout = layout
         self.store, self.ws, self.gates, self.runner, self.http_get, self.push = store, workspace, gates, runner, http_get, push
         self.cfg = config or load_config()
         self.max_attempts = max_attempts
@@ -165,6 +211,24 @@ class Release(SkillRunner):
 
     # ---- helpers -----------------------------------------------------------------------------
 
+    @property
+    def layout(self) -> dict[str, Any]:
+        """The run's repository layout: the one given, else the approved architecture's (run_layout)."""
+        return self._layout if self._layout is not None else run_layout(self.store)
+
+    @property
+    def infra_dir(self) -> str:
+        """The Terraform folder in the repository, ending in "/" (layout release.infra_dir; python-web-v1: infra/)."""
+        return layout_infra_dir(self.layout)
+
+    @property
+    def workflows(self) -> bool:
+        """The layout lets agents write CI/CD workflows (release.workflows; modular-monorepo: no)."""
+        return workflows_allowed(self.layout)
+
+    def _infra_path(self, root: Path) -> Path:
+        return root / self.infra_dir.rstrip("/")
+
     def _artifact(self, name: str, default: Any = None) -> Any:
         try:
             return self.store.read_artifact(name)
@@ -175,11 +239,16 @@ class Release(SkillRunner):
         return self._artifact("delivery_scope", {"scope": "both"})["scope"]
 
     def _skipped(self, stage: str) -> TaskOutcome | None:
-        if in_scope(self.scope(), stage):
+        if in_scope(self.scope(), stage, self.workflows):
             return None
+        if NEEDS.get(stage) == "cicd" and not self.workflows:
+            return TaskOutcome(summary=no_workflows(self.layout))
         return TaskOutcome(summary=f"skipped at G-DELIVERY (scope={self.scope()})")
 
-    def _show(self, path: str) -> str:
+    def _show(self, path: str | None) -> str:
+        """A file's content on the integration branch ("" when the layout has no such file)."""
+        if not path:
+            return ""
         return self.ws.git("show", f"{self.ws.rules.integration}:{path}", check=False)
 
     @staticmethod
@@ -250,11 +319,13 @@ class Release(SkillRunner):
         arch = self._artifact("architecture_approved", {"deployment": {"services": []}})
         services = ", ".join(s["name"] for s in arch["deployment"]["services"]) or "none"
         info = {"integration_head": self.ws.head(integration), "services": services, "infra_branch": self.infra_branch,
-                "cicd_branch": self.cicd_branch, "default_target": default_target(self.cfg)}
+                "cicd_branch": self.cicd_branch, "default_target": default_target(self.cfg), "layout": self.layout.get("name"),
+                "infra_dir": self.infra_dir, "workflows": self.workflows, "scopes": list(offered_scopes(self.layout)),
+                "packaging": L.packaging(self.layout)}
+        cicd = f"CI/CD: GitHub Actions ({self.cicd_branch})" if self.workflows else no_workflows(self.layout)
         return TaskOutcome(artifacts={"release_context": info}, summary=(
-            f"{integration} at {info['integration_head'][:8]}; infra: Terraform for {services} "
-            f"({self.infra_branch}); CI/CD: GitHub Actions ({self.cicd_branch}); deployment target: {default_target(self.cfg)} unless "
-            "you choose otherwise"))
+            f"{integration} at {info['integration_head'][:8]}; infra: Terraform for {services} in {self.infra_dir} "
+            f"({self.infra_branch}); {cicd}; deployment target: {default_target(self.cfg)} unless you choose otherwise"))
 
     @property
     def target(self) -> str:
@@ -281,23 +352,27 @@ class Release(SkillRunner):
         if not ok:
             raise StageFailed(f"E4: planning against local Docker needs a running Docker engine ({why}). Start Docker Desktop and re-run.")
         arch = self._artifact("architecture_approved")
+        folder, pk = self.infra_dir, L.packaging(self.layout)
+        shown = {"name": self.layout.get("name"), "infra_dir": folder, "repo_root_from_infra_dir": repo_root_from(folder),
+                 "dockerfile": pk.get("dockerfile", ""), "compose": pk.get("compose", ""), "env_example": pk.get("env_example", "")}
         context = json.dumps({"deployment": arch["deployment"], "components": [{k: c[k] for k in ("id", "name", "kind")} for c in arch["components"]],
-                              "stack": arch["stack"], "dockerfile": self._show("Dockerfile"), "compose_yaml": self._show("compose.yaml"),
-                              "env_example": self._show(".env.example"), "file_scope": ["infra/**"]}, ensure_ascii=False)
+                              "stack": arch["stack"], "dockerfile": self._show(pk.get("dockerfile")),
+                              "compose_yaml": self._show(pk.get("compose")), "env_example": self._show(pk.get("env_example")),
+                              "file_scope": [f"{folder}**"], "layout": shown}, ensure_ascii=False)
         calls: list[str] = []
         cost, problems, e6 = 0.0, ctx.feedback, None
         for attempt in range(1, self.max_attempts + 1):
             user = f"<context>\n{context}\n</context>" + (f"\n\n<review_feedback>\n{problems}\n</review_feedback>" if problems else "")
             bundle, c = await self.run_skill(INFRA, "terraform-authoring", user, ctx.run_id, calls)
             cost += c
-            failed = failures(check_terraform(bundle, arch["deployment"], self.target))
+            failed = failures(check_terraform(bundle, arch["deployment"], self.target, self.layout))
             if failed:
                 problems = "The automated infra checks failed:\n- " + "\n- ".join(failed)
                 continue
             wt = self.ws.branch_worktree(self.infra_branch, self.ws.rules.integration, ctx.task.id)
-            infra_dir = wt.path / "infra"
+            infra_dir = self._infra_path(wt.path)
             try:
-                self._write(wt.path, [*bundle["files"], {"path": "infra/.gitignore", "content": INFRA_GITIGNORE}])
+                self._write(wt.path, [*bundle["files"], {"path": f"{folder}.gitignore", "content": INFRA_GITIGNORE}])
                 steps: dict[str, Any] = {}
                 fmt = self._tf(["fmt", "-recursive", "-no-color"], infra_dir, "validate")
                 steps["fmt"] = "ok" if fmt.code == 0 else f"failed: {fmt.stderr[:300]}"
@@ -347,7 +422,7 @@ class Release(SkillRunner):
             summary = plan_summary(plan_json)
             info = {"branch": self.infra_branch, "commit": commit, "files": [f["path"] for f in files], "steps": steps, "plan": summary,
                     "planned_with_placeholders": placeholders, "destructive": destructive, "e6": e6, "attempts": attempt, "calls": calls,
-                    "state_file": str(self.state_file), "target": self.target}
+                    "state_file": str(self.state_file), "target": self.target, "infra_dir": folder}
             self.store.write_artifact("infra", info)
             return TaskOutcome(cost_usd=round(cost, 6), artifacts={"infra": info}, summary=(
                 f"target {self.target}; plan: {summary['create']} to create, {summary['update']} to update, {summary['replace']} to replace, "
@@ -362,15 +437,20 @@ class Release(SkillRunner):
             return skipped
         integration = self.cfg.get("cicd", {}).get("integration_branch", self.ws.rules.integration)
         files_on_dev = self.ws.git("ls-tree", "-r", "--name-only", self.ws.rules.integration).splitlines()
-        context = json.dumps({"files": files_on_dev[:400], "dockerfile": self._show("Dockerfile"), "requirements_txt": self._show("requirements.txt"),
-                              "integration_branch": integration, "file_scope": [".github/workflows/**"]}, ensure_ascii=False)
+        pk = L.packaging(self.layout)
+        setup = L.pytest_setup(self.layout, self._artifact("architecture_approved"))  # tests, pythonpath, coverage folders
+        shown = {"name": self.layout.get("name"), "workflows_dir": WORKFLOWS_DIR, "dockerfile": pk.get("dockerfile", ""),
+                 "requirements": pk.get("requirements", ""), **setup}
+        context = json.dumps({"files": files_on_dev[:400], "dockerfile": self._show(pk.get("dockerfile")),
+                              "requirements_txt": self._show(pk.get("requirements")), "integration_branch": integration,
+                              "file_scope": [f"{WORKFLOWS_DIR}**"], "layout": shown}, ensure_ascii=False)
         calls: list[str] = []
         cost, problems = 0.0, ctx.feedback
         for attempt in range(1, self.max_attempts + 1):
             user = f"<context>\n{context}\n</context>" + (f"\n\n<review_feedback>\n{problems}\n</review_feedback>" if problems else "")
             bundle, c = await self.run_skill(CICD, "github-actions-authoring", user, ctx.run_id, calls)
             cost += c
-            failed = failures(check_workflows(bundle, integration))
+            failed = failures(check_workflows(bundle, integration, self.layout))
             if failed:
                 problems = "The automated CI/CD checks failed:\n- " + "\n- ".join(failed)
                 continue
@@ -424,9 +504,9 @@ class Release(SkillRunner):
 
     def _apply_commit(self, commit: str, label: str) -> tuple[Any, Path]:
         path = self.ws.checkout_worktree(commit, label)
-        infra_dir = path / "infra"
+        infra_dir = self._infra_path(path)
         if not infra_dir.is_dir():
-            return CommandResult(1, "", f"commit {commit[:8]} has no infra/ folder"), path
+            return CommandResult(1, "", f"commit {commit[:8]} has no {self.infra_dir} folder"), path
         init = self._init(infra_dir)
         if init.code != 0:
             return init, path
@@ -466,9 +546,10 @@ class Release(SkillRunner):
             return f"rolled back to {previous['commit'][:8]}" if res.code == 0 else f"rollback to {previous['commit'][:8]} failed: {res.stderr[-300:]}"
         path = self.ws.checkout_worktree(self.store.read_artifact("infra")["commit"], f"rollback-{self.name}")
         try:
-            tfvars, _ = self._tfvars(path / "infra", placeholders=True)
-            self._init(path / "infra")
-            res = self._tf(["destroy", "-input=false", "-auto-approve", "-no-color"], path / "infra", "apply")
+            infra_dir = self._infra_path(path)
+            tfvars, _ = self._tfvars(infra_dir, placeholders=True)
+            self._init(infra_dir)
+            res = self._tf(["destroy", "-input=false", "-auto-approve", "-no-color"], infra_dir, "apply")
             tfvars.unlink(missing_ok=True)
         finally:
             self.ws.git("worktree", "remove", "--force", str(path), check=False)
@@ -483,7 +564,7 @@ class Release(SkillRunner):
         infra = self.store.read_artifact("infra")
         res, path = self._apply_commit(infra["commit"], f"apply-{self.name}")
         try:
-            url = self._app_url(path / "infra") if res.code == 0 else ""
+            url = self._app_url(self._infra_path(path)) if res.code == 0 else ""
         finally:
             self.ws.git("worktree", "remove", "--force", str(path), check=False)
         status = await self._smoke(url) if res.code == 0 else 0
@@ -510,13 +591,15 @@ class Release(SkillRunner):
         return route
 
     def on_stage_approved(self, stage: str, decision: GateDecision | None) -> None:
-        if not in_scope(self.scope(), stage) or (decision and decision.reviewer == "platform"):
+        if not in_scope(self.scope(), stage, self.workflows) or (decision and decision.reviewer == "platform"):
             return
         docs = self.store.path / "docs"
         docs.mkdir(exist_ok=True)
         if stage == "S17":
             i = self.store.read_artifact("infra")
-            body = (f"# Infra\n\nBranch `{i['branch']}` at {i['commit'][:8]}; Terraform Docker provider, local state at `{i['state_file']}`.\n\n"
+            folder = i.get("infra_dir") or self.infra_dir
+            body = (f"# Infra\n\nBranch `{i['branch']}` at {i['commit'][:8]}; Terraform Docker provider in `{folder}`, "
+                    f"local state at `{i['state_file']}`.\n\n"
                     f"Plan: {i['plan']}\n\nChecks: fmt {i['steps']['fmt']}, validate {i['steps']['validate']}, "
                     f"tflint {i['steps']['tflint']['status']}, checkov {i['steps']['checkov']['status']}\n"
                     + (f"\nE6 accepted by {i['e6']['accepted_by']}: {i['e6']['reason']}\n" if i.get("e6") else ""))
@@ -536,7 +619,7 @@ async def run_release_phase(release: Release, reviewer: GateService, store: RunS
 
     state = store.load_state()
     plan = release_plan(store.run_id, state.get("work_type", "new_development"), release.ws.topic, budget_usd)
-    gates = RecordingGates(ReleaseGates(reviewer, store, config=release.cfg), store)
+    gates = RecordingGates(ReleaseGates(reviewer, store, config=release.cfg, layout=release.layout), store)
     release.gates = gates  # E6 goes through the same recorded gate service
     from platform_core.run_control import stop_requested_for
 

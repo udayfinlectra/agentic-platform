@@ -8,6 +8,9 @@ C05 no keys       credentials only as ${{ secrets.NAME }}; no literal keys, no `
 C06 no deploy     workflows build and check; they do not deploy or publish (no terraform apply, docker push, ssh, kubectl)
 C07 pinned        every `uses:` names a version tag or commit SHA (not a branch, not missing)
 C08 permissions   top-level `permissions:` is least privilege (no write-all); no pull_request_target
+
+A repository layout whose release.workflows is false (modular-monorepo: agents never change .github/) gets no workflows at
+all: workflows_allowed(layout) is False and check_workflows fails C01 for any bundle.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from typing import Any
 
 import yaml
 
+from . import layout as L
 from .code_checks import check_bundle
 from .urs_checks import CheckResult, failures
 
@@ -27,6 +31,7 @@ NEEDS = {
     "security scan": re.compile(r"\b(bandit|gitleaks|trivy|semgrep|pip-audit|codeql)\b"),
 }
 DEPLOY = re.compile(r"terraform\s+apply|docker\s+push|\bpush:\s*true\b|\bssh\s|kubectl\s+apply|helm\s+(upgrade|install)")
+WORKFLOWS_DIR = ".github/workflows/"  # where GitHub reads workflows; not a layout choice, but a layout may forbid it
 SECRET_LITERAL = re.compile(r"(?i)(password|token|secret|api[_-]?key)\s*:\s*['\"]?(?!\$\{\{)[A-Za-z0-9_\-]{8,}")
 
 
@@ -42,8 +47,19 @@ def _steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
     return [s for job in (doc.get("jobs") or {}).values() if isinstance(job, dict) for s in job.get("steps", []) if isinstance(s, dict)]
 
 
-def check_workflows(bundle: dict[str, Any], integration_branch: str = "development") -> list[CheckResult]:
-    base = check_bundle(bundle, [".github/workflows/**"])
+def workflows_allowed(layout: dict[str, Any] | None = None) -> bool:
+    """Whether agents may write CI/CD workflows in a repository with this layout (release.workflows; no layout, or one
+    without it: the default profile's)."""
+    spec = (layout or {}).get("release") or {}
+    return bool(spec["workflows"] if "workflows" in spec else L.load_profile(L.DEFAULT)["release"]["workflows"])
+
+
+def check_workflows(bundle: dict[str, Any], integration_branch: str = "development",
+                    layout: dict[str, Any] | None = None) -> list[CheckResult]:
+    if not workflows_allowed(layout):
+        name = (layout or {}).get("name", "")
+        return [_r("C01", "bundle", [f"the repository layout {name} does not allow CI/CD workflows: agents never change .github/ there"])]
+    base = check_bundle(bundle, [f"{WORKFLOWS_DIR}**"])
     results = [_r("C01", "bundle", failures(base))]
     if not base[0].ok:
         return results

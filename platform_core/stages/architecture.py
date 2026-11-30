@@ -60,18 +60,32 @@ def openapi_document(arch: dict[str, Any], title: str) -> dict[str, Any]:
 
 class ArchitectureStage(SkillRunner):
     def __init__(self, caller: AgentCaller, catalog: SkillCatalog | None = None, max_attempts: int = 2,
-                 stack: dict[str, Any] | None = None):
+                 stack: dict[str, Any] | None = None, layout: dict[str, Any] | None = None):
         super().__init__(caller, catalog)
         self._max_attempts = max_attempts
         self._fixed_stack = stack
+        self._fixed_layout = layout
 
     @property
     def stack(self) -> dict[str, Any]:
         """Read when the architect designs (not when the stage is created), so a stack edited at G-STACK is used."""
         return self._fixed_stack or load_stack()
 
+    @property
+    def layout(self) -> dict[str, Any]:
+        """The run's repository layout (resolved when the run started), else the platform default."""
+        if self._fixed_layout is not None:
+            return self._fixed_layout
+        from ..layout import current_layout
+
+        return current_layout()
+
     def _base(self, urs, req, feedback, current=None) -> str:
-        text = (f"<approved_stack>\n{yaml.safe_dump(self.stack, sort_keys=False)}</approved_stack>\n\n"
+        from governance.layout import prompt_block
+
+        stack = {k: v for k, v in self.stack.items() if k != "module_roots"}  # the layout below says where code goes
+        text = (f"<approved_stack>\n{yaml.safe_dump(stack, sort_keys=False)}</approved_stack>\n\n"
+                f"<repository_layout>\n{prompt_block(self.layout)}\n</repository_layout>\n\n"
                 f"<approved_urs_summary>\n{json.dumps({'title': urs['title'], 'actors': urs['actors']}, ensure_ascii=False)}\n"
                 f"</approved_urs_summary>\n\n<approved_requirements>\n{json.dumps(req, ensure_ascii=False, indent=1)}\n"
                 f"</approved_requirements>")
@@ -96,6 +110,7 @@ class ArchitectureStage(SkillRunner):
             "stack": self.stack,
             "components": solution["components"],
             "app_entry": solution["app_entry"],
+            "layout": self.layout,
             "data_model": data["entities"],
             "endpoints": [{"id": f"EP-{i:03d}", **ep} for i, ep in enumerate(api["endpoints"], 1)],
             "threats": [{"id": f"THR-{i:03d}", **t, "test_id": f"SEC-TEST-{i:03d}"} for i, t in enumerate(security["threats"], 1)],

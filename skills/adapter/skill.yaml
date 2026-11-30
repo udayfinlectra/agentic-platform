@@ -1,6 +1,6 @@
 name: adapter
-version: 1.0.0
+version: 1.1.0
 output_contract: code_bundle
 tools: [git.commit]
-file_scope: backend/app/integrations/**, tests/**
+file_scope: task_context.layout.code, task_context.layout.contract_tests
 evals: evals/skills/adapter/

@@ -9,6 +9,8 @@ run from the repository folder (`D:\GIT\agentic-platform`).
 | Set up a new machine | [1. One-time setup](#1-one-time-setup) |
 | Start Langflow and the Approval Inbox | [2. Start the services](#2-start-the-services) |
 | Build something from the Langflow GUI | [3. Run the delivery pipeline](#3-run-the-delivery-pipeline-in-langflow) |
+| Give the product a logo and brand (generated concepts or your own files) | [3.7 G-BRAND: logo and brand](#37-g-brand-logo-and-brand) |
+| Build into a repository with its own folder structure (e.g. a modular monorepo) | [3.9 Repository layout profiles](#39-repository-layout-profiles) |
 | Fix a bug | [5. Bug fixes and hot fixes](#5-bug-fixes-and-hot-fixes) |
 | Use the terminal instead of the GUI | [7. Command-line equivalents](#7-command-line-equivalents) |
 | See what a run is doing | [8. Where to see execution](#8-where-to-see-execution) |
@@ -155,8 +157,8 @@ there), to edit the stack and skills at G-STACK, and to follow tokens and cost i
 Open **agentic-delivery-pipeline**. The canvas runs:
 
 Chat Input (the need) → **Run Settings** → **P Prerequisites** → S1 Intake → **G-INTAKE** → S2 URS → **G-URS** → S3 Requirements
-→ **G-REQ** → S3b Stack & skills → **G-STACK** → S4 Architecture → **G-ARCH** → S5 Plan → **G-PLAN** → Build → Deliver →
-**G-MERGE** → Release → Run Summary
+→ **G-REQ** → S3b Stack & skills → **G-STACK** → S3c Logo & brand → **G-BRAND** → S4 Architecture → **G-ARCH** → S5 Plan →
+**G-PLAN** → Build → Deliver → **G-MERGE** → Release → Run Summary
 
 Each **G-…** node is a gate: the run pauses there until a person decides.
 
@@ -171,6 +173,9 @@ lock button in the canvas toolbar) first.
 | Run ID | Leave empty for a new run (an ID like `run-20261128-101500` is made). To continue a run after Request Changes or Stop, enter the same Run ID. |
 | Work type | `new_development` (default), `enhancement`, `bug_fix` or `hot_fix` (use the bug-fix flow for the last two). |
 | Repository | The target project folder, for example `D:\GIT\leave-app`, created for new development. Left empty for new development, the app is created in `runs\<run-id>\app` (Run Settings says so). An enhancement, bug fix or hot fix changes an existing product, so the run stops at once until it is set. When you continue a run with the field empty, the repository it already used is kept. |
+| Repository layout | Where the code, tests, packaging files and documents go in that repository: **Auto** (default: the repository's own `.agentic/layout.yaml`, else detected from its folders, else the platform default), **Platform default** (`backend/app/`, `frontend/`, `tests/`) or **Modular monorepo** (`modules/<m>/src/<m>/`, `apps/api`, `apps/web/features`). The repository's own layout file always wins. A continuing run keeps the layout it started with. See [3.9](#39-repository-layout-profiles). |
+| Logo and brand | **None** (default: S3c passes through, no logo files), **Auto: generate 4 concepts to choose from** (the brand designer makes 4 logo and brand concepts; you choose one on the run page) or **Manual: use my logo files** (your own files). See [3.7](#37-g-brand-logo-and-brand). |
+| Brand files location | Manual only: the folder (or one file) with your logo, icons, fonts or brand guide, for example `D:\Brand\acme`. You can leave it empty and enter it on the run page at G-BRAND instead. |
 | Build budget (USD) | The spending limit for the build phase (default 10). |
 | Prerequisites setup | *Check only* (default), *Auto install* or *Manual steps*, as in [1.3](#13-prerequisites). The run stops at P only when a design item is missing; later-phase items are listed for later. |
 | Application type, domain, compliance and stack | See below. |
@@ -233,7 +238,7 @@ A new run applies these choices. A run you continue keeps what was chosen or edi
 
 | When | What you see |
 |---|---|
-| Run Settings | New or continuing run, the run folder, the chosen domain and stack, any experimental choices, the overall progress bar and the **run plan** (every stage, its gate and its status). A continuing run also shows the lineage and the tokens and cost table. |
+| Run Settings | New or continuing run, the run folder, the **repository layout** and why it was chosen (for example "Repository layout: modular-monorepo (detected in the repository (modules/\*/src/, apps/api/src/)) — backend: modules/{module}/src/{package}/; …"), the chosen domain and stack, any experimental choices, the overall progress bar and the **run plan** (every stage, its gate and its status). A continuing run also shows the lineage and the tokens and cost table. |
 | P Prerequisites | How many items are in place and which are missing; with *Auto install*, each install as it happens; with *Manual steps*, the commands. |
 | Each stage | "running…" with the overall progress bar, then a **progress bar per agent call** (for example `S2 URS ▓▓▓▓▓▓░░░░ 60% · urs-writing done`, "attempt 2" on a retry), then the **stage output** as a readable document (intake, URS table, requirements, stack and skills, architecture, the complete build plan) with the stage's tokens. |
 | After each approval | The **lineage**: which approved output came from which stage, its fingerprint, what it was built on, and who approved it, in which round and when. |
@@ -279,7 +284,62 @@ them in the Approval Inbox → **Stack & skills** (`http://127.0.0.1:7870/skills
 Every change is logged in `runs/<run-id>/overrides/edits.jsonl`. When you approve G-STACK, what you approved is frozen
 (`stack_and_skills_approved`, `docs/stack-and-skills.md` in the run folder) and the architect and every later agent use it.
 
-### 3.7 From Build on
+The page and the S3b document also show the run's **repository layout** (its name, where it came from and the code folder of
+each kind of component). It is read only here: it was decided when the run started ([3.9](#39-repository-layout-profiles)).
+
+### 3.7 G-BRAND: logo and brand
+
+S3c Logo & brand runs after G-STACK and before the architecture. What it does depends on Run Settings → **Logo and brand**:
+
+| Setting | S3c | At G-BRAND |
+|---|---|---|
+| **None** (default) | passes through; nothing is made or committed | nothing to decide; the run goes on to S4 |
+| **Auto** | the brand designer (A22, skill `brand-identity`) makes **4 concepts**, each with a logo (mark and wordmark), a mark, a favicon (all SVG), a color palette, two fonts and a tagline. Automated checks (safe SVG, sizes, square mark and favicon, text contrast of at least 4.5:1, four different concepts) send the concepts back with the problems if they fail (then E2). | choose one concept on the run page, then Approve |
+| **Manual** | your own files from **Brand files location** are checked and listed with previews | check the files (or enter another location on the run page), then Approve |
+
+**Auto: choose, then approve.**
+
+1. Open the run page (**Full output with diagrams** under the S3c result) → **Outputs** → **S3c Logo & brand**. Each of the 4
+   concepts is shown with its logo, mark, favicon, palette and tagline, and a **Choose** button.
+2. Click **Choose** on the concept you want. It is marked *Chosen* (you can change your mind until you approve).
+3. Approve **G-BRAND** on the canvas (Playground card). Approving without a choice is refused with "G-BRAND: no concept chosen";
+   choose one, run the flow again with the same Run ID and approve.
+
+**Request Changes** with a comment (for example "warmer colors, no gradients") designs **4 new concepts** with your comment.
+The earlier choice is cleared, because concept 2 of the new set is not the concept 2 you picked: choose again before you approve.
+
+**Manual: your own files.** Enter the folder (or one file) in Run Settings → **Brand files location**, or in the location box on
+the run page (Outputs → S3c Logo & brand), where the files are checked at once; a location entered there wins over Run
+Settings. A folder is searched with its subfolders. The checks:
+
+| Check | Rule |
+|---|---|
+| Types | images (`svg`, `png`, `jpg`, `jpeg`, `webp`, `gif`, `ico`), fonts (`ttf`, `otf`, `woff`, `woff2`) and documents (`pdf`, `md`, `txt`); at least one image |
+| Sizes | at most 5 MB per file and 25 MB together |
+| Safe SVG | well-formed, with a `viewBox`; no scripts, event handlers, external links or stylesheets, embedded HTML or entity declarations |
+| Hidden files and links | files and folders whose name starts with `.` and symbolic links are not taken |
+| Limits | a location with more than 200 files (for example a whole drive or home folder) is refused as "location too large"; pick the brand folder itself |
+
+Problems are listed on the run page and on the card; fix the files or enter another location. Approving G-BRAND while the
+location is empty or has problems is refused with the reason. Documents (`pdf`, `md`, `txt`) are listed separately: they are
+committed into the brand folder too, which a web app may serve publicly, so check they hold nothing private. When you approve
+G-BRAND, the checked files are copied into the run folder (`runs/<run-id>/brand/`), and Build commits that copy, so later
+changes in your folder do not change what is committed.
+
+**Where the brand goes.** On approval the choice is recorded (`brand_approved`, and `docs/brand.md` in the run folder). At the
+start of Build the files are committed on the topic branch into the layout's brand folder:
+
+| Layout | Brand folder |
+|---|---|
+| Platform default (`python-web-v1`) | `frontend/brand/` |
+| Modular monorepo (`modular-monorepo`) | `apps/web/public/brand/` |
+
+Auto commits `logo.svg`, `logo-mark.svg`, `favicon.svg`, `tokens.css` (the palette and fonts as CSS variables), `brand.md` and
+`brand.json`; Manual commits your checked files. The UX (S6) and UI (S9) agents are then given the palette, the fonts, the
+tagline and the paths of the logo files, so the screens use them. If the files could not be committed (for example the
+repository had uncommitted changes), the agents are not told about them. Details: [stages/brand.md](stages/brand.md).
+
+### 3.8 From Build on
 
 1. Docker Desktop must be running from Deliver on. The code goes to the **Repository** from Run Settings, or for new
    development without one to a new folder `D:\GIT\agentic-apps\<run-id>` next to the platform (set `AGENTIC_APPS_DIR` in `.env`
@@ -309,6 +369,74 @@ Every change is logged in `runs/<run-id>/overrides/edits.jsonl`. When you approv
 5. Release plans the infrastructure (Terraform, local Docker by default) and the CI/CD pipeline; its gates (G-DELIVERY, G-INFRA,
    G-CICD, G-APPLY) are in the Inbox.
 
+### 3.9 Repository layout profiles
+
+A **repository layout profile** says where everything goes in the target repository: the folder of each kind of component
+(backend, integration, middleware, frontend, worker), its tests, UX specs, migrations and contract tests, the application entry and its
+shell, the packaging files, the infrastructure folder, whether CI/CD workflows may be written, where the run's documents
+are published, the brand folder, whether project memory is committed, the topic branch name and whether modules may import each
+other. Every stage reads its paths from the run's layout instead of fixed folders. The profiles are files in
+`patterns/layouts/` (checked against `contracts/layout.schema.json`).
+
+| | Platform default (`python-web-v1`) | Modular monorepo (`modular-monorepo`, e.g. AIMosaic, ADR-0001) |
+|---|---|---|
+| Backend and integrations | `backend/app/<module>/`, `backend/app/integrations/<name>/` | one module each: `modules/<m>/src/<m>/` (`api/router.py`, `service/`, `domain/`, `repository/`, `adapters/`) |
+| Middleware | `backend/app/middleware/` | `apps/api/src/api/middleware/` |
+| Workers (background jobs; no build tasks of their own) | `backend/app/<path>/` (as before layouts) | `apps/workers/<w>/src/` (tests in `apps/workers/<w>/tests/`) |
+| Frontend | `frontend/` (UX specs in `docs/ux/<component>/`) | `apps/web/features/<f>/src/` (UX specs in `apps/web/features/<f>/docs/ux/`) |
+| Application entry | named by the architect (default `backend.app.main:app`) | fixed: `apps/api/src/api/main.py` (`api.main:app`) with `routers/` and `health.py`, written by the backend component that owns it |
+| Tests | `tests/<component>/` | `modules/<m>/tests/unit/` and `boundary/`, `apps/api/tests/`, cross-module `tests/contract/<m>/` |
+| Migrations | `<component folder>/migrations/` | `db/migrations/<m>/` |
+| Packaging | `Dockerfile`, `compose.yaml`, `requirements.txt`, `.env.example`, `RELEASE_NOTES.md` at the root | `infra/docker/api.Dockerfile`, `infra/local/compose.yaml`, `apps/api/requirements.txt`, `config/env/api/.env.example`, `docs/releases/RELEASE_NOTES.md` |
+| Infrastructure and CI/CD | `infra/`; workflows in `.github/workflows/` | `infra/terraform/envs/local/`; `.github/` is never changed (CI/CD is not offered at G-DELIVERY) |
+| Run documents in the repository | `docs/` (`docs/agentic/` when the project already has its own copy) | not published: they stay in `runs/<run-id>/docs/` |
+| Logo and brand ([3.7](#37-g-brand-logo-and-brand)) | `frontend/brand/` | `apps/web/public/brand/` |
+| Project memory | `.agentic/memory/` and `.agentic/layout.yaml` committed on the topic branch after every phase | not committed (`memory: false`): the repository keeps product code only; the run's records stay in `runs/<run-id>/` |
+| Topic branch | from `config/git.yaml`: `feature/<name>`, `bug_fix/<name>`, `hot_fix/<name>` | `agent/<run-id>` for every work type (`git: {topic: "agent/{run_id}"}`) |
+| Modules importing each other | allowed | not allowed (`isolate_modules: true`): a backend or integration component may not import another component's package (check K12); modules talk through their APIs and contracts |
+
+**Which layout a run uses.** It is decided once, when the run starts (Run Settings), saved as
+`runs/<run-id>/overrides/layout.yaml`, and kept for the whole run (Resume and Start fresh keep it too; to change it, start a new
+run). In this order:
+
+1. the repository's own `.agentic/layout.yaml`, when it has one (it wins over the dropdown);
+2. the profile picked in Run Settings → **Repository layout**;
+3. **Auto**: a profile whose `detect` folders are all in the repository (its git files, or the files on disk when it is not a
+   git repository yet): `modules/*/src/` and `apps/api/src/` → modular monorepo;
+4. the platform default, `python-web-v1` (also for a new, empty folder).
+
+Run Settings says which one and why, and the **Where the outputs are** table lists that layout's folders (with a *Repository
+layout* row when it is not the default). The approved architecture keeps a copy of the layout it was designed with.
+
+**A repository's own layout file.** Put `.agentic/layout.yaml` in the target repository: `extends: <profile>` plus only what
+differs (mappings are merged key by key, lists and values replace), or a whole profile without `extends` (merged onto the
+platform default). For example:
+
+```yaml
+extends: modular-monorepo
+name: aimosaic
+docs: {root: docs/agentic-runs/, fallback: null}   # publish the run documents here
+packaging: {release_notes: CHANGELOG.md}
+```
+
+A file that does not match the schema stops Run Settings with the problems listed. Every folder and file in it must stay inside
+the repository: an absolute path, a drive letter or a `..` part is refused, and the brand files are never written outside the
+repository.
+
+**What the layout changes, stage by stage**
+
+| Stage | What follows the layout |
+|---|---|
+| Run Settings | the layout is resolved and saved with the run; the start message and the output map show it |
+| S3b / G-STACK | shown with the stack (read only) |
+| S3c / G-BRAND | the approved logo and brand files are committed into the layout's `brand_dir` at the start of Build |
+| S4 Architecture | the architect gets the allowed folder per kind of component and the application entry; each component's `module_path` must match its kind (checks A05, A12) |
+| S5 Plan and Build | each task writes only in its component's folders (code, tests, UX, migrations, contract tests: `task_context.layout`); the owner of a fixed entry also writes the app shell; with `isolate_modules` a component that imports another component's package fails K12 |
+| Deliver | pytest runs the layout's test folders with its `pythonpath`; the packaging files go where the layout says |
+| Release | Terraform in the layout's infrastructure folder; CI/CD workflows only when the layout allows them |
+| Documents | the approved documents are committed into `docs.root` (the project's own copies are never overwritten: `docs.fallback`, or not copied when there is none); nothing is published when `docs.root` is empty |
+| Memory and branches | project memory is committed after each phase unless `memory: false`; the topic branch is `git.topic` when the layout sets it, else the name from `config/git.yaml` |
+
 ## 4. What the run writes
 
 Every run says where its outputs are: Run Settings, each stage's Document node, the Run Summary and the run page's Overview show a
@@ -316,10 +444,10 @@ Every run says where its outputs are: Run Settings, each stage's Document node, 
 
 | Where | What |
 |---|---|
-| `runs/<run-id>/` | The run's state, hashed artifacts, approvals, gate decisions, logs, and `docs/` (URS, requirements, architecture, plan, stack and skills) |
-| `runs/<run-id>/overrides/` | This run's stack choices (`choices.json`, `stack.yaml`), edited skills and the change log |
+| `runs/<run-id>/` | The run's state, hashed artifacts, approvals, gate decisions, logs, and `docs/` (URS, requirements, stack and skills, logo and brand, architecture, plan) |
+| `runs/<run-id>/overrides/` | This run's stack choices (`choices.json`, `stack.yaml`), its repository layout (`layout.yaml`, with where it came from), edited skills and the change log |
 | `runs/ledger.jsonl` | Every LLM call with tokens and cost (the source of the tokens and cost tables). Build, Deliver, Release and Fix log their calls as `<run-id>-build`, `-delivery`, `-release`, `-fix`; the tables count them with the run. |
-| Target repository | The code on a topic branch (`feature/…`, `bug_fix/…`, `hot_fix/…`), the project memory in `.agentic/memory/`, and the approved documents in `docs/` (committed on the topic branch before Build and after Deliver, so they go into the pull request; a document the repository already has and the platform did not write is never overwritten, the run's copy goes to `docs/agentic/`) |
+| Target repository | The code on a topic branch (`feature/…`, `bug_fix/…`, `hot_fix/…`; `agent/<run-id>` in the modular monorepo layout) in the folders of the run's repository layout ([3.9](#39-repository-layout-profiles)), the approved logo and brand files in the layout's brand folder ([3.7](#37-g-brand-logo-and-brand)), the project memory in `.agentic/memory/` (not in the modular monorepo layout), and the approved documents in the layout's documents folder, `docs/` by default (committed on the topic branch before Build and after Deliver, so they go into the pull request; a document the repository already has and the platform did not write is never overwritten, the run's copy goes to `docs/agentic/`). The modular monorepo layout publishes no run documents: they stay in `runs/<run-id>/docs/`. |
 
 ## 5. Bug fixes and hot fixes
 
@@ -463,6 +591,12 @@ first gate and wait for a person.
 | A phase spent more than its budget | Spend is counted from the LLM ledger, failed attempts included; a task that is already running finishes its call | The budget gate **E1** opens before anything new starts: raise the budget or stop |
 | The computer or Langflow was restarted during a run | The Langflow job is gone; the run's records are not | **Resume** on the run page: finished work is skipped |
 | A choice is "not one of … offered for this application type" | The choice belongs to another application type | Pick an option shown for the current application type |
+| Run Settings stops with `….agentic/layout.yaml is not a valid layout` | The target repository's own layout file does not match `contracts/layout.schema.json` | Fix the file (the message lists the problems), then run the flow again with the same Run ID |
+| G-BRAND approve says `G-BRAND: no concept chosen` | Logo and brand is *Auto* and no concept was chosen on the run page | Run page → Outputs → S3c Logo & brand → **Choose** a concept, then run the flow again with the same Run ID and approve ([3.7](#37-g-brand-logo-and-brand)) |
+| G-BRAND approve says `the brand files cannot be used` | Logo and brand is *Manual* and the location is empty or its files fail the checks (type, size, unsafe SVG, too many files) | Fix the files or enter another folder in the location box on the run page, then approve again |
+| After Request Changes at G-BRAND no concept is marked *Chosen* | Request Changes made 4 new concepts and cleared the earlier choice | Choose one of the new concepts, then approve |
+| A build task fails check K12 (a module imports another module) | The modular monorepo layout keeps modules apart (`isolate_modules: true`) | Call the other module through its API or a shared contract; the build task retries with the problem, then E2 |
+| The run builds in the wrong folders (e.g. `backend/app/` in a modular monorepo) | The run started with another layout (Auto found no `modules/*/src/` and `apps/api/src/` yet, or another profile was picked); a run keeps its layout | Start a new run with **Repository layout** set to the right profile, or add `.agentic/layout.yaml` to the repository ([3.9](#39-repository-layout-profiles)) |
 | Langflow does not start because `LANGFLOW_LOAD_FLOWS_PATH` (in `.env`) points to a missing folder | The `workflows\langflow` folder is missing | Restore it from the repository (`git checkout -- workflows/langflow`) |
 
 ## Related documents

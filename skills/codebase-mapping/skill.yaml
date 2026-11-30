@@ -1,5 +1,5 @@
 name: codebase-mapping
-version: 1.0.0
+version: 1.0.1
 output_contract: context_summary
 tools: [git.read]
 file_scope: read-only

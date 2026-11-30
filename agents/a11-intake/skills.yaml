@@ -1,3 +1,3 @@
 agent: a11-intake
 skills:
-  - {name: work-classification, version: 1.0.0}
+  - {name: work-classification, version: 1.0.1}

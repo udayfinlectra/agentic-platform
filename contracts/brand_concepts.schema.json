@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brand_concepts",
+  "title": "Output of brand-identity: four logo and brand concepts to choose from",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["concepts"],
+  "properties": {
+    "concepts": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "idea", "tagline", "palette", "typography", "logo_svg", "mark_svg", "favicon_svg", "rationale"],
+        "properties": {
+          "name": {"type": "string", "description": "short concept name, e.g. 'Mosaic tiles'"},
+          "idea": {"type": "string", "description": "one sentence: what the logo shows and why"},
+          "tagline": {"type": "string"},
+          "palette": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["role", "hex", "name"],
+              "properties": {
+                "role": {"enum": ["primary", "secondary", "accent", "background", "surface", "text", "muted", "success", "warning", "danger"]},
+                "hex": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"},
+                "name": {"type": "string"}
+              }
+            }
+          },
+          "typography": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["heading", "body"],
+            "properties": {
+              "heading": {"type": "string", "description": "a CSS font-family stack"},
+              "body": {"type": "string", "description": "a CSS font-family stack"}
+            }
+          },
+          "logo_svg": {"type": "string", "description": "full logo: mark and wordmark, one <svg> with a viewBox"},
+          "mark_svg": {"type": "string", "description": "the mark alone, square viewBox"},
+          "favicon_svg": {"type": "string", "description": "a simplified mark readable at 16-32 px, square viewBox"},
+          "rationale": {"type": "string"}
+        }
+      }
+    },
+    "notes": {"type": "array", "items": {"type": "string"}}
+  }
+}

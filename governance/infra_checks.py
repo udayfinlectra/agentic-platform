@@ -1,6 +1,6 @@
 """W5 Infra checks T01–T07 for Terraform written by the agent, and E6 detection from a plan (blueprint §10). No LLM.
 
-T01 bundle         contract, file scope infra/**, secrets, size (shared K01–K06)
+T01 bundle         contract, file scope = the layout's Terraform folder (python-web-v1: infra/**), secrets, size (K01–K06)
 T02 provider       Docker provider (kreuzwerker/docker) with a version constraint; no cloud providers in the local profile
 T03 local state    a `backend "local"` block and nothing else (no remote backend, no `cloud {}`); state lives outside the repo
 T04 secrets        secret-like variables are `sensitive = true` and have no default; no literal credentials
@@ -8,7 +8,8 @@ T05 services       every service of the deployment view has a docker_container p
 T06 images         external images are pinned to a tag (no `latest`, no untagged image)
 T07 versions       `required_version` is set
 
-destructive_changes(plan_json) lists resources a plan deletes or replaces (E6).
+destructive_changes(plan_json) lists resources a plan deletes or replaces (E6). infra_dir(layout) is where the Terraform goes
+in the repository (release.infra_dir of the layout; python-web-v1: infra/, modular-monorepo: infra/terraform/envs/local/).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from . import layout as L
 from .code_checks import check_bundle
 from .urs_checks import CheckResult, failures
 
@@ -25,6 +27,13 @@ SECRET_NAME = re.compile(r"(secret|password|passwd|token|api_key|apikey|private_
 
 def _r(cid: str, name: str, problems: list[str]) -> CheckResult:
     return CheckResult(cid, name, not problems, tuple(problems))
+
+
+def infra_dir(layout: dict[str, Any] | None = None) -> str:
+    """The Terraform folder of a repository layout, ending in "/" (no layout, one without it, or one naming the repository
+    root: the default profile's; Terraform never sits at the root, where its .gitignore would replace the repository's)."""
+    default = L.norm_dir(L.load_profile(L.DEFAULT)["release"]["infra_dir"])
+    return L.norm_dir(((layout or {}).get("release") or {}).get("infra_dir") or "") or default
 
 
 def hcl_blocks(text: str, kind: str) -> list[tuple[str, str]]:
@@ -40,8 +49,10 @@ def hcl_blocks(text: str, kind: str) -> list[tuple[str, str]]:
     return out
 
 
-def check_terraform(bundle: dict[str, Any], deployment: dict[str, Any], profile: str = "local") -> list[CheckResult]:
-    base = check_bundle(bundle, ["infra/**"])
+def check_terraform(bundle: dict[str, Any], deployment: dict[str, Any], profile: str = "local",
+                    layout: dict[str, Any] | None = None) -> list[CheckResult]:
+    """T01–T07 for the agent's Terraform; every file must be inside the layout's Terraform folder (infra_dir)."""
+    base = check_bundle(bundle, [f"{infra_dir(layout)}**"])
     results = [_r("T01", "bundle", failures(base))]
     if not base[0].ok:
         return results

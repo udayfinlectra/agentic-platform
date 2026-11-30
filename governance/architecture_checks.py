@@ -4,14 +4,16 @@ A01 contract       architecture matches contracts/architecture.schema.json
 A02 FR ownership   every FR is owned by at least one component; component refs exist
 A03 NFR approach   every NFR has an nfr_mapping entry; mapped components exist
 A04 components     ids unique; depends_on resolve; no dependency cycles
-A05 module paths   unique, under the stack's module roots, and not nested in each other (Planner file scopes)
+A05 module paths   each matches its kind's folder pattern in the repository layout (governance/layout.py), none is in a
+                   reserved folder, none is nested in another, and the folders derived from them (tests, UX) do not collide
 A06 data model     every requirements entity is modelled; every table has one primary key; foreign keys resolve
 A07 API coverage   every API need is served by an endpoint; endpoint FR refs and components exist
 A08 API shape      paths start with /api/; no duplicate method + path
 A09 threats        every threat has a mitigation, components that exist, and a unique test id
 A10 deployment     service names unique; host ports unique; depends_on resolve; every component runs somewhere
 A11 decisions      at least one decision record, each with a rationale
-A12 app entry      app_entry names a backend component, a module file inside that component's path, and an object
+A12 app entry      app_entry names a backend component; the module file is inside that component's path, or the layout fixes
+                   the entry (e.g. apps/api/src/api/main.py) and app_entry must name it
 """
 
 from __future__ import annotations
@@ -19,21 +21,10 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from . import layout as L
 from .contracts import check_contract
+from .layout import entry_point  # noqa: F401 - the app entry now follows the architecture's repository layout
 from .urs_checks import CheckResult
-
-DEFAULT_ENTRY = {"module": "backend.app.main", "object": "app", "component_id": ""}  # architectures from before app_entry
-
-
-def entry_point(arch: dict[str, Any]) -> dict[str, Any]:
-    """Where the whole backend application starts: {module, object, component_id, file, target ("module:object"), routers}.
-    Tests import it, the container runs it, and the owning component's build task writes it."""
-    entry = {**DEFAULT_ENTRY, **(arch.get("app_entry") or {})}
-    file = entry["module"].replace(".", "/") + ".py"
-    routers = [c["module_path"].replace("\\", "/").rstrip("/") + "/router.py" for c in arch.get("components", [])
-               if c.get("kind") in ("backend", "integration")]
-    middleware = [c["module_path"].replace("\\", "/").rstrip("/") + "/" for c in arch.get("components", []) if c.get("kind") == "middleware"]
-    return {**entry, "file": file, "target": f"{entry['module']}:{entry['object']}", "routers": routers, "middleware": middleware}
 
 
 def _cycles(nodes: dict[str, list[str]]) -> list[str]:
@@ -87,19 +78,51 @@ def check_architecture(requirements: dict[str, Any], arch: dict[str, Any], modul
     problems += [f"dependency cycle: {cyc}" for cyc in _cycles({c["id"]: c["depends_on"] for c in arch["components"]})]
     add("A04", "components", problems)
 
-    paths = {c["id"]: c["module_path"].replace("\\", "/").rstrip("/") + "/" for c in arch["components"]}
+    layout = L.of(arch) if arch.get("layout") else None
+    paths = {c["id"]: L.norm_dir(c["module_path"]) for c in arch["components"]}
     problems = []
-    kind_roots = (arch.get("stack") or {}).get("module_roots") or {}
-    tests_root = kind_roots.get("tests")
     kinds = {c["id"]: c["kind"] for c in arch["components"]}
+    if layout is None:  # no layout in the architecture: the stack's module roots, as before layouts
+        kind_roots = (arch.get("stack") or {}).get("module_roots") or {}
+        tests_root = kind_roots.get("tests")
+        for cid, p in paths.items():
+            if not any(p.startswith(root) for root in module_roots):
+                problems.append(f"{cid} module_path {p} is outside the module roots {module_roots}")
+            elif tests_root and p.startswith(tests_root):
+                problems.append(f"{cid} module_path {p} is under {tests_root}, which is reserved: the planner gives every component its "
+                                "own test task there. Do not model tests (or CI, docs) as a component; remove it or move it to runtime code")
+            elif kinds[cid] in kind_roots and not p.startswith(kind_roots[kinds[cid]]):
+                problems.append(f"{cid} ({kinds[cid]}) module_path {p} must be under the {kinds[cid]} root {kind_roots[kinds[cid]]}")
+    else:
+        for c in arch["components"]:
+            cid, p = c["id"], paths[c["id"]]
+            reserved = [r for r in layout.get("reserved") or [] if p.startswith(L.norm_dir(r))]
+            variants = (layout.get("components") or {}).get(c["kind"]) or []
+            if reserved:
+                problems.append(f"{cid} module_path {p} is in {reserved[0]}, which is reserved in the {layout['name']} layout (tests, "
+                                "docs, infrastructure, contracts ...). Do not model tests, CI or docs as a component; put runtime code "
+                                "in its kind's folder")
+            elif not variants:
+                problems.append(f"{cid}: the {layout['name']} layout has no place for {c['kind']} components "
+                                f"(kinds: {', '.join(L.kinds(layout))})")
+            elif L.match(layout, c["kind"], p) is None:
+                wanted = " or ".join(f"{v['code']} (e.g. {L.example(v['code'])})" for v in variants)
+                problems.append(f"{cid} ({c['kind']}) module_path {p} does not fit the {layout['name']} layout: use {wanted}"
+                                + ("; the package folder must have the module's name" if any(v.get("package_is_module") for v in variants) else ""))
+        derived: dict[str, str] = {}
+        for c in arch["components"]:
+            cp = L.component_paths(layout, c)
+            for key in ("tests", "ux", "contract_tests"):
+                if cp[key] and c["kind"] in ("backend", "integration", "middleware", "frontend"):
+                    owner = derived.setdefault(f"{key}:{cp[key]}", c["id"])
+                    if owner != c["id"]:
+                        problems.append(f"{owner} and {c['id']} would share the {key.replace('_', ' ')} folder {cp[key]}: give them "
+                                        "different names or module paths")
+        if layout.get("app_entry", {}).get("shell"):  # the app shell (main, routers) belongs to the entry owner, not a component
+            shell_dirs = {L.norm_dir(s.removesuffix("**")) for s in layout["app_entry"]["shell"] if s.endswith("**")}
+            problems += [f"{cid} module_path {p} is the app shell's folder {d}; the shell is written by the app_entry owner"
+                         for cid, p in paths.items() for d in shell_dirs if p.startswith(d)]
     for cid, p in paths.items():
-        if not any(p.startswith(root) for root in module_roots):
-            problems.append(f"{cid} module_path {p} is outside the module roots {module_roots}")
-        elif tests_root and p.startswith(tests_root):
-            problems.append(f"{cid} module_path {p} is under {tests_root}, which is reserved: the planner gives every component its "
-                            "own test task there. Do not model tests (or CI, docs) as a component; remove it or move it to runtime code")
-        elif kinds[cid] in kind_roots and not p.startswith(kind_roots[kinds[cid]]):
-            problems.append(f"{cid} ({kinds[cid]}) module_path {p} must be under the {kinds[cid]} root {kind_roots[kinds[cid]]}")
         if p.startswith("/") or ".." in p:
             problems.append(f"{cid} module_path {p} must be relative without '..'")
     items = sorted(paths.items(), key=lambda kv: kv[1])
@@ -156,6 +179,7 @@ def check_architecture(requirements: dict[str, Any], arch: dict[str, Any], modul
         + [f"{d['id']} has no rationale" for d in arch["decisions"] if not d["rationale"].strip()])
 
     entry = arch.get("app_entry")
+    fixed = (L.of(arch).get("app_entry") or {}) if arch.get("layout") else {}
     problems = []
     if not entry:
         problems.append("app_entry is missing: name the module and object that serve the whole backend (e.g. "
@@ -164,10 +188,15 @@ def check_architecture(requirements: dict[str, Any], arch: dict[str, Any], modul
         problems.append(f"app_entry component {entry['component_id']} is not a component")
     else:
         owner = comps[entry["component_id"]]
-        file = entry["module"].replace(".", "/") + ".py"
         if owner["kind"] != "backend":
             problems.append(f"app_entry belongs to {owner['id']} ({owner['kind']}); it must be a backend component")
-        if not file.startswith(paths[owner["id"]]):
-            problems.append(f"app_entry file {file} must be inside {owner['id']} module_path {paths[owner['id']]}")
+        if fixed.get("file"):  # the layout fixes where the app starts; the owner writes it
+            if (entry["module"], entry.get("object", "app")) != (fixed["module"], fixed.get("object", "app")):
+                problems.append(f"the {L.of(arch)['name']} layout fixes the app entry at {fixed['module']}:{fixed.get('object', 'app')} "
+                                f"({fixed['file']}); app_entry must name it (got {entry['module']}:{entry.get('object')})")
+        else:
+            file = L.entry_point(arch)["file"]
+            if not file.startswith(paths[owner["id"]]):
+                problems.append(f"app_entry file {file} must be inside {owner['id']} module_path {paths[owner['id']]}")
     add("A12", "app entry", problems)
     return results

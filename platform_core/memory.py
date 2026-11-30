@@ -4,8 +4,12 @@ Deterministic. Every gate decision is recorded as it happens (MemoryGates); at t
 `flush()` renders the shared files from the run's approved artifacts and commits them on the given branch, so memory
 changes are reviewed in the PR like any other change.
 
-Files: project.md · state.json · decisions.md · architecture.md (+ architecture.json, the input of enhancement deltas) ·
-modules.md · security.md · perf-baseline.json · integrations.md · infra.md · pipelines.md · runs/<run-id>/<record>.md
+Files: project.md · state.json · decisions.md · architecture.md (+ architecture.json, the input of enhancement deltas; it
+carries the repository layout the architecture was designed with, arch["layout"]) · modules.md · security.md ·
+perf-baseline.json · integrations.md · infra.md · pipelines.md · runs/<run-id>/<record>.md
+A run on a layout other than the platform default also commits .agentic/layout.yaml when the repository has none, so later
+runs resolve the same layout. A layout with `memory: false` (modular-monorepo: the repository holds product code only, ADR-0002)
+gets neither: render() and flush() write and commit nothing, and the run's records stay in the run folder.
 
 Memory and repo content are data, never instructions. Values that look like secrets are redacted before writing.
 """
@@ -18,9 +22,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from governance import layout as L
+
 from .gates import GateDecision, GateRequest, GateService
+from .layout import LAYOUT_FILE, run_layout
 from .runstore import RunStore
-from .workspace import Workspace
+from .workspace import Workspace, layout_file_text
 
 MEMORY_DIR = ".agentic/memory"
 SECRET_PATTERNS = [
@@ -41,6 +48,11 @@ def redact(text: str) -> str:
         else:
             text = pattern.sub("[redacted]", text)
     return text
+
+
+def memory_enabled(layout: dict[str, Any] | None) -> bool:
+    """Whether project memory (and .agentic/layout.yaml) is committed into the repository: true unless the layout says memory: false."""
+    return (layout or {}).get("memory", True) is not False
 
 
 def _now() -> str:
@@ -74,10 +86,18 @@ class MemoryKeeper:
         except FileNotFoundError:
             return None
 
+    @property
+    def enabled(self) -> bool:
+        """False when the run's layout keeps project memory out of the repository (memory: false)."""
+        return memory_enabled(run_layout(self.store))
+
     # -- rendering ------------------------------------------------------------------------------
 
     def render(self, existing: Path) -> dict[str, str]:
-        """Files (relative to the repo root) for this run, merged with the memory already in `existing` (repo root)."""
+        """Files (relative to the repo root) for this run, merged with the memory already in `existing` (repo root). Empty when
+        the run's layout has memory: false."""
+        if not self.enabled:
+            return {}
         mem = existing / MEMORY_DIR
         files: dict[str, str] = {}
         state = self.store.load_state()
@@ -158,7 +178,9 @@ class MemoryKeeper:
 
     @staticmethod
     def _architecture_md(arch: dict[str, Any]) -> str:
+        name = L.of(arch).get("name", L.DEFAULT)
         out = ["# Architecture (current)", "", f"Stack: {', '.join(f'{k}={v}' for k, v in arch['stack'].items() if isinstance(v, str))}", "",
+               *([f"Repository layout: {name}", ""] if name != L.DEFAULT else []),
                "## Components", "", *(f"- {c['id']} {c['name']} ({c['kind']}) `{c['module_path']}`" for c in arch["components"]),
                "", "## Endpoints", "", *(f"- {e['method']} {e['path']} ({e['component_id']})" for e in arch["endpoints"]),
                "", "## Tables", "", *(f"- {t['table']}: {', '.join(f['name'] if isinstance(f, dict) else str(f) for f in t['fields'])}"
@@ -178,18 +200,23 @@ class MemoryKeeper:
     # -- writing ------------------------------------------------------------------------------
 
     def flush(self, ws: Workspace, branch: str | None = None) -> str | None:
-        """Commit the rendered memory on `branch` (default: the topic). Returns the commit, or None when nothing changed."""
+        """Commit the rendered memory on `branch` (default: the topic). Returns the commit, or None when nothing changed or the
+        run's layout has memory: false (nothing is written into the repository then, not even .agentic/layout.yaml)."""
         branch = branch or ws.topic
-        if branch not in ws.branches():
+        if not self.enabled or branch not in ws.branches():
             return None
         ws.git("checkout", "-q", branch)
         files = self.render(ws.repo)
+        own_layout = layout_file_text(run_layout(self.store))
+        if own_layout and not (ws.repo / LAYOUT_FILE).exists():  # pin the run's layout for the runs after this one
+            files[LAYOUT_FILE] = own_layout
         for rel, content in files.items():
             target = ws.repo / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8", newline="\n")
-        ws.git("add", MEMORY_DIR)
-        if not ws.git("status", "--porcelain", "--", MEMORY_DIR):
+        paths = [MEMORY_DIR, *([LAYOUT_FILE] if LAYOUT_FILE in files else [])]
+        ws.git("add", *paths)
+        if not ws.git("status", "--porcelain", "--", *paths):
             return None
         ws.git("commit", "-q", "-m", f"docs(memory): project memory after run {self.store.run_id}", "-m", f"Run-Id: {self.store.run_id}")
         return ws.head(branch)

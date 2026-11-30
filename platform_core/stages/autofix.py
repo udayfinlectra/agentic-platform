@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from governance import layout as L
 from governance.code_checks import check_bundle
 from governance.urs_checks import failures
 
@@ -76,9 +77,14 @@ def safe_path(path: str) -> bool:
 
 
 class AutoFixer(SkillRunner):
-    def __init__(self, caller: AgentCaller, workspace: Workspace, catalog: SkillCatalog | None = None, max_code_chars: int = 60_000):
+    def __init__(self, caller: AgentCaller, workspace: Workspace, catalog: SkillCatalog | None = None, max_code_chars: int = 60_000,
+                 layout: dict[str, Any] | None = None, arch: dict[str, Any] | None = None):
+        """`layout` and `arch` (the approved architecture) say where the tests and the import roots are; without them, the
+        architecture's layout, else the platform's default layout."""
         super().__init__(caller, catalog)
         self.ws, self.max_chars = workspace, max_code_chars
+        self.arch = arch
+        self.layout = layout or L.of(arch)
 
     # -- reading the worktree -------------------------------------------------------------------
 
@@ -94,17 +100,26 @@ class AutoFixer(SkillRunner):
         hits += [p for d, p in dotted.items() if d in norm and p not in hits]
         return hits
 
+    def import_roots(self, wt: TaskWorktree) -> list[str]:
+        """Folders imports start from ("" = the repository root, "modules/gateway/src/", ...): pytest's pythonpath for the
+        layout (governance.layout.pytest_setup), the repository root first."""
+        setup = L.pytest_setup(self.layout, self.arch, exists=lambda p: (wt.path / p).is_dir())
+        roots = ["" if p in ("", ".") else L.norm_dir(p) for p in setup["pythonpath"]]
+        return list(dict.fromkeys(["", *roots]))
+
     def imported_by(self, wt: TaskWorktree, paths: list[str], tracked: list[str]) -> list[str]:
-        """Tracked modules the given Python files import (a failing test's code under test)."""
+        """Tracked modules the given Python files import (a failing test's code under test), looked up under every import
+        root (e.g. `from gateway.service import x` -> modules/gateway/src/gateway/service/x.py or .../service.py)."""
         known = set(tracked)
+        roots = self.import_roots(wt)
         out = []
         for p in paths:
             target = wt.path / p
             if not (p.endswith(".py") and target.is_file()):
                 continue
             for from_mod, plain_mod in IMPORTS.findall(target.read_text(encoding="utf-8", errors="replace")):
-                mod = from_mod or plain_mod
-                for cand in (mod.replace(".", "/") + ".py", mod.replace(".", "/") + "/__init__.py"):
+                mod = (from_mod or plain_mod).replace(".", "/")
+                for cand in (root + mod + suffix for root in roots for suffix in (".py", "/__init__.py")):
                     if cand in known and cand not in out and cand not in paths:
                         out.append(cand)
         return out
@@ -122,11 +137,11 @@ class AutoFixer(SkillRunner):
         return out
 
     def guard_tests(self, wt: TaskWorktree, bundle: dict[str, Any]) -> list[str]:
-        """Acceptance and security tests may be repaired but not removed or renamed."""
+        """Acceptance and security tests (in the layout's test folders) may be repaired but not removed or renamed."""
         problems = []
         for f in bundle["files"]:
             old = wt.path / f["path"]
-            if f["path"].startswith("tests/") and old.is_file():
+            if L.is_test_path(self.layout, f["path"], self.arch) and old.is_file():
                 gone = set(PROTECTED_TESTS.findall(old.read_text(encoding="utf-8", errors="replace"))) - set(PROTECTED_TESTS.findall(f["content"]))
                 problems += [f"{f['path']}: {name} was removed or renamed; repair it instead" for name in sorted(gone)]
         return problems

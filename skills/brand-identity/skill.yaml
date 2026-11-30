@@ -1,0 +1,6 @@
+name: brand-identity
+version: 1.0.1
+output_contract: brand_concepts
+tools: []            # LLM-only skill: SVG text, checked by governance/brand_checks.py
+file_scope: brand folder of the repository layout (written by the platform after G-BRAND)
+evals: evals/skills/brand-identity/

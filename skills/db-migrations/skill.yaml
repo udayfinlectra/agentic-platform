@@ -1,6 +1,6 @@
 name: db-migrations
-version: 1.0.0
+version: 1.1.0
 output_contract: code_bundle
 tools: [git.commit]   # writes files on its own task branch only
-file_scope: backend/**
+file_scope: task_context.layout.migrations
 evals: evals/skills/db-migrations/

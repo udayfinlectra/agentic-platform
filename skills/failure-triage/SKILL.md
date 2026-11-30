@@ -8,7 +8,9 @@ to fix it.
   error (an import error, a missing fixture, a wrong module path, an app that does not start) are one cause.
 - `fix_files`: the files that must change, as few as possible (at most 10), relative paths in the repository. They may be
   existing files or new files (e.g. a missing `__init__.py` or the application entry). Use the paths exactly as listed in
-  `<tracked_files>`.
+  `<tracked_files>`; a new file goes where the folders and file names in task_context.layout put it (in `<context>`: the
+  components' folders, `app_entry`, and in `pytest` the test folders and the pythonpath imports resolve against). Imports
+  name packages relative to those pythonpath folders, never folder paths.
 - Change a test only when the test itself is wrong: its setup (imports, fixtures, paths, the application it imports, which
   must be `app_entry`) or an expectation that contradicts the approved requirements. Never weaken a correct test to make it
   pass, and never remove or rename `test_ac_*` / `test_sec_*` tests.

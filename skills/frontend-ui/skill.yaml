@@ -1,6 +1,6 @@
 name: frontend-ui
-version: 1.0.1
+version: 1.2.0
 output_contract: code_bundle
 tools: [git.commit]   # writes files on its own task branch only
-file_scope: frontend/**
+file_scope: task_context.layout.code
 evals: evals/skills/frontend-ui/

@@ -1,6 +1,7 @@
 """Target-project workspace (blueprint §5.3, §13): A12 Repo Setup, task worktrees, A16 Integrator.
 
-- init_new(): main (README, .gitignore, pytest.ini, .agentic/memory/) -> development -> topic branch (feature/initial-setup)
+- init_new(): main (README, .gitignore, pytest.ini for the run's layout, .agentic/memory/, and .agentic/layout.yaml when the
+  layout is not the platform default) -> development -> topic branch (feature/initial-setup)
 - task_worktree(): one git worktree per task on <topic>--<task-id>, created from the topic branch head
 - commit_files(): write a bundle into a worktree and commit it (type(scope): summary + Run-Id trailer)
 - integrate(): merge task branches into the topic branch one at a time (--no-ff); a conflict aborts and raises
@@ -9,17 +10,48 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+import yaml
+
+from governance import layout as L
 from governance.git_naming import GitRules, task_branch, work_slug
+
+from .layout import LAYOUT_FILE
 
 IDENTITY = {"GIT_AUTHOR_NAME": "agentic-platform", "GIT_AUTHOR_EMAIL": "agentic-platform@localhost",
             "GIT_COMMITTER_NAME": "agentic-platform", "GIT_COMMITTER_EMAIL": "agentic-platform@localhost"}
 APP_PYTEST_INI = Path(__file__).resolve().parents[1] / "config" / "app-pytest.ini"
 GITIGNORE = ".env\n*.env\n!.env.example\n__pycache__/\n*.py[cod]\n.venv/\n.pytest_cache/\nnode_modules/\n"
+
+
+def pytest_ini(layout: dict[str, Any] | None = None) -> str:
+    """The application's pytest.ini (config/app-pytest.ini) with the layout's pythonpath and testpaths; the platform default
+    layout gives the file unchanged."""
+    text = APP_PYTEST_INI.read_text(encoding="utf-8")
+    py = (layout or {}).get("python") or {}
+    for key in ("pythonpath", "testpaths"):
+        if py.get(key):
+            value = " ".join(str(v).replace("\\", "/") for v in py[key])
+            text = re.sub(rf"(?m)^{key}\s*=.*$", lambda _m, k=key, v=value: f"{k} = {v}", text)
+    return text
+
+
+def layout_file_text(layout: dict[str, Any] | None) -> str | None:
+    """What a repository's .agentic/layout.yaml says for this layout: nothing for the platform default, `extends: <name>` for
+    one of the platform's profiles (by name: a copy stored with an older architecture still means that profile), else the
+    whole layout. A layout changed for one repository comes from that repository's own file, which is never replaced."""
+    name = (layout or {}).get("name") or L.DEFAULT
+    if name == L.DEFAULT:
+        return None
+    if name in L.profile_names():
+        return f"extends: {name}\n"
+    return yaml.safe_dump({k: v for k, v in layout.items() if k != "source"}, sort_keys=False, allow_unicode=True)
 
 
 class GitError(RuntimeError):
@@ -61,16 +93,22 @@ class Workspace:
 
     # -- A12 Repo Setup --------------------------------------------------------------------
 
-    def init_new(self, title: str) -> None:
+    def init_new(self, title: str, layout: dict[str, Any] | None = None) -> None:
+        """A new repository for the run's layout (default: the platform default)."""
         self.repo.mkdir(parents=True, exist_ok=True)
         self.git("init", "-b", self.rules.production)
         (self.repo / "README.md").write_text(f"# {title}\n\nCreated by agentic-platform.\n", encoding="utf-8")
         (self.repo / ".gitignore").write_text(GITIGNORE, encoding="utf-8")
         # the application's own pytest settings, so its tests never pick up a configuration from a folder above it
-        (self.repo / "pytest.ini").write_text(APP_PYTEST_INI.read_text(encoding="utf-8"), encoding="utf-8")
-        memory = self.repo / ".agentic" / "memory"
-        memory.mkdir(parents=True, exist_ok=True)
-        (memory / "project.md").write_text(f"# {title}\n\nProject memory (blueprint §13).\n", encoding="utf-8")
+        (self.repo / "pytest.ini").write_text(pytest_ini(layout), encoding="utf-8")
+        if (layout or {}).get("memory", True) is not False:  # memory: false keeps project memory out of the repository
+            memory = self.repo / ".agentic" / "memory"
+            memory.mkdir(parents=True, exist_ok=True)
+            (memory / "project.md").write_text(f"# {title}\n\nProject memory (blueprint §13).\n", encoding="utf-8")
+        own = layout_file_text(layout)
+        if own and not (self.repo / LAYOUT_FILE).exists():  # later runs on this repository resolve the same layout
+            (self.repo / LAYOUT_FILE).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / LAYOUT_FILE).write_text(own, encoding="utf-8", newline="\n")
         self.git("add", "-A")
         self.git("commit", "-m", "chore(setup): initial commit")
         self.git("branch", self.rules.integration)

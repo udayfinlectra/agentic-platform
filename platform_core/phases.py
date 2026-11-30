@@ -46,7 +46,10 @@ def worktree_root_default(repo: str | Path) -> Path:
 
 
 def workspace_for(store: RunStore, repo: str | Path, rules: GitRules | None = None, worktree_root: str | Path | None = None) -> Workspace:
-    """The target repo for a run: created with main/development/topic for new development, else the topic is ensured."""
+    """The target repo for a run: created with main/development/topic for new development (for the run's repository layout),
+    else the topic is ensured."""
+    from .layout import run_layout
+
     rules = rules or GitRules.load()
     state = store.load_state()
     topic = state.get("topic_branch") or "feature/initial-setup"
@@ -55,7 +58,7 @@ def workspace_for(store: RunStore, repo: str | Path, rules: GitRules | None = No
         if state.get("work_type", "new_development") != "new_development":
             raise FileNotFoundError(f"{repo} is not a git repository; only new development creates one")
         urs = store.read_artifact("urs_approved") if (store.path / "artifacts" / "urs_approved.json").exists() else {}
-        ws.init_new(urs.get("title") or Path(repo).name)
+        ws.init_new(urs.get("title") or Path(repo).name, layout=run_layout(store))
     else:
         ws.ensure_topic()
     return ws

@@ -21,6 +21,7 @@ gates:
   G-ARCH:     {role: tech_lead}
   G-INT:      {role: [tech_lead, product_owner]}
   G-PLAN:     {role: tech_lead}
+  G-BRAND:    {role: product_owner}   # logo and brand: choose one of 4 concepts, or your own files
   G-UX:       {role: product_owner}
   G-BE:       {role: tech_lead}
   G-INTB:     {role: tech_lead}

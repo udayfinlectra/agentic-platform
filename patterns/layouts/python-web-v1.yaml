@@ -1,0 +1,44 @@
+# Repository layout profile (governance/layout.py, platform_core/layout.py): where each kind of component, its tests, UX
+# specs, migrations and contract tests, the application entry and the packaging files live in the target repository.
+# This profile reproduces the platform's original layout exactly and is the default.
+name: python-web-v1
+label: "Platform default (backend/app/, frontend/, tests/)"
+description: "One FastAPI app under backend/app/, a frontend served by it under frontend/, tests per component under tests/."
+detect: []            # never detected; it is the fallback
+reserved: [tests/]
+# Patterns: {module} a folder name, {package} a Python identifier, {path} zero or more folders ("a/b/"), {slug} the slug of the
+# component's name, {code} the component's module_path. The first variant of a kind that matches the module_path is used.
+components:
+  backend:
+    - {code: "backend/app/{path}", import_root: "", tests: "tests/{slug}/", migrations: "{code}migrations/",
+       contract_tests: "tests/{slug}-contract/", files: {router: router.py, schemas: schemas.py, service: service.py, models: models.py}}
+  integration:
+    - {code: "backend/app/integrations/{path}", import_root: "", tests: "tests/{slug}/", migrations: "{code}migrations/",
+       contract_tests: "tests/{slug}-contract/", files: {router: router.py}}
+  middleware:
+    - {code: "backend/app/middleware/{path}", import_root: "", tests: "tests/{slug}/"}
+  frontend:
+    - {code: "frontend/{path}", tests: "tests/{slug}/", ux: "docs/ux/{slug}/"}
+  worker:             # background jobs (no build tasks of their own); under backend/app/ as before layouts
+    - {code: "backend/app/{path}", import_root: "", tests: "tests/{slug}/"}
+app_entry:            # the architect names module, object and owner; the file follows from the owner's import root
+  default: {module: backend.app.main, object: app}
+python:
+  pythonpath: ["."]   # relative to the repository root, plus every component's import root
+  testpaths: [tests]
+  coverage: [backend]
+packaging:
+  dockerfile: Dockerfile
+  compose: compose.yaml
+  requirements: requirements.txt
+  env_example: .env.example
+  release_notes: RELEASE_NOTES.md
+  health: backend/app/health.py
+docs:
+  root: docs/
+  fallback: docs/agentic/
+release:
+  infra_dir: infra/
+  workflows: true
+brand_dir: frontend/brand/
+non_product: [README.md, .gitignore, pytest.ini, "docs/**", ".github/**"]
